@@ -9,7 +9,7 @@ class DeterministicEmbedding:
         self.failures = set(failures)
 
     def embed(self, texts):
-        if any(text in self.failures for text in texts):
+        if any(marker in text for marker in self.failures for text in texts):
             raise RuntimeError("injected target embedding failure")
         if self.space.dimensions == 2:
             return [(1.0, 0.0) for _ in texts]
