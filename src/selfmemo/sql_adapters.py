@@ -532,7 +532,7 @@ class DBAPIStorageProvider:
         with self._transaction() as connection:
             _, count = self._execute(connection,
                 "UPDATE selfmemo_coordination_leases SET lease_until=" + ("clock_timestamp() " if self.dialect == "postgresql" else "CURRENT_TIMESTAMP ")
-                "WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s",
+                + "WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s",
                 (lease_name.strip(), owner_id.strip(), fencing_token))
             return count == 1
 
