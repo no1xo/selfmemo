@@ -54,6 +54,28 @@ SQLite exact cosine search is intended for small/local corpora; larger deploymen
 
 The original media reference remains distinct from derived artifacts. OCR output is not treated as a vision model's interpretation; both can coexist and be traced to the same source. Coordinates are provider-defined and must declare their coordinate space (for example, pixels or normalized units).
 
+
+## Phase 1.7 — Multimodal ingestion pipeline
+- MediaPipeline coordinates explicitly selected DocumentProcessor and OCRProvider stages.
+- Provider outputs are checked to ensure every artifact references the submitted source media.
+- Independent stage failures are isolated; successful artifacts are retained and the combined result is marked partial when appropriate.
+- All-stage failures produce a failed ProcessingResult with normalized stage errors.
+- Stage selection is explicit; the core does not infer processing from MIME types or perform file I/O, decoding, model loading, or network access.
+- The pipeline remains dependency-free; concrete OCR/document engines are separate optional adapters.
+
+### Pipeline usage
+
+    from selfmemo import (
+        FakeOCRProvider, MediaPipeline, MediaPipelineRequest, MediaReference,
+    )
+
+    media = MediaReference("page-1", "file:///data/page.png", "image/png")
+    pipeline = MediaPipeline(ocr_provider=FakeOCRProvider("recognized text"))
+    result = pipeline.process(MediaPipelineRequest(media, ocr=True))
+    print(result.status, result.artifacts[0].content)
+
+The fake OCR provider is for tests and examples only; it does not perform OCR.
+
 ## Minimal usage
 
     from selfmemo import MediaReference, OCRRequest, FakeOCRProvider
