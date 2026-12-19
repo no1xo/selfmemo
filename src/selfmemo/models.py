@@ -66,6 +66,7 @@ class VectorRecord:
     space: EmbeddingSpace
     values: tuple[float, ...]
     metadata: dict[str, Any] = field(default_factory=dict)
+    text: str = ""
     def __post_init__(self) -> None:
         if len(self.values) != self.space.dimensions:
             raise ValueError("vector length does not match embedding space dimensions")
