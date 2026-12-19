@@ -267,7 +267,7 @@ class MilvusVectorStore:
                 if len(ids) != len(set(ids)):
                     raise ValueError("upsert batch contains duplicate document/chunk identities")
                 self._call(lambda: self.client.upsert(
-                    collection_name=collection, data=rows, timeout=None
+                    collection_name=collection, data=rows
                 ))
 
                 # Upsert first. Only remove obsolete chunks after the new points
@@ -366,10 +366,13 @@ class MilvusVectorStore:
                     if not batch:
                         break
                     for row in batch:
+                        vector = row.get("vector", [])
+                        if callable(getattr(vector, "tolist", None)):
+                            vector = vector.tolist()
                         output.append({
                             "document_id": row.get("document_id", ""),
                             "chunk_id": row.get("chunk_id", ""),
-                            "vector_json": json.dumps(row.get("vector", [])),
+                            "vector_json": json.dumps(vector),
                             "metadata_json": row.get("metadata_json") or "{}",
                             "text": row.get("text") or "",
                         })
