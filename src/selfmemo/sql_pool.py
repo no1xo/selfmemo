@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import math
 from threading import Condition
 from time import monotonic
 from typing import Any, Callable, Iterator
@@ -28,7 +29,7 @@ class DBAPIConnectionPool:
         if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size <= 0:
             raise ValueError("max_size must be a positive integer")
         if (isinstance(acquire_timeout, bool) or not isinstance(acquire_timeout, (int, float))
-                or acquire_timeout <= 0):
+                or not math.isfinite(acquire_timeout) or acquire_timeout <= 0):
             raise ValueError("acquire_timeout must be positive")
         self._factory = connection_factory
         self.max_size = max_size
