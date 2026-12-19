@@ -350,8 +350,10 @@ class FederatedVectorStore:
             for future in as_completed(futures):
                 backend_id = futures[future]
                 try:
-                    results = future.result()
-                    results_by_backend[backend_id] = list(results)
+                    results = list(future.result())
+                    if any(not isinstance(item, SearchResult) for item in results):
+                        raise TypeError("backend returned a non-SearchResult item")
+                    results_by_backend[backend_id] = results
                 except Exception as exc:
                     failures.append(BackendQueryFailure(
                         backend_id, f"{type(exc).__name__}: {exc}"
@@ -380,10 +382,12 @@ class FederatedVectorStore:
             if items is None:
                 continue
             weight = float(self.backend_weights.get(backend_id, 1.0))
+            seen_from_backend = set()
             for rank, item in enumerate(items, start=1):
-                if not isinstance(item, SearchResult):
-                    raise TypeError(f"backend {backend_id} returned a non-SearchResult item")
                 key = (item.document_id, item.chunk_id)
+                if key in seen_from_backend:
+                    continue
+                seen_from_backend.add(key)
                 contribution = weight / (self.rrf_k + rank)
                 current = fused.get(key)
                 if current is None:
