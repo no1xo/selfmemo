@@ -23,6 +23,18 @@ The SQLite vector store is a correctness-oriented local reference implementation
 
 Document and vector writes use separate provider interfaces and are not a distributed transaction. If vector persistence fails after the document write, lexical data remains available and the caller receives the vector-store exception; retry semantic indexing after resolving the provider failure.
 
+## Phase 1.3 — Memory Engine
+
+- Typed memory records: episodic, semantic, and procedural.
+- Importance and confidence scores with strict [0, 1] validation.
+- UTC-normalized lifecycle timestamps, access counters, and optional expiration.
+- MemoryStore protocol and persistent SQLite/FTS5 reference implementation.
+- MemoryEngine APIs for remember, get, typed recall, reinforce, forget, and expiry pruning.
+- Recall requires lexical evidence; importance and confidence only rerank matching memories.
+- Recall increments access metadata. Reinforcement is explicit and bounded; no autonomous mutation or model training occurs.
+
+The memory store is independent from the RAG document/vector stores. Cross-store writes are not a distributed transaction. Expired records are excluded from recall and physically removed when prune_expired is called. This phase does not infer facts from conversations, resolve contradictions, perform summarization, or train model weights.
+
 ## Requirements
 
 - Python 3.10+
@@ -36,6 +48,22 @@ Document and vector writes use separate provider interfaces and are not a distri
         rag = RAGEngine(store)
         rag.add_document(Document("note-1", "Local-first memory works offline."))
         print(rag.search("memory offline"))
+
+## Memory Engine quick start
+
+    from selfmemo import MemoryEngine, MemoryRecord, SQLiteMemoryStore
+
+    with SQLiteMemoryStore("memories.db") as store:
+        memory = MemoryEngine(store)
+        memory.remember(MemoryRecord(
+            id="event-1",
+            content="The deployment completed successfully.",
+            memory_type="episodic",
+            importance=0.8,
+            confidence=0.95,
+        ))
+        for result in memory.recall("deployment completed"):
+            print(result.memory.content, result.score)
 
 ## Semantic retrieval setup
 
@@ -59,4 +87,4 @@ Document and vector writes use separate provider interfaces and are not a distri
 
 ## Extensions
 
-Implement StorageProvider for another document/lexical backend, EmbeddingProvider for an embedding runtime, and VectorStore for another vector backend. Implement RAGProvider to adapt LlamaIndex, Haystack, or another RAG framework; the core imports none of their SDKs. Treat retrieved text as untrusted prompt input. Keep cloud credentials outside the repository.
+Implement StorageProvider for another document/lexical backend, EmbeddingProvider for an embedding runtime, VectorStore for another vector backend, and MemoryStore for another memory backend. Implement RAGProvider to adapt LlamaIndex, Haystack, or another RAG framework; the core imports none of their SDKs. Treat retrieved text as untrusted prompt input. Keep cloud credentials outside the repository.
