@@ -62,7 +62,8 @@ class LlamaCppGenerationProviderTests(unittest.TestCase):
         }
 
     def provider(self, **kwargs):
-        return LlamaCppGenerationProvider(self.url, **kwargs)
+        base_url = kwargs.pop("base_url", self.url)
+        return LlamaCppGenerationProvider(base_url, **kwargs)
 
     def test_generates_and_parses_response(self):
         provider = self.provider(model="configured-model")
@@ -115,6 +116,7 @@ class LlamaCppGenerationProviderTests(unittest.TestCase):
                 handler.send_header("Content-Length", "0")
                 handler.end_headers()
             else:
+                handler.state.status = 200
                 original(handler)
         Handler.do_POST = once_then_ok
         try:
