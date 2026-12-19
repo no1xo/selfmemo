@@ -32,6 +32,7 @@ class DBAPIStorageProvider:
         close_connection: bool = True,
         connection_pool: DBAPIConnectionPool | None = None,
         read_retries: int = 1,
+        enable_native_fts: bool = True,
     ) -> None:
         if dialect not in self._DIALECTS:
             raise ValueError("dialect must be postgresql, mysql, or mariadb")
@@ -43,6 +44,8 @@ class DBAPIStorageProvider:
             raise TypeError("connection_pool must be a DBAPIConnectionPool")
         if type(close_connection) is not bool:
             raise TypeError("close_connection must be a boolean")
+        if type(enable_native_fts) is not bool:
+            raise TypeError("enable_native_fts must be a boolean")
         if isinstance(read_retries, bool) or not isinstance(read_retries, int) or not 0 <= read_retries <= 3:
             raise ValueError("read_retries must be an integer from 0 to 3")
         self._connection = connection
@@ -51,6 +54,7 @@ class DBAPIStorageProvider:
         self._lock = RLock()
         self._closed = False
         self._read_retries = read_retries
+        self.enable_native_fts = enable_native_fts
         self.dialect = dialect
         self._initialize()
 
@@ -250,19 +254,20 @@ class DBAPIStorageProvider:
                     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
-            if self.dialect == "postgresql":
-                self._execute(connection, """
-                    CREATE INDEX IF NOT EXISTS selfmemo_chunks_fts_idx
-                    ON selfmemo_chunks USING GIN (to_tsvector('simple', text))
-                """)
-            else:
-                try:
-                    self._execute(connection,
-                        "CREATE FULLTEXT INDEX selfmemo_chunks_fts_idx ON selfmemo_chunks(text)")
-                except Exception as exc:
-                    args = getattr(exc, "args", ())
-                    if not (args and args[0] == 1061):
-                        raise
+            if self.enable_native_fts:
+                if self.dialect == "postgresql":
+                    self._execute(connection, """
+                        CREATE INDEX IF NOT EXISTS selfmemo_chunks_fts_idx
+                        ON selfmemo_chunks USING GIN (to_tsvector('simple', text))
+                    """)
+                else:
+                    try:
+                        self._execute(connection,
+                            "CREATE FULLTEXT INDEX selfmemo_chunks_fts_idx ON selfmemo_chunks(text)")
+                    except Exception as exc:
+                        args = getattr(exc, "args", ())
+                        if not (args and args[0] == 1061):
+                            raise
 
     def _upsert_document_sql(self) -> str:
         if self.dialect == "postgresql":
@@ -572,6 +577,8 @@ class DBAPIStorageProvider:
             raise ValueError("limit must be a positive integer")
         if not query.strip():
             return []
+        if not self.enable_native_fts:
+            raise RuntimeError("native full-text search is disabled for this SQL provider")
         if self.dialect == "postgresql":
             sql = ("SELECT id AS chunk_id, document_id, text, metadata_json, "
                    "ts_rank(to_tsvector('simple', text), plainto_tsquery('simple', %s)) AS match_score "
@@ -711,24 +718,27 @@ class PostgreSQLStore(DBAPIStorageProvider):
     """PostgreSQL StorageProvider using optional pg8000."""
 
     def __init__(self, connection: Any = None, *, close_connection: bool = True,
-                 connection_pool: DBAPIConnectionPool | None = None) -> None:
+                 connection_pool: DBAPIConnectionPool | None = None,
+                 enable_native_fts: bool = True) -> None:
         super().__init__(connection, dialect="postgresql", close_connection=close_connection,
-                         connection_pool=connection_pool)
+                         connection_pool=connection_pool, enable_native_fts=enable_native_fts)
 
 
 class MySQLStore(DBAPIStorageProvider):
     """MySQL StorageProvider using optional PyMySQL."""
 
     def __init__(self, connection: Any = None, *, close_connection: bool = True,
-                 connection_pool: DBAPIConnectionPool | None = None) -> None:
+                 connection_pool: DBAPIConnectionPool | None = None,
+                 enable_native_fts: bool = True) -> None:
         super().__init__(connection, dialect="mysql", close_connection=close_connection,
-                         connection_pool=connection_pool)
+                         connection_pool=connection_pool, enable_native_fts=enable_native_fts)
 
 
 class MariaDBStore(DBAPIStorageProvider):
     """MariaDB StorageProvider using PyMySQL and the MySQL-compatible protocol."""
 
     def __init__(self, connection: Any = None, *, close_connection: bool = True,
-                 connection_pool: DBAPIConnectionPool | None = None) -> None:
+                 connection_pool: DBAPIConnectionPool | None = None,
+                 enable_native_fts: bool = True) -> None:
         super().__init__(connection, dialect="mariadb", close_connection=close_connection,
-                         connection_pool=connection_pool)
+                         connection_pool=connection_pool, enable_native_fts=enable_native_fts)
