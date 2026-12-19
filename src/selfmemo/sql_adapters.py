@@ -239,9 +239,10 @@ class DBAPIStorageProvider:
                     fencing_token BIGINT NOT NULL DEFAULT 0
                 )
             """)
-            self._execute(connection, """
+            replication_id = "BIGSERIAL PRIMARY KEY" if self.dialect == "postgresql" else "BIGINT AUTO_INCREMENT PRIMARY KEY"
+            self._execute(connection, f"""
                 CREATE TABLE IF NOT EXISTS selfmemo_replication_outbox (
-                    id BIGSERIAL PRIMARY KEY,
+                    id {replication_id},
                     sync_key CHAR(64) NOT NULL UNIQUE,
                     target_backend_id VARCHAR(255) NOT NULL,
                     document_id VARCHAR(255) NOT NULL,
