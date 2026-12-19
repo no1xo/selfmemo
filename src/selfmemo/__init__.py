@@ -10,7 +10,7 @@ from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaRefer
 from .llama_cpp import LlamaCppGenerationProvider
 from .memory import MemoryEngine
 from .memory_store import SQLiteMemoryStore
-from .models import ConsistencyReport, Document, EmbeddingMigrationReport, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
+from .models import Chunk, ConsistencyReport, Document, EmbeddingMigrationReport, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
 from .ports import EmbeddingProvider, VectorStore, VectorStoreInspection
 from .processing import DocumentProcessRequest, DocumentProcessor, OCRProvider, OCRRequest
 from .pipeline import MediaPipeline, MediaPipelineRequest
@@ -24,7 +24,7 @@ from .vector_store import SQLiteVectorStore
 
 __all__ = [
     "ArtifactSegment", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
-    "ContextFormatter", "ContextPolicy", "ContextReport", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
+    "ContextFormatter", "ContextPolicy", "ContextReport", "Chunk", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
     "EmbeddingProviderAdapter", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
     "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
