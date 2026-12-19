@@ -177,10 +177,18 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
         try:
             queued = engine.upsert(document, chunks)
             self.assertEqual([item[0] for item in queued], ["replica-mysql"])
-            self.assertEqual(primary.pending_replication()[0]["operation"], "upsert")
+            first_revision = queued[0][2]
+            revised = Document(doc_id, "transactional durable replication architecture revised")
+            revised_chunks = [Chunk(doc_id + "-chunk", doc_id,
+                                    "transactional durable replication architecture revised", 0)]
+            latest = engine.upsert(revised, revised_chunks)
+            pending = primary.pending_replication()
+            self.assertEqual(len(pending), 1)
+            self.assertGreater(pending[0]["revision"], first_revision)
+            self.assertEqual(pending[0]["operation"], "upsert")
             report = engine.reconcile_pending()
             self.assertEqual((report.scanned, report.replicated, report.failed), (1, 1, 0))
-            self.assertEqual(replica.get_document(doc_id), document)
+            self.assertEqual(replica.get_document(doc_id), revised)
             self.assertEqual([item.document_id for item in replica.search_native(
                 "transactional replication")], [doc_id])
             deleted, _ = engine.delete(doc_id)
