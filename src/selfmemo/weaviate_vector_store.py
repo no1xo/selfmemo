@@ -472,6 +472,8 @@ class WeaviateVectorStore:
                 vector = obj.vector
                 if isinstance(vector, dict):
                     vector = next(iter(vector.values()), [])
+                if callable(getattr(vector, "tolist", None)):
+                    vector = vector.tolist()
                 output.append({
                     "document_id": obj.properties.get("document_id", ""),
                     "chunk_id": obj.properties.get("chunk_id", ""),
