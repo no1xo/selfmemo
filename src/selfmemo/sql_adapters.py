@@ -518,7 +518,17 @@ class DBAPIStorageProvider:
                 + " WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s "
                   "AND lease_until > " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)"),
                 (float(ttl_seconds), lease_name.strip(), owner_id.strip(), fencing_token))
-            return count == 1
+            if count == 1:
+                return True
+            # MySQL may report zero changed rows when a second-level TIMESTAMP
+            # rounds a same-second renewal to the existing value. Verify ownership
+            # and active expiry instead of treating that as a failed renewal.
+            rows, _ = self._execute(connection,
+                "SELECT 1 AS active FROM selfmemo_coordination_leases "
+                "WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s "
+                "AND lease_until > " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)"),
+                (lease_name.strip(), owner_id.strip(), fencing_token))
+            return bool(rows)
 
     def release_coordination_lease(
         self, lease_name: str, owner_id: str, fencing_token: int,
