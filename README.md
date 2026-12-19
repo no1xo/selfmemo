@@ -826,3 +826,11 @@ All workers must coordinate through the same SQL database and use unique owner
 IDs. The lease token is a fencing primitive, not automatic fencing: protected
 writes must persist and reject older tokens. The library does not claim
 distributed consensus, automatic leader promotion, or cross-database atomicity.
+
+## Phase 1.21 — durable SQL replication and native full-text retrieval
+
+DBAPIStorageProvider now supports a durable SQL replication outbox. Primary document upserts/deletes and per-replica replication intents are written in the same SQL transaction. SQLReplicationEngine replays pending intents to registered SQL replicas using idempotent document upsert/delete operations, retains failures for retry, and acknowledges only the matching outbox revision. Delivery is at-least-once: a crash after a replica commit but before acknowledgement can cause a safe replay. This is not a distributed transaction and does not provide automatic primary promotion.
+
+Native lexical retrieval is exposed as search_native(). PostgreSQL uses to_tsvector('simple', ...), plainto_tsquery, ts_rank, and a GIN expression index. MySQL and MariaDB use a FULLTEXT index and MATCH(...) AGAINST(... IN NATURAL LANGUAGE MODE). Tokenization, stopwords, and minimum token lengths remain database-engine-specific. Use FederatedSQLSearch(search_method="search_native") to combine native rankings across independent SQL backends with weighted Reciprocal Rank Fusion; raw engine scores are not compared directly.
+
+The primary's replication outbox is durable, but replica delivery is asynchronous. Replica reads may remain stale until reconciliation succeeds. The coordinator does not claim exactly-once delivery, cross-database atomicity, or safe concurrent stale-writer fencing; applications should run one active reconciler per primary/replica set until a fenced target-apply protocol is configured.
