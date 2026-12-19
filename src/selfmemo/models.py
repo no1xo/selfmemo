@@ -118,3 +118,30 @@ class MemoryRecall:
     memory: MemoryRecord
     score: float
     lexical_score: float
+
+
+@dataclass(frozen=True, slots=True)
+class ConsistencyReport:
+    """Snapshot of vector-index consistency, including optional repair verification."""
+    space: EmbeddingSpace
+    documents_checked: int
+    chunks_checked: int
+    vectors_checked: int
+    missing_vectors: tuple[str, ...] = ()
+    orphan_vectors: tuple[str, ...] = ()
+    stale_vectors: tuple[str, ...] = ()
+    corrupt_vectors: tuple[str, ...] = ()
+    pending_sync: int = 0
+    repaired_documents: tuple[str, ...] = ()
+    repair_errors: dict[str, str] = field(default_factory=dict)
+    remaining_missing_vectors: tuple[str, ...] = ()
+    remaining_orphan_vectors: tuple[str, ...] = ()
+    remaining_stale_vectors: tuple[str, ...] = ()
+    remaining_corrupt_vectors: tuple[str, ...] = ()
+    repair_requested: bool = False
+
+    @property
+    def is_consistent(self) -> bool:
+        return not any((self.pending_sync, self.repair_errors,
+                        self.remaining_missing_vectors, self.remaining_orphan_vectors,
+                        self.remaining_stale_vectors, self.remaining_corrupt_vectors))
