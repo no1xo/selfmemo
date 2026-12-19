@@ -101,8 +101,10 @@ class SQLAdapterTests(unittest.TestCase):
 
     def test_mysql_dialects_generate_native_upsert(self):
         mysql = object.__new__(MySQLStore)
+        mysql.dialect = "mysql"
         self.assertIn("ON DUPLICATE KEY UPDATE", mysql._upsert_document_sql())
         mariadb = object.__new__(MariaDBStore)
+        mariadb.dialect = "mariadb"
         self.assertIn("ON DUPLICATE KEY UPDATE", mariadb._upsert_document_sql())
 
     def test_postgresql_generates_conflict_upsert(self):
