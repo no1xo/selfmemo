@@ -137,14 +137,20 @@ class SQLiteStore:
             item_id, revision = self._enqueue_vector_sync("delete", document_id, space, {})
             return cursor.rowcount > 0, item_id, revision
 
-    def pending_vector_sync(self, *, limit: int = 100) -> list[dict[str, object]]:
+    def pending_vector_sync(self, *, limit: int = 100, space: EmbeddingSpace | None = None) -> list[dict[str, object]]:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
-        rows = self._connection.execute("""
+        sql = """
             SELECT id, document_id, provider, model, version, dimensions,
                    operation, payload_json, revision, attempts, last_error
-            FROM vector_sync_outbox ORDER BY updated_at, id LIMIT ?
-        """, (limit,)).fetchall()
+            FROM vector_sync_outbox
+        """
+        parameters: tuple[object, ...] = ()
+        if space is not None:
+            sql += " WHERE provider=? AND model=? AND version=? AND dimensions=?"
+            parameters = (space.provider, space.model, space.version, space.dimensions)
+        sql += " ORDER BY updated_at, id LIMIT ?"
+        rows = self._connection.execute(sql, (*parameters, limit)).fetchall()
         return [{
             "id": int(row["id"]), "document_id": row["document_id"],
             "space": EmbeddingSpace(row["provider"], row["model"], row["version"], row["dimensions"]),
@@ -176,6 +182,15 @@ class SQLiteStore:
             FROM vector_sync_outbox
         """).fetchone()
         return {"pending": int(row["pending"]), "attempts": int(row["attempts"])}
+
+    def list_document_chunks(self) -> list[Chunk]:
+        """Return the authoritative local chunk inventory in deterministic order."""
+        rows = self._connection.execute("""
+            SELECT id, document_id, text, ordinal, metadata_json
+            FROM chunks ORDER BY document_id, ordinal, id
+        """).fetchall()
+        return [Chunk(row["id"], row["document_id"], row["text"], int(row["ordinal"]),
+                      json.loads(row["metadata_json"])) for row in rows]
 
     def get_document(self, document_id: str) -> Document | None:
         row = self._connection.execute(
