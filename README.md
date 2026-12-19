@@ -106,7 +106,7 @@ The fake OCR provider is for tests and examples only; it does not perform OCR.
 my_ocr_adapter is an application-supplied implementation of OCRProvider; the core does not include Tesseract.
 
 ### Provider adapter base
-- ProviderAdapterBase provides a synchronous execution boundary with explicit open/close lifecycle and context-manager support.
+- ProviderAdapterBase provides a synchronous execution boundary with explicit close lifecycle and context-manager support.
 - ProviderExecutionPolicy validates timeout and bounded retry/backoff settings.
 - ProviderExecutionError normalizes provider ID, operation, stable error code, retryability, and attempt count.
 - TimeoutError and ConnectionError are classified as retryable; unknown exceptions are non-retryable unless an adapter raises ProviderExecutionError with an explicit classification.
