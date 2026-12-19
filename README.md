@@ -494,3 +494,53 @@ create a distributed transaction with a remote vector database; vector updates
 remain at-least-once and are made idempotent by the vector adapter's upsert and
 delete contract. No automatic retry is performed for writes whose commit
 outcome is unknown.
+
+
+## Phase 1.18.1 — Optional Qdrant vector backend
+
+The core remains free of a mandatory vector-database SDK. Install the Qdrant
+adapter with `pip install "selfmemo[vector-qdrant]"`. The reviewed
+`qdrant-client` dependency is Apache-2.0; the upstream project supports local
+embedded mode, self-hosted HTTP/gRPC endpoints, and Qdrant Cloud. The optional
+runtime dependency and its transitive packages are audited in CI.
+
+`QdrantVectorStore` implements both `VectorStore` and
+`VectorStoreInspection`:
+
+- `connect_local(path)` opens embedded Qdrant; a filesystem path persists data.
+- `connect_server(url, api_key=...)` connects to a self-hosted endpoint.
+- `connect_cloud(https_url, api_key=...)` requires HTTPS and an explicit key.
+- Every complete `EmbeddingSpace` maps to a deterministic, separate collection.
+- Point IDs are deterministic UUIDs derived from document/chunk identity.
+- Upserts are idempotent and replace obsolete chunks only after new points have
+  been accepted; a replay after partial failure is safe.
+- Delete operations are scoped to the requested embedding space, or to
+  collections owned by this adapter prefix when no space is supplied.
+- Read-only inventory supports the existing consistency auditor.
+- Retry is limited to transport/timeouts and HTTP 429/5xx; authentication,
+  validation, and other client errors are not retried.
+
+Example:
+
+```python
+from selfmemo import QdrantVectorStore
+
+# Embedded persistent database:
+vectors = QdrantVectorStore.connect_local("~/.local/share/selfmemo/qdrant")
+
+# Self-hosted or cloud:
+# vectors = QdrantVectorStore.connect_server("https://qdrant.example.net", api_key=secret)
+# vectors = QdrantVectorStore.connect_cloud("https://cluster-id.region.cloud.qdrant.io", api_key=secret)
+
+# Pass vectors to RAGEngine together with an EmbeddingProvider.
+```
+
+Qdrant local and server integration tests run in CI. The adapter does not
+download embedding models; embedding generation remains the independent
+`EmbeddingProvider` responsibility. Qdrant Cloud requires a valid endpoint
+and API key supplied by the application. Secrets must not be embedded in URLs
+or committed to source control.
+
+This is the first concrete adapter in the Phase 1.18 provider ecosystem.
+LanceDB, Milvus/Zilliz, Weaviate, and Pinecone remain separate optional
+integrations and are not advertised as implemented by this phase.
