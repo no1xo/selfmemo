@@ -4,7 +4,7 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from selfmemo import (BackendDescriptor, BackendRegistry, Chunk, Document, EmbeddingSpace, FederatedSQLSearch, MariaDBStore, MySQLStore, PostgreSQLStore, SQLLeaseCoordinator)
+from selfmemo import (BackendDescriptor, BackendRegistry, Chunk, Document, EmbeddingSpace, FederatedSQLSearch, MariaDBStore, MySQLStore, PostgreSQLStore, SQLLeaseCoordinator, SQLReplicationEngine)
 
 
 ENABLED = os.environ.get("SELFMEMO_SQL_INTEGRATION") == "1"
@@ -25,6 +25,8 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             results = store.search("database transactional")
             self.assertEqual([result.document_id for result in results], [doc_id])
             self.assertEqual(results[0].score, 1.0)
+            native = store.search_native("transactional persistence", limit=5)
+            self.assertEqual([result.document_id for result in native], [doc_id])
             store.upsert_document(
                 Document(doc_id, "replacement content"),
                 [Chunk(doc_id + "-replacement", doc_id, "replacement content", 0)],
@@ -144,6 +146,49 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                 if doc_id:
                     store.delete_document(doc_id)
                 store.close()
+
+    def test_durable_sql_replication_and_native_fulltext(self):
+        primary = PostgreSQLStore.connect_postgresql(
+            host="127.0.0.1", port=5432, database="selfmemo_test",
+            user="postgres", password="selfmemo-test-password", timeout_seconds=10,
+            connect_kwargs={"ssl_context": False},
+        )
+        replica = MySQLStore.connect_mysql(
+            host="127.0.0.1", port=3306, database="selfmemo_test",
+            user="selfmemo", password="selfmemo-test-password", timeout_seconds=10,
+        )
+        registry = BackendRegistry()
+        registry.register(BackendDescriptor(
+            "primary-pg", "sql", "postgresql", "remote", role="primary", priority=1,
+        ), primary)
+        registry.register(BackendDescriptor(
+            "replica-mysql", "sql", "mysql", "remote", role="replica", priority=2,
+        ), replica)
+        engine = SQLReplicationEngine(registry)
+        doc_id = "replication-" + uuid.uuid4().hex
+        document = Document(doc_id, "transactional durable replication architecture")
+        chunks = [Chunk(doc_id + "-chunk", doc_id,
+                        "transactional durable replication architecture", 0)]
+        try:
+            queued = engine.upsert(document, chunks)
+            self.assertEqual([item[0] for item in queued], ["replica-mysql"])
+            self.assertEqual(primary.pending_replication()[0]["operation"], "upsert")
+            report = engine.reconcile_pending()
+            self.assertEqual((report.scanned, report.replicated, report.failed), (1, 1, 0))
+            self.assertEqual(replica.get_document(doc_id), document)
+            self.assertEqual([item.document_id for item in replica.search_native(
+                "transactional replication")], [doc_id])
+            deleted, _ = engine.delete(doc_id)
+            self.assertTrue(deleted)
+            report = engine.reconcile_pending()
+            self.assertEqual(report.replicated, 1)
+            self.assertIsNone(replica.get_document(doc_id))
+            self.assertEqual(primary.pending_replication(), [])
+        finally:
+            primary.delete_document(doc_id)
+            replica.delete_document(doc_id)
+            primary.close()
+            replica.close()
 
     def test_postgresql_live_round_trip(self):
         store = PostgreSQLStore.connect_postgresql(
