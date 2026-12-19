@@ -516,6 +516,105 @@ class RAGEngine:
     def search(self, query: str, *, limit: int = 5) -> list[SearchResult]:
         return self.store.search(query, limit=limit)
 
+    @staticmethod
+    def _rrf_fuse(
+        lexical: Sequence[SearchResult],
+        semantic: Sequence[SearchResult],
+        *,
+        limit: int,
+        lexical_weight: float,
+        semantic_weight: float,
+        rrf_k: int,
+    ) -> list[SearchResult]:
+        """Fuse ranked lists without comparing incomparable backend score scales."""
+        fused: dict[tuple[str, str], dict[str, object]] = {}
+
+        for source_name, results, weight in (
+            ("lexical", lexical, lexical_weight),
+            ("semantic", semantic, semantic_weight),
+        ):
+            seen: set[tuple[str, str]] = set()
+            for rank, result in enumerate(results, start=1):
+                key = (result.document_id, result.chunk_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                contribution = weight / (rrf_k + rank)
+                current = fused.get(key)
+                if current is None:
+                    fused[key] = {
+                        "result": result,
+                        "score": contribution,
+                        "sources": {source_name},
+                        "best_rank": rank,
+                    }
+                else:
+                    current["score"] = float(current["score"]) + contribution
+                    current["sources"].add(source_name)
+                    current["best_rank"] = min(int(current["best_rank"]), rank)
+
+        ranked = sorted(
+            fused.items(),
+            key=lambda item: (
+                -float(item[1]["score"]),
+                int(item[1]["best_rank"]),
+                item[0][0],
+                item[0][1],
+            ),
+        )
+        output: list[SearchResult] = []
+        for (document_id, chunk_id), entry in ranked[:limit]:
+            result = entry["result"]
+            sources = "+".join(sorted(entry["sources"]))
+            output.append(SearchResult(
+                document_id=document_id,
+                chunk_id=chunk_id,
+                text=result.text,
+                score=float(entry["score"]),
+                metadata=result.metadata,
+                source=f"hybrid:{sources}",
+            ))
+        return output
+
+    def search_hybrid(
+        self,
+        query: str,
+        *,
+        limit: int = 5,
+        candidate_limit: int | None = None,
+        lexical_weight: float = 1.0,
+        semantic_weight: float = 1.0,
+        rrf_k: int = 60,
+    ) -> list[SearchResult]:
+        """Combine lexical FTS and vector rankings using weighted RRF."""
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("query must be a non-empty string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if candidate_limit is None:
+            candidate_limit = max(limit * 4, 20)
+        if isinstance(candidate_limit, bool) or not isinstance(candidate_limit, int) or candidate_limit < limit:
+            raise ValueError("candidate_limit must be an integer greater than or equal to limit")
+        if isinstance(rrf_k, bool) or not isinstance(rrf_k, int) or rrf_k <= 0:
+            raise ValueError("rrf_k must be a positive integer")
+        for name, weight in (("lexical_weight", lexical_weight),
+                             ("semantic_weight", semantic_weight)):
+            if isinstance(weight, bool) or not isinstance(weight, Real):
+                raise TypeError(f"{name} must be a real number")
+            if not math.isfinite(weight) or weight <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+        if self.embedding_provider is None or self.vector_store is None:
+            raise RuntimeError("hybrid search requires an embedding provider and vector store")
+
+        lexical = self.store.search(query, limit=candidate_limit)
+        semantic = self.search_semantic(query, limit=candidate_limit)
+        return self._rrf_fuse(
+            lexical, semantic, limit=limit,
+            lexical_weight=float(lexical_weight),
+            semantic_weight=float(semantic_weight),
+            rrf_k=rrf_k,
+        )
+
     def search_semantic(self, query: str, *, limit: int = 5) -> list[SearchResult]:
         if self.embedding_provider is None or self.vector_store is None:
             raise RuntimeError("semantic search requires an embedding provider and vector store")
