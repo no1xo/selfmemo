@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from numbers import Real
 
 from .chunking import chunk_document
@@ -585,8 +585,13 @@ class RAGEngine:
         lexical_weight: float = 1.0,
         semantic_weight: float = 1.0,
         rrf_k: int = 60,
+        weight_resolver: Callable[[str], tuple[float, float]] | None = None,
     ) -> list[SearchResult]:
-        """Combine lexical FTS and vector rankings using weighted RRF."""
+        """Combine lexical FTS and vector rankings using weighted RRF.
+
+        An optional resolver can select (lexical_weight, semantic_weight) per query.
+        Applications own and evaluate that query-dependent policy.
+        """
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
@@ -597,6 +602,13 @@ class RAGEngine:
             raise ValueError("candidate_limit must be an integer greater than or equal to limit")
         if isinstance(rrf_k, bool) or not isinstance(rrf_k, int) or rrf_k <= 0:
             raise ValueError("rrf_k must be a positive integer")
+        if weight_resolver is not None:
+            if not callable(weight_resolver):
+                raise TypeError("weight_resolver must be callable")
+            resolved = weight_resolver(query)
+            if not isinstance(resolved, (tuple, list)) or len(resolved) != 2:
+                raise TypeError("weight_resolver must return (lexical_weight, semantic_weight)")
+            lexical_weight, semantic_weight = resolved
         for name, weight in (("lexical_weight", lexical_weight),
                              ("semantic_weight", semantic_weight)):
             if isinstance(weight, bool) or not isinstance(weight, Real):
