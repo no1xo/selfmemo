@@ -22,7 +22,7 @@ from .sqlite_store import SQLiteStore
 from .sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore, StaleReplicationTokenError
 from .sql_pool import DBAPIConnectionPool
 from .sql_federation import (FederatedSQLSearch, FederatedSQLSearchError, FederatedSQLSearchReport, SQLBackendRouter, SQLLease, SQLLeaseCoordinator, SQLQueryFailure)
-from .sql_replication import SQLReplicationEngine, SQLReplicationFailure, SQLReplicationReport, SQLReplicationTargetStatus
+from .sql_replication import (SQLReplicaConsistencyReport, SQLReplicaConsistencyStatus, SQLReplicationEngine, SQLReplicationFailure, SQLReplicationReport, SQLReplicationTargetStatus)
 from .qdrant_vector_store import QdrantVectorStore
 from .lancedb_vector_store import LanceDBVectorStore
 from .milvus_vector_store import MilvusVectorStore
