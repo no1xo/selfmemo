@@ -16,6 +16,10 @@ class RetrievalStore(Protocol):
     def search(self, query: str, *, limit: int = 5) -> list[SearchResult]: ...
 
 
+class StorageProvider(DocumentStore, RetrievalStore, Protocol):
+    """Provider implementing both document persistence and retrieval."""
+
+
 class RAGProvider(Protocol):
     """Adapter contract for LlamaIndex, Haystack, or another RAG framework."""
 
