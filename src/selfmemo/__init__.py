@@ -34,4 +34,4 @@ __all__ = [
     "SQLiteMemoryStore", "SQLiteStore", "SQLiteVectorStore", "SearchResult", "TokenBudget",
     "TokenCounter", "Utf8ByteCounter", "VectorRecord",
 ]
-__version__ = "0.10.0"
+__version__ = "0.11.0"
