@@ -870,7 +870,7 @@ chunk inventory. `SQLReplicationEngine.audit_replica_consistency()` compares
 the authoritative primary inventory against each selected replica, including
 document text, metadata, chunk IDs, chunk order, chunk text, and chunk metadata.
 It reports missing documents, replica-only orphan documents, and documents
-whose content or chunk inventory differs. Empty-chunk documents are included.
+whose content or chunk inventory differs. It also flags dangling chunks that refer to no document; dangling chunks on a replica are queued for deletion, while corruption on the authoritative primary is reported for operator intervention. Empty-chunk documents are included.
 
 The audit is read-only by default:
 
