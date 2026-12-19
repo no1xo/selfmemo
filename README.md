@@ -160,3 +160,47 @@ provider.close()
 The adapter maps generation settings to `/v1/chat/completions`, supports an optional bearer API key, enforces the configured HTTP timeout, and uses the shared bounded retry policy for timeouts, connection failures, rate limits, and server errors. Client errors and malformed responses are not retried. `config.extra` may add server-specific fields but cannot override standard request fields. Context is sent as a separate system message marked as untrusted reference material; consuming applications must still enforce their own prompt hierarchy and input-trust boundaries.
 
 Tests use a local mock HTTP server and do not require a running model. This adapter provides text generation only; it is not an OCR, speech, or vision integration.
+
+
+## Optional FastEmbed backend (Phase 1.10)
+
+Install the optional CPU embedding runtime with `pip install "selfmemo[fastembed]"`.
+The core package remains dependency-free. FastEmbed uses ONNX Runtime and yields
+NumPy vectors; `FastEmbedBackend` converts them to ordinary Python sequences
+without L2 normalization. The adapter validates batch size, dimensions, finite
+values, and non-zero vectors.
+
+```python
+from selfmemo import (
+    EmbeddingProviderAdapter, EmbeddingSpace, FastEmbedBackend,
+    ProviderCapability, ProviderDescriptor, ProviderExecutionPolicy,
+)
+
+model_name = "BAAI/bge-small-en-v1.5"
+backend = FastEmbedBackend(model_name=model_name, cache_dir="~/.cache/fastembed")
+space = EmbeddingSpace(
+    provider="fastembed",
+    model=model_name,
+    version="configured",
+    dimensions=backend.embedding_size,
+)
+provider = EmbeddingProviderAdapter(
+    ProviderDescriptor(
+        "fastembed", "FastEmbed", "1",
+        (ProviderCapability("embedding.generate"),),
+    ),
+    space,
+    backend,
+    # FastEmbed's synchronous API cannot cancel an in-flight inference call.
+    execution_policy=ProviderExecutionPolicy(timeout_seconds=None),
+)
+vectors = provider.embed(["A local-first memory system."])
+provider.close()
+```
+
+FastEmbed model files are downloaded on first initialization unless
+`local_files_only=True` is supplied. The caller owns the backend/model lifecycle.
+FastEmbed's inference API does not expose cancellable timeouts; configure
+`timeout_seconds=None` rather than relying on a timeout the backend cannot enforce.
+The optional real-model smoke test runs in a dedicated GitHub Actions job;
+ordinary unit tests use a fake model and do not download model weights.
