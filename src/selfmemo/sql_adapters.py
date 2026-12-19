@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 from threading import RLock
-from typing import Any, Callable, Sequence
+from typing import Any, Sequence
 
 from .models import Chunk, Document, SearchResult
 
@@ -56,7 +56,7 @@ class DBAPIStorageProvider:
         connection = pg8000.dbapi.connect(host=host, database=database, user=user,
                                           password=password, port=port,
                                           timeout=float(timeout_seconds), **kwargs)
-        return cls(connection, dialect="postgresql")
+        return cls(connection) if cls is not DBAPIStorageProvider else cls(connection, dialect="postgresql")
 
     @classmethod
     def connect_mysql(cls, *, host: str, database: str, user: str,
@@ -82,7 +82,7 @@ class DBAPIStorageProvider:
                                      read_timeout=max(1, int(timeout_seconds)),
                                      write_timeout=max(1, int(timeout_seconds)),
                                      autocommit=False, **kwargs)
-        return cls(connection, dialect=dialect)
+        return cls(connection) if cls is not DBAPIStorageProvider else cls(connection, dialect=dialect)
 
     def _ensure_open(self) -> None:
         if self._closed:
@@ -115,7 +115,6 @@ class DBAPIStorageProvider:
             try:
                 self._execute(f"CREATE TABLE IF NOT EXISTS selfmemo_documents ({docs})")
                 self._execute(f"CREATE TABLE IF NOT EXISTS selfmemo_chunks ({chunks})")
-                self._execute("CREATE INDEX IF NOT EXISTS idx_selfmemo_chunks_document ON selfmemo_chunks(document_id)")
                 self._connection.commit()
             except Exception:
                 self._connection.rollback()
@@ -186,12 +185,12 @@ class DBAPIStorageProvider:
         clauses = " AND ".join("LOWER(text) LIKE LOWER(%s)" for _ in terms)
         params = tuple("%" + term.replace("%", "\\%").replace("_", "\\_") + "%" for term in terms)
         sql = ("SELECT id AS chunk_id, document_id, text, metadata_json FROM selfmemo_chunks "
-               f"WHERE {clauses} ORDER BY document_id, ordinal, id")
+               f"WHERE {clauses} ORDER BY document_id, ordinal, id LIMIT %s")
         with self._lock:
             self._ensure_open()
-            rows, _ = self._execute(sql, params)
+            rows, _ = self._execute(sql, (*params, limit))
         results = []
-        for row in rows[:limit]:
+        for row in rows:
             results.append(SearchResult(
                 document_id=row["document_id"], chunk_id=row["chunk_id"],
                 text=row["text"], score=1.0 / (1 + len(terms)),
