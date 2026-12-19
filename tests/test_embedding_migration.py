@@ -1,6 +1,6 @@
 import unittest
 
-from selfmemo import Document, EmbeddingSpace, RAGEngine, SQLiteStore, SQLiteVectorStore
+from selfmemo import (Document, EmbeddingSpace, EvaluationDataset, EvaluationQuery, RAGEngine, SQLiteStore, SQLiteVectorStore)
 
 
 class DeterministicEmbedding:
@@ -66,6 +66,24 @@ class EmbeddingMigrationTests(unittest.TestCase):
         self.assertEqual(len(self.vectors.list_vectors(space=self.source.space)),
                          report.chunks_total)
         self.assertEqual(self.store.get_active_embedding_space(), None)
+
+    def test_source_and_target_spaces_are_benchmarked_on_same_dataset(self):
+        self._seed()
+        migrated = self.rag.migrate_embedding_space(self.target, dry_run=False)
+        self.assertTrue(migrated.successful)
+        dataset = EvaluationDataset((
+            EvaluationQuery("q-alpha", "alpha query", ("doc-a",)),
+            EvaluationQuery("q-beta", "beta query", ("doc-b",)),
+        ), name="migration-quality")
+        reports = self.rag.compare_embedding_spaces(
+            dataset, self.source, self.target, k=2
+        )
+        self.assertEqual(len(reports), 2)
+        self.assertEqual(
+            {report.dataset_name for report in reports.values()},
+            {"migration-quality"},
+        )
+        self.assertTrue(all(report.metrics.query_count == 2 for report in reports.values()))
 
     def test_cutover_is_persisted_and_rollback_is_verified(self):
         self._seed()
