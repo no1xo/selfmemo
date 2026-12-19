@@ -241,6 +241,15 @@ class ReplicatedVectorStore:
     ) -> list[SearchResult]:
         return self.router.search_vectors(query_vector, space=space, limit=limit)
 
+    def list_vectors(self, *, space: EmbeddingSpace) -> list[dict[str, object]]:
+        primary, _ = self._targets()
+        inspector = getattr(primary.provider, "list_vectors", None)
+        if not callable(inspector):
+            raise NotImplementedError(
+                f"primary backend {primary.descriptor.backend_id} does not support vector inventory"
+            )
+        return inspector(space=space)
+
     def close(self) -> None:
         # The registry owns provider lifetimes; this wrapper does not close them.
 
