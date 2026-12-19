@@ -175,7 +175,19 @@ class EmbeddingAdapterTests(unittest.TestCase):
         self.assertEqual(len(backend.calls), 1)
 
     def test_retryable_backend_error_is_retried(self):
-        backend = FakeBackend([ConnectionError("temporary"), [[1, 2, 3]]])
+        class RetryBackend:
+            def __init__(self):
+                self.responses = [ConnectionError("temporary"), [[1, 2, 3]]]
+                self.calls = []
+
+            def embed(self, texts, *, timeout_seconds):
+                self.calls.append((tuple(texts), timeout_seconds))
+                response = self.responses.pop(0)
+                if isinstance(response, Exception):
+                    raise response
+                return response
+
+        backend = RetryBackend()
         adapter = EmbeddingProviderAdapter(
             make_descriptor("embedding.generate"),
             make_space(),
