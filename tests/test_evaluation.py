@@ -95,7 +95,7 @@ class RetrievalMetricTests(unittest.TestCase):
         report = RetrievalEvaluator().evaluate(
             dataset, lambda query, k: [hit("doc"), hit("doc"), hit("other")], k=2
         )
-        self.assertEqual(report.query_results[0].retrieved_ids, ("doc",))
+        self.assertEqual(report.query_results[0].retrieved_ids, ("doc", "other"))
         self.assertEqual(report.metrics.precision_at_k, 0.5)
 
     def test_memory_records_are_supported(self):
