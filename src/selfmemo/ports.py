@@ -28,6 +28,11 @@ class VectorStore(Protocol):
     def delete_document(self, document_id: str, *,
                         space: EmbeddingSpace | None = None) -> int: ...
 
+class VectorStoreInspection(Protocol):
+    """Optional capability for migration and full-index consistency audits."""
+    def list_vectors(self, *, space: EmbeddingSpace) -> list[dict[str, object]]: ...
+
+
 class RAGProvider(Protocol):
     """Adapter contract for LlamaIndex, Haystack, or another RAG framework."""
     def retrieve(self, query: str, *, limit: int = 5) -> Sequence[object]: ...
