@@ -63,6 +63,13 @@ class SQLiteStore:
                 CREATE INDEX IF NOT EXISTS idx_vector_sync_outbox_pending
                 ON vector_sync_outbox(updated_at, id)
             """)
+            self._connection.execute("""
+                CREATE TABLE IF NOT EXISTS active_embedding_space (
+                    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                    provider TEXT NOT NULL, model TEXT NOT NULL,
+                    version TEXT NOT NULL, dimensions INTEGER NOT NULL
+                )
+            """)
 
     def _write_document(self, document: Document, chunks: Sequence[Chunk]) -> None:
         self._connection.execute(
@@ -191,6 +198,28 @@ class SQLiteStore:
         """).fetchall()
         return [Chunk(row["id"], row["document_id"], row["text"], int(row["ordinal"]),
                       json.loads(row["metadata_json"])) for row in rows]
+
+    def get_active_embedding_space(self) -> EmbeddingSpace | None:
+        row = self._connection.execute("""
+            SELECT provider, model, version, dimensions
+            FROM active_embedding_space WHERE singleton=1
+        """).fetchone()
+        if row is None:
+            return None
+        return EmbeddingSpace(row["provider"], row["model"], row["version"],
+                              int(row["dimensions"]))
+
+    def set_active_embedding_space(self, space: EmbeddingSpace) -> None:
+        if not isinstance(space, EmbeddingSpace):
+            raise TypeError("space must be an EmbeddingSpace")
+        with self._connection:
+            self._connection.execute("""
+                INSERT INTO active_embedding_space(singleton, provider, model, version, dimensions)
+                VALUES (1, ?, ?, ?, ?)
+                ON CONFLICT(singleton) DO UPDATE SET
+                    provider=excluded.provider, model=excluded.model,
+                    version=excluded.version, dimensions=excluded.dimensions
+            """, (space.provider, space.model, space.version, space.dimensions))
 
     def get_document(self, document_id: str) -> Document | None:
         row = self._connection.execute(
