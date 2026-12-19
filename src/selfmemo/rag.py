@@ -9,7 +9,7 @@ from numbers import Real
 
 from .chunking import chunk_document
 from .external import normalize_external_results
-from .models import Chunk, ConsistencyReport, Document, EmbeddingSpace, IngestReport, SearchResult, VectorRecord
+from .models import Chunk, ConsistencyReport, Document, EmbeddingMigrationReport, EmbeddingSpace, IngestReport, SearchResult, VectorRecord
 from .ports import EmbeddingProvider, RAGProvider, StorageProvider, VectorStore
 
 
@@ -49,6 +49,13 @@ class RAGEngine:
         self.store = store
         self.embedding_provider = embedding_provider
         self.vector_store = vector_store
+        active_reader = getattr(store, "get_active_embedding_space", None)
+        active_space = active_reader() if callable(active_reader) else None
+        if active_space is not None:
+            if embedding_provider is None or embedding_provider.space != active_space:
+                raise ValueError(
+                    "configured embedding provider does not match the persisted active embedding space"
+                )
 
     def _build_vector_records(self, chunks: Sequence[Chunk]) -> list[VectorRecord]:
         assert self.embedding_provider is not None
@@ -152,6 +159,164 @@ class RAGEngine:
                     report["succeeded"] += 1
                 else:
                     report["superseded"] += 1
+        return report
+
+    def migrate_embedding_space(self, target_provider: EmbeddingProvider, *,
+                                batch_size: int = 32, dry_run: bool = True) -> EmbeddingMigrationReport:
+        """Copy the authoritative local corpus into a new namespace without switching search."""
+        if self.embedding_provider is None or self.vector_store is None:
+            raise RuntimeError("embedding migration requires a configured source embedding provider and vector store")
+        if not callable(getattr(target_provider, "embed", None)) or not isinstance(
+                getattr(target_provider, "space", None), EmbeddingSpace):
+            raise TypeError("target_provider must implement the EmbeddingProvider contract")
+        source_space = self.embedding_provider.space
+        target_space = target_provider.space
+        if source_space == target_space:
+            raise ValueError("target embedding space must differ from the source space")
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
+
+        list_chunks = getattr(self.store, "list_document_chunks", None)
+        pending_reader = getattr(self.store, "pending_vector_sync", None)
+        if not callable(list_chunks) or not callable(pending_reader):
+            raise RuntimeError("migration requires local chunk inventory and durable outbox support")
+        chunks = list_chunks()
+        grouped: dict[str, list[Chunk]] = {}
+        for chunk in chunks:
+            grouped.setdefault(chunk.document_id, []).append(chunk)
+        document_ids = tuple(sorted(grouped))
+        pending = pending_reader(limit=2_147_483_647, space=target_space)
+        if pending:
+            raise RuntimeError("target embedding space has pending outbox work; resolve it before migration")
+
+        if dry_run:
+            return EmbeddingMigrationReport(
+                source_space, target_space, len(document_ids), len(chunks),
+                dry_run=True,
+            )
+
+        migrated: list[str] = []
+        errors: dict[str, str] = {}
+        # A document is the vector-store replacement unit. Keep all its chunks
+        # together because SQLiteVectorStore.upsert_vectors replaces that document
+        # atomically within the selected embedding namespace.
+        for offset in range(0, len(document_ids), batch_size):
+            for document_id in document_ids[offset:offset + batch_size]:
+                local_chunks = grouped[document_id]
+                try:
+                    embedded = target_provider.embed([chunk.text for chunk in local_chunks])
+                    vectors = _validated_embedding_batch(
+                        embedded, expected_count=len(local_chunks),
+                        dimensions=target_space.dimensions,
+                    )
+                    records = [
+                        VectorRecord(chunk.document_id, chunk.id, target_space, vector,
+                                     chunk.metadata, chunk.text)
+                        for chunk, vector in zip(local_chunks, vectors)
+                    ]
+                    self.vector_store.upsert_vectors(records)
+                except Exception as exc:
+                    errors[document_id] = f"{type(exc).__name__}: {exc}"
+                else:
+                    migrated.append(document_id)
+
+        verification = None
+        try:
+            snapshot = self._inspect_vector_consistency(target_space)
+            verification = ConsistencyReport(
+                space=target_space,
+                documents_checked=snapshot["documents_checked"],
+                chunks_checked=len(snapshot["chunks"]),
+                vectors_checked=len(snapshot["rows"]),
+                missing_vectors=snapshot["missing"],
+                orphan_vectors=snapshot["orphan"],
+                stale_vectors=snapshot["stale"],
+                corrupt_vectors=snapshot["corrupt"],
+                pending_sync=len(pending_reader(limit=2_147_483_647, space=target_space)),
+                remaining_missing_vectors=snapshot["missing"],
+                remaining_orphan_vectors=snapshot["orphan"],
+                remaining_stale_vectors=snapshot["stale"],
+                remaining_corrupt_vectors=snapshot["corrupt"],
+            )
+        except Exception as exc:
+            errors["verification"] = f"{type(exc).__name__}: {exc}"
+
+        return EmbeddingMigrationReport(
+            source_space, target_space, len(document_ids), len(chunks),
+            tuple(migrated), errors, verification, dry_run=False, cutover=False,
+        )
+
+    def cutover_embedding_space(self, target_provider: EmbeddingProvider) -> ConsistencyReport:
+        """Persist and activate a target space only after a clean full-corpus audit."""
+        if self.embedding_provider is None or self.vector_store is None:
+            raise RuntimeError("cutover requires an active embedding provider and vector store")
+        if not isinstance(getattr(target_provider, "space", None), EmbeddingSpace):
+            raise TypeError("target_provider must expose a valid EmbeddingSpace")
+        if not callable(getattr(target_provider, "embed", None)):
+            raise TypeError("target_provider must implement embed")
+        if target_provider.space == self.embedding_provider.space:
+            raise ValueError("target embedding space is already active")
+        snapshot = self._inspect_vector_consistency(target_provider.space)
+        pending_reader = getattr(self.store, "pending_vector_sync", None)
+        activate = getattr(self.store, "set_active_embedding_space", None)
+        if not callable(pending_reader) or not callable(activate):
+            raise RuntimeError("cutover requires persistent active-space and outbox support")
+        pending_count = len(pending_reader(limit=2_147_483_647, space=target_provider.space))
+        report = ConsistencyReport(
+            space=target_provider.space,
+            documents_checked=snapshot["documents_checked"],
+            chunks_checked=len(snapshot["chunks"]),
+            vectors_checked=len(snapshot["rows"]),
+            missing_vectors=snapshot["missing"],
+            orphan_vectors=snapshot["orphan"],
+            stale_vectors=snapshot["stale"],
+            corrupt_vectors=snapshot["corrupt"],
+            pending_sync=pending_count,
+            remaining_missing_vectors=snapshot["missing"],
+            remaining_orphan_vectors=snapshot["orphan"],
+            remaining_stale_vectors=snapshot["stale"],
+            remaining_corrupt_vectors=snapshot["corrupt"],
+        )
+        if not report.is_consistent:
+            raise RuntimeError("cutover refused: target embedding space failed consistency verification")
+        activate(target_provider.space)
+        self.embedding_provider = target_provider
+        return report
+
+    def rollback_embedding_space(self, previous_provider: EmbeddingProvider) -> ConsistencyReport:
+        """Switch back only when the previous namespace still matches local documents."""
+        if self.embedding_provider is None or self.vector_store is None:
+            raise RuntimeError("rollback requires an active embedding provider and vector store")
+        if not callable(getattr(previous_provider, "embed", None)) or not isinstance(
+                getattr(previous_provider, "space", None), EmbeddingSpace):
+            raise TypeError("previous_provider must implement the EmbeddingProvider contract")
+        if previous_provider.space == self.embedding_provider.space:
+            raise ValueError("previous embedding space is already active")
+        snapshot = self._inspect_vector_consistency(previous_provider.space)
+        pending_reader = getattr(self.store, "pending_vector_sync", None)
+        activate = getattr(self.store, "set_active_embedding_space", None)
+        if not callable(pending_reader) or not callable(activate):
+            raise RuntimeError("rollback requires persistent active-space and outbox support")
+        pending_count = len(pending_reader(limit=2_147_483_647, space=previous_provider.space))
+        report = ConsistencyReport(
+            space=previous_provider.space,
+            documents_checked=snapshot["documents_checked"],
+            chunks_checked=len(snapshot["chunks"]),
+            vectors_checked=len(snapshot["rows"]),
+            missing_vectors=snapshot["missing"],
+            orphan_vectors=snapshot["orphan"],
+            stale_vectors=snapshot["stale"],
+            corrupt_vectors=snapshot["corrupt"],
+            pending_sync=pending_count,
+            remaining_missing_vectors=snapshot["missing"],
+            remaining_orphan_vectors=snapshot["orphan"],
+            remaining_stale_vectors=snapshot["stale"],
+            remaining_corrupt_vectors=snapshot["corrupt"],
+        )
+        if not report.is_consistent:
+            raise RuntimeError("rollback refused: previous embedding space is not consistent")
+        activate(previous_provider.space)
+        self.embedding_provider = previous_provider
         return report
 
     def _inspect_vector_consistency(self, space: EmbeddingSpace) -> dict[str, object]:
