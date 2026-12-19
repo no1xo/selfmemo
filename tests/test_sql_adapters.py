@@ -69,6 +69,21 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertIsNone(self.store.get_document("doc-1"))
         self.assertEqual(self.store.search("database storage"), [])
 
+    def test_list_documents_returns_empty_chunk_documents_and_sorted_inventory(self):
+        self.store.upsert_document(Document("z-doc", "zero chunks"), [])
+        self.store.upsert_document(
+            Document("a-doc", "has chunks", {"kind": "test"}),
+            [Chunk("a-chunk", "a-doc", "has chunks", 0, {"ordinal": 0})],
+        )
+        self.assertEqual(
+            self.store.list_documents(),
+            [Document("a-doc", "has chunks", {"kind": "test"}), Document("z-doc", "zero chunks")],
+        )
+        self.assertEqual(
+            self.store.list_document_chunks(),
+            [Chunk("a-chunk", "a-doc", "has chunks", 0, {"ordinal": 0})],
+        )
+
     def test_upsert_replaces_chunks_atomically(self):
         self.store.upsert_document(
             Document("doc-1", "old term"), [Chunk("old", "doc-1", "old term", 0)])

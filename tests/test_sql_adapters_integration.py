@@ -176,6 +176,7 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
         ), replica)
         engine = SQLReplicationEngine(registry, worker_id="integration-worker")
         doc_id = "replication-" + uuid.uuid4().hex
+        orphan_id = "orphan-" + doc_id
         document = Document(doc_id, "transactional durable replication architecture")
         chunks = [Chunk(doc_id + "-chunk", doc_id,
                         "transactional durable replication architecture", 0)]
@@ -214,6 +215,23 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                 "transactional replication")], [doc_id])
             self.assertEqual(engine.status(), ())
 
+            # Audit detects replica drift and repairs it through the primary's
+            # durable outbox rather than mutating the replica inline.
+            replica.upsert_document(Document(doc_id, "manually corrupted replica"), [])
+            replica.upsert_document(Document(orphan_id, "replica-only document"), [])
+            drift = engine.audit_replica_consistency()
+            self.assertEqual(drift.targets[0].mismatched_document_ids, (doc_id,))
+            self.assertEqual(drift.targets[0].orphan_document_ids, (orphan_id,))
+            planned = engine.audit_replica_consistency(repair=True)
+            self.assertEqual((planned.queued_upserts, planned.queued_deletes), (1, 1))
+            self.assertEqual(replica.get_document(doc_id).text, "manually corrupted replica")
+            repair_report = engine.reconcile_pending()
+            self.assertEqual((repair_report.replicated, repair_report.failed), (2, 0))
+            verified = engine.audit_replica_consistency()
+            self.assertTrue(verified.consistent)
+            self.assertEqual(replica.get_document(doc_id), revised)
+            self.assertIsNone(replica.get_document(orphan_id))
+
             # The replica atomically rejects a worker after a higher token has
             # been accepted, even if the old worker resumes later.
             group = engine._replication_group("replica-mysql")
@@ -242,6 +260,7 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
         finally:
             primary.delete_document(doc_id)
             replica.delete_document(doc_id)
+            replica.delete_document(orphan_id)
             primary_peer.close()
             primary.close()
             replica.close()

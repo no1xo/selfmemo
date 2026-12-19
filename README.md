@@ -861,3 +861,53 @@ print("replicated:", report.replicated, "lease skipped:", report.lease_skipped)
 Worker IDs are unique per reconciliation invocation by default, including concurrent calls made through one engine instance. Fencing state is persisted on each replica in selfmemo_replication_fences. A replica must remain paired with the same primary/replication-group identity; replacing or restoring a replica from an older database snapshot also restores its fence state and requires operational review before workers resume.
 
 The protocol provides per-target serialization and rejects stale tokens after fence advancement. It does not provide distributed consensus, exactly-once delivery, cross-database atomicity, automatic primary promotion, or zero-lag reads. Replication remains asynchronous and at-least-once; monitor lag and retry counts and alert on persistent failures.
+
+
+## Phase 1.23 — SQL replica consistency audit and durable repair
+
+DBAPI SQL stores expose `list_documents()` alongside the existing complete
+chunk inventory. `SQLReplicationEngine.audit_replica_consistency()` compares
+the authoritative primary inventory against each selected replica, including
+document text, metadata, chunk IDs, chunk order, chunk text, and chunk metadata.
+It reports missing documents, replica-only orphan documents, and documents
+whose content or chunk inventory differs. It also flags dangling chunks that refer to no document; dangling chunks on a replica are queued for deletion, while corruption on the authoritative primary is reported for operator intervention. Empty-chunk documents are included.
+
+The audit is read-only by default:
+
+```python
+report = worker.audit_replica_consistency()
+for target in report.targets:
+    print(
+        target.target_backend_id,
+        target.consistent,
+        target.missing_document_ids,
+        target.orphan_document_ids,
+        target.mismatched_document_ids,
+    )
+```
+
+With `repair=True`, discrepancies are converted into durable replication
+outbox intents on the primary: missing or mismatched documents are queued as
+upserts from the authoritative primary snapshot, while replica-only documents
+are queued as deletes. This operation does not mutate replicas directly and
+does not claim repair completion. The existing fenced worker applies the
+intents; run a second audit to verify convergence:
+
+```python
+planned = worker.audit_replica_consistency(repair=True)
+delivery = worker.reconcile_pending()
+verified = worker.audit_replica_consistency()
+assert verified.consistent
+```
+
+The audit compares complete inventories and therefore uses memory proportional
+to the number of documents and chunks on the primary and selected replicas.
+Run it as an operational maintenance task on large corpora. A successful audit
+is a point-in-time comparison, not a distributed snapshot: concurrent writes
+can occur between the primary and replica inventory reads. For authoritative
+verification, quiesce writes or repeat the audit after replication catches up.
+Repair is idempotently queued through the existing per-document outbox key and
+remains subject to asynchronous at-least-once delivery, worker leases, and
+replica-side fencing. No cross-database transaction or automatic promotion is
+introduced.
+

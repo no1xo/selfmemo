@@ -449,6 +449,15 @@ class DBAPIStorageProvider:
         with self._transaction() as connection:
             self._execute(connection, sql, values)
 
+    def list_documents(self) -> list[Document]:
+        """Return the complete document inventory in deterministic ID order."""
+        def query(connection: Any) -> list[Document]:
+            rows, _ = self._execute(connection,
+                "SELECT id, text, metadata_json FROM selfmemo_documents ORDER BY id")
+            return [Document(row["id"], row["text"], json.loads(row["metadata_json"]))
+                    for row in rows]
+        return self._read(query)
+
     def get_document(self, document_id: str) -> Document | None:
         def query(connection: Any) -> Document | None:
             rows, _ = self._execute(connection,

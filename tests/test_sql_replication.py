@@ -11,6 +11,7 @@ from selfmemo import (
 class MemorySQL:
     def __init__(self):
         self.documents = {}
+        self.dangling_chunks = []
         self.outbox = []
         self.next_id = 1
         self._lock = threading.RLock()
@@ -26,8 +27,23 @@ class MemorySQL:
             item = self.documents.get(document_id)
             return None if item is None else item[0]
 
+    def list_documents(self):
+        with self._lock:
+            return [self.documents[key][0] for key in sorted(self.documents)]
+
+    def list_document_chunks(self):
+        with self._lock:
+            return self.dangling_chunks + [
+                chunk
+                for key in sorted(self.documents)
+                for chunk in self.documents[key][1]
+            ]
+
     def delete_document(self, document_id):
         with self._lock:
+            self.dangling_chunks = [
+                chunk for chunk in self.dangling_chunks if chunk.document_id != document_id
+            ]
             return self.documents.pop(document_id, None) is not None
 
     def search(self, query, *, limit=5):
@@ -196,6 +212,68 @@ class SQLReplicationTests(unittest.TestCase):
         report = self.engine.reconcile_pending()
         self.assertEqual(report.replicated, 1)
         self.assertIsNone(self.replica.get_document("doc-1"))
+
+    def test_replica_audit_dry_run_detects_missing_orphan_and_mismatched_documents(self):
+        self.primary.upsert_document(
+            Document("missing", "primary-only"),
+            [Chunk("missing-chunk", "missing", "primary-only", 0)],
+        )
+        self.primary.upsert_document(Document("mismatch", "primary version"), [])
+        self.replica.upsert_document(Document("orphan", "replica-only"), [])
+        self.replica.upsert_document(Document("mismatch", "replica version"), [])
+
+        report = self.engine.audit_replica_consistency()
+        status = report.targets[0]
+        self.assertFalse(report.repair_requested)
+        self.assertFalse(report.consistent)
+        self.assertEqual(status.missing_document_ids, ("missing",))
+        self.assertEqual(status.orphan_document_ids, ("orphan",))
+        self.assertEqual(status.mismatched_document_ids, ("mismatch",))
+        self.assertEqual(status.checked_documents, 3)
+        self.assertEqual(self.primary.outbox, [])
+        self.assertEqual(self.replica.get_document("orphan").text, "replica-only")
+
+    def test_replica_audit_detects_and_repairs_dangling_replica_chunks(self):
+        self.replica.dangling_chunks.append(
+            Chunk("dangling", "deleted-doc", "stale orphan chunk", 0)
+        )
+        report = self.engine.audit_replica_consistency()
+        self.assertEqual(
+            report.targets[0].replica_dangling_chunk_document_ids, ("deleted-doc",)
+        )
+        self.assertFalse(report.consistent)
+
+        planned = self.engine.audit_replica_consistency(repair=True)
+        self.assertEqual(planned.queued_deletes, 1)
+        self.engine.reconcile_pending()
+        self.assertTrue(self.engine.audit_replica_consistency().consistent)
+        self.assertEqual(self.replica.list_document_chunks(), [])
+
+    def test_replica_audit_repair_queues_durable_intents_then_verifies(self):
+        self.primary.upsert_document(
+            Document("missing", "primary authoritative"),
+            [Chunk("missing-chunk", "missing", "primary authoritative", 0)],
+        )
+        self.primary.upsert_document(Document("mismatch", "primary corrected"), [])
+        self.replica.upsert_document(Document("orphan", "must be deleted"), [])
+        self.replica.upsert_document(Document("mismatch", "stale replica"), [])
+
+        planned = self.engine.audit_replica_consistency(repair=True)
+        status = planned.targets[0]
+        self.assertEqual((planned.queued_upserts, planned.queued_deletes), (2, 1))
+        self.assertEqual(status.queued_upserts, 2)
+        self.assertEqual(status.queued_deletes, 1)
+        # Audit repair only persists intents; it does not mutate replicas inline.
+        self.assertEqual(self.replica.get_document("mismatch").text, "stale replica")
+        self.assertEqual(len(self.primary.outbox), 3)
+
+        replay = self.engine.reconcile_pending()
+        self.assertEqual((replay.replicated, replay.failed), (3, 0))
+        verified = self.engine.audit_replica_consistency()
+        self.assertTrue(verified.consistent)
+        self.assertEqual(verified.targets[0].missing_document_ids, ())
+        self.assertEqual(verified.targets[0].orphan_document_ids, ())
+        self.assertEqual(verified.targets[0].mismatched_document_ids, ())
 
     def test_replica_failure_is_retained_for_retry_and_reported(self):
         class FailingReplica(MemorySQL):
