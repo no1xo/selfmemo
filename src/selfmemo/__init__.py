@@ -3,6 +3,7 @@ from .adapter import ProviderAdapterBase, ProviderExecutionError, ProviderExecut
 from .adapter_protocols import DocumentProcessorAdapter, MultimodalProviderAdapter, OCRProviderAdapter
 from .context import ContextAssembler, ContextCandidate, ContextFormatter, ContextPolicy, ContextReport, TokenBudget, TokenCounter, Utf8ByteCounter
 from .embedding import EmbeddingBackend, EmbeddingProviderAdapter
+from .fastembed import FastEmbedBackend
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
 from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
 from .llama_cpp import LlamaCppGenerationProvider
@@ -23,7 +24,7 @@ __all__ = [
     "ArtifactSegment", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
     "ContextFormatter", "ContextPolicy", "ContextReport", "Document", "DocumentProcessRequest",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
-    "EmbeddingProviderAdapter", "EmbeddingSpace", "EvaluationDataset", "EvaluationMetrics",
+    "EmbeddingProviderAdapter", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
     "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
     "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
     "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
