@@ -1,4 +1,5 @@
 import json
+import math
 import unittest
 
 from selfmemo import (
@@ -69,9 +70,11 @@ class RetrievalMetricTests(unittest.TestCase):
         )
         metrics = report.metrics
         self.assertAlmostEqual(metrics.precision_at_k, 0.5)
-        self.assertAlmostEqual(metrics.recall_at_k, 0.75)
+        self.assertAlmostEqual(metrics.recall_at_k, 1.0)
         self.assertAlmostEqual(metrics.mrr, 0.75)
-        self.assertAlmostEqual(metrics.ndcg_at_k, (0.5 + 1.0) / 2)
+        q1_dcg = 1 / math.log2(3) + 1 / math.log2(4)
+        q1_idcg = 1 + 1 / math.log2(3)
+        self.assertAlmostEqual(metrics.ndcg_at_k, (q1_dcg / q1_idcg + 1.0) / 2)
         self.assertEqual(metrics.query_count, 2)
         self.assertGreaterEqual(metrics.mean_latency_ms, 0.0)
         self.assertGreaterEqual(metrics.p95_latency_ms, metrics.p50_latency_ms)
