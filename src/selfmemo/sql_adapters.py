@@ -625,7 +625,7 @@ class DBAPIStorageProvider:
             raise ValueError("fencing_token must be a positive integer")
         if not isinstance(document_id, str) or not document_id:
             raise ValueError("document_id must be a non-empty string")
-        if operation not in {"upsert", "delete"}:
+        if not isinstance(operation, str) or operation not in {"upsert", "delete"}:
             raise ValueError("operation must be 'upsert' or 'delete'")
         if not isinstance(payload, dict):
             raise TypeError("payload must be a dictionary")
