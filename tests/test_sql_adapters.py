@@ -2,7 +2,7 @@
 import sqlite3
 import unittest
 
-from selfmemo import Chunk, Document
+from selfmemo import Chunk, Document, EmbeddingSpace
 from selfmemo.sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore
 
 
@@ -11,7 +11,9 @@ class SQLiteCursor:
         self._cursor = cursor
 
     def execute(self, sql, params=()):
-        self._cursor.execute(sql.replace("%s", "?"), params)
+        sql = sql.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
+        sql = sql.replace("LONGTEXT", "TEXT").replace("%s", "?")
+        self._cursor.execute(sql, params)
         return self
 
     @property
@@ -109,6 +111,41 @@ class SQLAdapterTests(unittest.TestCase):
 
     def test_postgresql_generates_conflict_upsert(self):
         self.assertIn("ON CONFLICT(id)", self.store._upsert_document_sql())
+
+    def test_document_and_vector_outbox_are_atomic_and_revision_checked(self):
+        space = EmbeddingSpace("test", "model", "v1", 3)
+        document = Document("outbox-doc", "durable sync content")
+        chunks = [Chunk("outbox-chunk", "outbox-doc", "durable sync content", 0)]
+        item_id, revision = self.store.upsert_document_with_outbox(document, chunks, space)
+        pending = self.store.pending_vector_sync(space=space)
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["id"], item_id)
+        self.assertEqual(pending[0]["revision"], revision)
+        self.assertEqual(pending[0]["operation"], "upsert")
+        self.assertEqual(pending[0]["payload"]["chunks"][0]["id"], "outbox-chunk")
+
+        newer_id, newer_revision = self.store.upsert_document_with_outbox(document, chunks, space)
+        self.assertEqual(newer_id, item_id)
+        self.assertGreater(newer_revision, revision)
+        self.assertFalse(self.store.complete_vector_sync(item_id, revision))
+        self.assertTrue(self.store.fail_vector_sync(item_id, newer_revision, "temporary"))
+        self.assertEqual(self.store.vector_sync_status(), {"pending": 1, "attempts": 1})
+        self.assertTrue(self.store.complete_vector_sync(item_id, newer_revision))
+        self.assertEqual(self.store.vector_sync_status(), {"pending": 0, "attempts": 0})
+
+    def test_delete_tombstone_and_active_embedding_space(self):
+        space = EmbeddingSpace("test", "model", "v2", 3)
+        self.store.upsert_document(
+            Document("delete-doc", "delete me"),
+            [Chunk("delete-chunk", "delete-doc", "delete me", 0)])
+        deleted, item_id, revision = self.store.delete_document_with_outbox("delete-doc", space)
+        self.assertTrue(deleted)
+        self.assertIsNone(self.store.get_document("delete-doc"))
+        pending = self.store.pending_vector_sync(space=space)
+        self.assertEqual(pending[0]["operation"], "delete")
+        self.assertEqual((pending[0]["id"], pending[0]["revision"]), (item_id, revision))
+        self.store.set_active_embedding_space(space)
+        self.assertEqual(self.store.get_active_embedding_space(), space)
 
 
 if __name__ == "__main__":
