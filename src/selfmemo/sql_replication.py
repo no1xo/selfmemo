@@ -192,7 +192,13 @@ class SQLReplicationEngine:
                             failed += 1
                             self._record_failure(item, exc, failures)
                 finally:
-                    coordinator.release(lease)
+                    # Lease expiry is the recovery path if the release call
+                    # itself fails; do not reclassify already-committed replica
+                    # writes as failed deliveries.
+                    try:
+                        coordinator.release(lease)
+                    except Exception:
+                        pass
             except Exception as exc:
                 for item in items:
                     failed += 1
