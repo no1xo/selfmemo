@@ -48,15 +48,14 @@ class RAGEngine:
         self.embedding_provider = embedding_provider
         self.vector_store = vector_store
 
-    def _sync_upsert(self, chunks: Sequence[Chunk]) -> None:
-        assert self.embedding_provider is not None and self.vector_store is not None
+    def _build_vector_records(self, chunks: Sequence[Chunk]) -> list[VectorRecord]:
+        assert self.embedding_provider is not None
         embedded = self.embedding_provider.embed([chunk.text for chunk in chunks])
         vectors = _validated_embedding_batch(embedded, expected_count=len(chunks),
                                              dimensions=self.embedding_provider.space.dimensions)
-        records = [VectorRecord(chunk.document_id, chunk.id, self.embedding_provider.space,
-                                vector, chunk.metadata, chunk.text)
-                   for chunk, vector in zip(chunks, vectors)]
-        self.vector_store.upsert_vectors(records)
+        return [VectorRecord(chunk.document_id, chunk.id, self.embedding_provider.space,
+                             vector, chunk.metadata, chunk.text)
+                for chunk, vector in zip(chunks, vectors)]
 
     def add_document(self, document: Document, *, chunk_size: int = 800,
                      overlap: int = 120) -> IngestReport:
@@ -77,15 +76,22 @@ class RAGEngine:
         else:
             self.store.upsert_document(document, chunks)
         try:
-            self._sync_upsert(chunks)
+            records = self._build_vector_records(chunks)
         except Exception as exc:
-            errors["embedding_or_vector"] = f"{type(exc).__name__}: {exc}"
+            errors["embedding"] = f"{type(exc).__name__}: {exc}"
             if durable:
-                fail(item_id, revision, errors["embedding_or_vector"])
+                fail(item_id, revision, errors["embedding"])
         else:
-            succeeded.append("vector")
-            if durable:
-                complete(item_id, revision)
+            try:
+                self.vector_store.upsert_vectors(records)
+            except Exception as exc:
+                errors["vector"] = f"{type(exc).__name__}: {exc}"
+                if durable:
+                    fail(item_id, revision, errors["vector"])
+            else:
+                succeeded.append("vector")
+                if durable:
+                    complete(item_id, revision)
         return IngestReport(document.id, len(chunks), tuple(succeeded), errors)
 
     def get_document(self, document_id: str) -> Document | None:
@@ -132,7 +138,8 @@ class RAGEngine:
                                     text=entry["text"], ordinal=entry["ordinal"],
                                     metadata=entry.get("metadata", {}))
                               for entry in item["payload"]["chunks"]]
-                    self._sync_upsert(chunks)
+                    records = self._build_vector_records(chunks)
+                    self.vector_store.upsert_vectors(records)
                 else:
                     raise ValueError(f"unsupported outbox operation: {item['operation']}")
             except Exception as exc:
