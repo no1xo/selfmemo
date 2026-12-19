@@ -1,4 +1,5 @@
 from .backends import BackendDescriptor, BackendRegistration, BackendRegistry
+from .federation import (BackendHealth, BackendQueryFailure, FederatedSearchError, FederatedSearchReport, FederatedVectorStore, ReplicaSyncError, ReplicatedVectorStore, VectorBackendRouter)
 """Local-first, provider-independent memory, RAG, context, and multimodal contracts."""
 from .adapter import ProviderAdapterBase, ProviderExecutionError, ProviderExecutionPolicy
 from .adapter_protocols import DocumentProcessorAdapter, MultimodalProviderAdapter, OCRProviderAdapter
@@ -28,10 +29,10 @@ from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimod
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
-    "ArtifactSegment", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore", "MilvusVectorStore", "WeaviateVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
+    "ArtifactSegment", "BackendHealth", "BackendQueryFailure", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore", "MilvusVectorStore", "WeaviateVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
     "ContextFormatter", "ContextPolicy", "ContextReport", "Chunk", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
-    "EmbeddingProviderAdapter", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
+    "EmbeddingProviderAdapter", "FederatedSearchError", "FederatedSearchReport", "FederatedVectorStore", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
     "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
     "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
     "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
@@ -40,9 +41,9 @@ __all__ = [
     "MultimodalProvider", "MultimodalProviderAdapter", "MultimodalRequest", "MultimodalResponse",
     "OCRProvider", "OCRProviderAdapter", "OCRRequest", "ProcessingResult", "ProviderAdapterBase",
     "ProviderCapability", "ProviderDescriptor", "ProviderExecutionError",
-    "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry", "Provenance",
+    "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry", "Provenance", "ReplicaSyncError", "ReplicatedVectorStore",
     "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore",
     "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
-    "VectorRecord", "VectorStore", "VectorStoreInspection",
+    "VectorBackendRouter", "VectorRecord", "VectorStore", "VectorStoreInspection",
 ]
 __version__ = "0.11.0"
