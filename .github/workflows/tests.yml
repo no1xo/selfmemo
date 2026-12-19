@@ -40,6 +40,62 @@ jobs:
           python -m pip install pip-licenses
           python scripts/check_runtime_licenses.py
 
+  sql-live-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: selfmemo-test-password
+          POSTGRES_DB: selfmemo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root-test-password
+          MYSQL_DATABASE: selfmemo_test
+          MYSQL_USER: selfmemo
+          MYSQL_PASSWORD: selfmemo-test-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot-test-password"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: root-test-password
+          MARIADB_DATABASE: selfmemo_test
+          MARIADB_USER: selfmemo
+          MARIADB_PASSWORD: selfmemo-test-password
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and SQL drivers
+        run: python -m pip install -e ".[sql-all]"
+      - name: Run live SQL adapter integration tests
+        env:
+          SELFMEMO_SQL_INTEGRATION: "1"
+        run: python -m unittest discover -s tests -p 'test_sql_adapters_integration.py' -v
+
   fastembed-real-model:
     runs-on: ubuntu-latest
     steps:
