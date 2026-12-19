@@ -85,6 +85,16 @@ class ProviderProtocolBridgeTests(unittest.TestCase):
     def setUp(self):
         self.media = MediaReference("m-1", "file:///tmp/m-1.png", "image/png")
 
+    def test_bridge_requires_matching_declared_capability(self):
+        with self.assertRaisesRegex(ValueError, "ocr.extract"):
+            class InvalidOCRBridge(OCRProviderAdapter):
+                def _invoke(self, operation, request, *, timeout_seconds):
+                    return ProcessingResult("succeeded")
+
+            InvalidOCRBridge(
+                descriptor("document.process")
+            )
+
     def test_ocr_adapter_implements_ocr_provider_contract(self):
         expected = ProcessingResult("succeeded", (artifact("m-1"),))
         backend = Backend(expected)
