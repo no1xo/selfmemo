@@ -17,6 +17,13 @@ class MultimodalContractTests(unittest.TestCase):
 
     def test_media_reference_validation_and_normalization(self):
         self.assertEqual(self.image.checksum_sha256, "a" * 64)
+        typed = MediaReference(
+            "typed", "file:///tmp/typed.mp4", "video/mp4",
+            technical_metadata=MediaMetadata(duration_ms=1500, frame_rate=24.0),
+        )
+        self.assertEqual(typed.technical_metadata.duration_ms, 1500)
+        with self.assertRaises(TypeError):
+            MediaReference("bad", "file:///bad", "image/png", technical_metadata={})
         with self.assertRaises(ValueError):
             MediaReference("x", "file:///x", "image/png", checksum_sha256="bad")
         with self.assertRaises(ValueError):
