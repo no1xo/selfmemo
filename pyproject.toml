@@ -19,6 +19,7 @@ sql-postgresql = ["pg8000>=1.31.1"]
 sql-mysql = ["PyMySQL>=1.1.1"]
 sql-all = ["pg8000>=1.31.1", "PyMySQL>=1.1.1"]
 vector-qdrant = ["qdrant-client>=1.20.1,<2"]
+vector-lancedb = ["lancedb>=0.42.1,<0.43; python_version >= '3.11'"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
