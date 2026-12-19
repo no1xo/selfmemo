@@ -19,33 +19,6 @@ Hybrid mirroring is best-effort, not a distributed transaction. Local SQLite is 
 
 SQLite exact cosine search is intended for small/local corpora; larger deployments should implement VectorStore with an ANN backend. Document and vector writes are not a distributed transaction.
 
-## Phase 1.13 — Vector consistency audit and self-healing
-
-`RAGEngine.audit_vector_consistency()` compares the authoritative SQLite
-chunk inventory with vector records in one explicit `EmbeddingSpace`. It
-detects missing vectors, orphan vectors, stale document/text/metadata copies,
-and malformed vector or metadata payloads. The default is read-only.
-
-Pass `repair=True` to replay pending outbox work first, then reindex affected
-local documents and remove orphaned vector documents. Repairs are verified by
-a second inventory scan and failures are returned per document. Repair is
-refused when the selected embedding space differs from the configured
-embedding provider, preventing vectors from being written into the wrong
-coordinate system. If outbox operations remain unresolved, repair is withheld
-to avoid racing queued writes.
-
-```python
-audit = rag.audit_vector_consistency()  # read-only
-print(audit.is_consistent, audit.missing_vectors, audit.orphan_vectors)
-
-verified = rag.audit_vector_consistency(repair=True)
-print(verified.is_consistent, verified.repair_errors)
-```
-
-The audit compares the document and vector stores independently; it does not
-assume they share a database or transaction. The SQLite implementations expose
-raw inventory inspection without requiring a third-party dependency.
-
 ## Phase 1.12 — Durable semantic-index synchronization
 
 When using `SQLiteStore` with semantic indexing, document writes/deletes and
@@ -76,6 +49,33 @@ The durable outbox is provided by `SQLiteStore`. Other `StorageProvider`
 implementations retain their existing behavior unless they implement the
 outbox methods. Reconciliation requires the same embedding-space identity
 (provider, model, version, dimensions) used when the intent was recorded.
+
+## Phase 1.13 — Vector consistency audit and self-healing
+
+`RAGEngine.audit_vector_consistency()` compares the authoritative SQLite
+chunk inventory with vector records in one explicit `EmbeddingSpace`. It
+detects missing vectors, orphan vectors, stale document/text/metadata copies,
+and malformed vector or metadata payloads. The default is read-only.
+
+Pass `repair=True` to replay pending outbox work first, then reindex affected
+local documents and remove orphaned vector documents. Repairs are verified by
+a second inventory scan and failures are returned per document. Repair is
+refused when the selected embedding space differs from the configured
+embedding provider, preventing vectors from being written into the wrong
+coordinate system. If outbox operations remain unresolved, repair is withheld
+to avoid racing queued writes.
+
+```python
+audit = rag.audit_vector_consistency()  # read-only
+print(audit.is_consistent, audit.missing_vectors, audit.orphan_vectors)
+
+verified = rag.audit_vector_consistency(repair=True)
+print(verified.is_consistent, verified.repair_errors)
+```
+
+The audit compares the document and vector stores independently; it does not
+assume they share a database or transaction. The SQLite implementations expose
+raw inventory inspection without requiring a third-party dependency.
 
 ## Phase 1.3 — Memory Engine
 - Typed episodic, semantic, and procedural memory records.
