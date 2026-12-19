@@ -19,21 +19,23 @@ def _read(value: object, *names: str, default: Any = None) -> Any:
 
 
 def normalize_external_results(items: Sequence[object]) -> list[SearchResult]:
+    """Accept LlamaIndex NodeWithScore and Haystack document-result shapes."""
     normalized: list[SearchResult] = []
     for index, item in enumerate(items):
-        node = _read(item, "node", default=item)
-        metadata = _read(node, "metadata", default={}) or {}
+        node = _read(item, "node", "document", default=item)
+        metadata = _read(node, "metadata", "meta", default={}) or {}
         if not isinstance(metadata, Mapping):
             metadata = {}
-        text = _read(node, "text", "page_content", default=None)
+        text = _read(node, "text", "page_content", "content", default=None)
         if text is None and hasattr(node, "get_content"):
             text = node.get_content()
         if text is None:
-            text = _read(item, "text", "page_content", default="")
+            text = _read(item, "text", "page_content", "content", default="")
         document_id = (
             _read(node, "ref_doc_id", "document_id", default=None)
             or metadata.get("document_id")
             or metadata.get("source")
+            or _read(node, "id", "id_", default=None)
             or f"external-{index}"
         )
         chunk_id = (
