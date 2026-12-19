@@ -105,6 +105,42 @@ The fake OCR provider is for tests and examples only; it does not perform OCR.
 
 my_ocr_adapter is an application-supplied implementation of OCRProvider; the core does not include Tesseract.
 
+### Provider adapter base
+- ProviderAdapterBase provides a synchronous execution boundary with explicit open/close lifecycle and context-manager support.
+- ProviderExecutionPolicy validates timeout and bounded retry/backoff settings.
+- ProviderExecutionError normalizes provider ID, operation, stable error code, retryability, and attempt count.
+- TimeoutError and ConnectionError are classified as retryable; unknown exceptions are non-retryable unless an adapter raises ProviderExecutionError with an explicit classification.
+- Closing waits for in-flight calls to finish, then releases adapter-owned resources once. Calls after closing begins are rejected.
+- The configured timeout is passed to the concrete adapter. Python cannot safely terminate arbitrary blocked synchronous code; each adapter must enforce its timeout in its HTTP client, subprocess, or model runtime.
+- The base class does not implement OCR/model protocols, load models, or perform network access. Concrete adapters expose the relevant protocol methods and delegate execution through this base.
+
+### Adapter base usage
+
+    from selfmemo import (
+        ProviderAdapterBase, ProviderCapability, ProviderDescriptor,
+        ProviderExecutionPolicy,
+    )
+
+    class MyAdapter(ProviderAdapterBase):
+        def _invoke(self, operation, request, *, timeout_seconds):
+            # Dispatch to the backend and enforce timeout_seconds there.
+            return backend_call(operation, request, timeout=timeout_seconds)
+
+        def _close(self):
+            backend.close()
+
+    descriptor = ProviderDescriptor(
+        "local.example", "Example adapter", "1",
+        (ProviderCapability("ocr.extract"),),
+    )
+    adapter = MyAdapter(
+        descriptor,
+        execution_policy=ProviderExecutionPolicy(
+            timeout_seconds=20, max_attempts=2,
+        ),
+    )
+    result = adapter.execute("ocr.extract", request)
+
 ## Minimal usage
 
     from selfmemo import MediaReference, OCRRequest, FakeOCRProvider
