@@ -21,6 +21,7 @@ from .runtime import GenerationConfig, GenerationError, GenerationProvider, Gene
 from .sqlite_store import SQLiteStore
 from .sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore
 from .sql_pool import DBAPIConnectionPool
+from .sql_federation import (FederatedSQLSearch, FederatedSQLSearchError, FederatedSQLSearchReport, SQLBackendRouter, SQLLease, SQLLeaseCoordinator, SQLQueryFailure)
 from .qdrant_vector_store import QdrantVectorStore
 from .lancedb_vector_store import LanceDBVectorStore
 from .milvus_vector_store import MilvusVectorStore
@@ -32,7 +33,7 @@ __all__ = [
     "ArtifactSegment", "BackendHealth", "BackendQueryFailure", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore", "MilvusVectorStore", "WeaviateVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
     "ContextFormatter", "ContextPolicy", "ContextReport", "Chunk", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
-    "EmbeddingProviderAdapter", "FederatedSearchError", "FederatedSearchReport", "FederatedVectorStore", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
+    "EmbeddingProviderAdapter", "FederatedSearchError", "FederatedSearchReport", "FederatedVectorStore", "EmbeddingSpace", "FastEmbedBackend", "FederatedSQLSearch", "FederatedSQLSearchError", "FederatedSQLSearchReport", "EvaluationDataset", "EvaluationMetrics",
     "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
     "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
     "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
@@ -43,7 +44,7 @@ __all__ = [
     "ProviderCapability", "ProviderDescriptor", "ProviderExecutionError",
     "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry", "Provenance", "ReplicaSyncError", "ReplicatedVectorStore",
     "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore",
-    "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
+    "SQLBackendRouter", "SQLLease", "SQLLeaseCoordinator", "SQLQueryFailure", "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
     "VectorBackendRouter", "VectorRecord", "VectorStore", "VectorStoreInspection",
 ]
 __version__ = "0.11.0"
