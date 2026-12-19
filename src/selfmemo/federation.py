@@ -213,7 +213,7 @@ class ReplicatedVectorStore:
 
     def upsert_vectors(self, records: Sequence[VectorRecord]) -> None:
         primary, replicas = self._targets()
-        primary.provider.upsert_vectors(records)
+        self.router.upsert_vectors(records)
         failures = {}
         for replica in replicas:
             try:
@@ -225,7 +225,7 @@ class ReplicatedVectorStore:
 
     def delete_document(self, document_id: str, *, space: EmbeddingSpace | None = None) -> int:
         primary, replicas = self._targets()
-        deleted = primary.provider.delete_document(document_id, space=space)
+        deleted = self.router.delete_document(document_id, space=space)
         failures = {}
         for replica in replicas:
             try:
@@ -252,6 +252,7 @@ class ReplicatedVectorStore:
 
     def close(self) -> None:
         # The registry owns provider lifetimes; this wrapper does not close them.
+        pass
 
 
 class FederatedVectorStore:
