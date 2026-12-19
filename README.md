@@ -176,7 +176,7 @@ from selfmemo import (
     ProviderCapability, ProviderDescriptor, ProviderExecutionPolicy,
 )
 
-model_name = "BAAI/bge-small-en-v1.5"
+model_name = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 backend = FastEmbedBackend(model_name=model_name, cache_dir="~/.cache/fastembed")
 space = EmbeddingSpace(
     provider="fastembed",
@@ -204,3 +204,20 @@ FastEmbed's inference API does not expose cancellable timeouts; configure
 `timeout_seconds=None` rather than relying on a timeout the backend cannot enforce.
 The optional real-model smoke test runs in a dedicated GitHub Actions job;
 ordinary unit tests use a fake model and do not download model weights.
+
+
+### Open-source license policy
+
+The project prefers permissive, commercially usable open-source licenses:
+MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, and other explicitly
+reviewed permissive licenses. Model weights and datasets are audited
+separately from the library that loads them. Non-commercial, field-of-use,
+source-available, or unclear model/data terms are not accepted as defaults.
+Each optional integration must document its direct dependency and model
+licenses; transitive runtime dependencies are checked in CI.
+
+The default FastEmbed model is
+`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, listed by
+FastEmbed as Apache-2.0. FastEmbed itself is Apache-2.0. This is a license
+selection policy, not a guarantee of legal suitability in every jurisdiction;
+review upstream license texts and notices for each release and distribution.
