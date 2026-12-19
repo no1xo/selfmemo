@@ -12,20 +12,25 @@ class SQLiteVectorStoreTests(unittest.TestCase):
     def test_cosine_search_and_embedding_space_isolation(self):
         other = EmbeddingSpace("test", "other-model", "1", 3)
         self.store.upsert_vectors([
-            VectorRecord("doc-a", "chunk-a", self.space, (1, 0, 0)),
-            VectorRecord("doc-b", "chunk-b", self.space, (0, 1, 0)),
+            VectorRecord("doc-a", "chunk-a", self.space, (1, 0, 0), text="alpha text"),
+            VectorRecord("doc-b", "chunk-b", self.space, (0, 1, 0), text="beta text"),
             VectorRecord("doc-c", "chunk-c", other, (1, 0, 0)),
         ])
         results = self.store.search_vectors((0.9, 0.1, 0), space=self.space)
         self.assertEqual([item.chunk_id for item in results], ["chunk-a", "chunk-b"])
         self.assertGreater(results[0].score, results[1].score)
         self.assertEqual(results[0].source, "sqlite-vector")
+        self.assertEqual(results[0].text, "alpha text")
 
-    def test_upsert_replaces_vector_in_same_namespace(self):
-        self.store.upsert_vectors([VectorRecord("doc-a", "chunk-a", self.space, (1, 0, 0))])
-        self.store.upsert_vectors([VectorRecord("doc-a", "chunk-a", self.space, (0, 1, 0))])
+    def test_upsert_replaces_vector_and_stale_chunks_in_same_namespace(self):
+        self.store.upsert_vectors([
+            VectorRecord("doc-a", "old-chunk", self.space, (1, 0, 0)),
+        ])
+        self.store.upsert_vectors([
+            VectorRecord("doc-a", "new-chunk", self.space, (0, 1, 0)),
+        ])
         results = self.store.search_vectors((0, 1, 0), space=self.space)
-        self.assertEqual(len(results), 1)
+        self.assertEqual([item.chunk_id for item in results], ["new-chunk"])
         self.assertAlmostEqual(results[0].score, 1.0)
 
     def test_delete_by_document_and_optional_space(self):
@@ -50,10 +55,11 @@ class VectorPersistenceTests(unittest.TestCase):
             path = Path(directory) / "vectors.db"
             space = EmbeddingSpace("provider", "model", "v1", 2)
             with SQLiteVectorStore(path) as store:
-                store.upsert_vectors([VectorRecord("doc", "chunk", space, (1, 0))])
+                store.upsert_vectors([VectorRecord("doc", "chunk", space, (1, 0), text="persisted")])
             with SQLiteVectorStore(path) as reopened:
                 results = reopened.search_vectors((1, 0), space=space)
                 self.assertEqual(len(results), 1)
                 self.assertEqual(results[0].chunk_id, "chunk")
+                self.assertEqual(results[0].text, "persisted")
 
 if __name__ == "__main__": unittest.main()
