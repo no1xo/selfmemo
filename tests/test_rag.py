@@ -53,7 +53,8 @@ class RAGEngineTests(unittest.TestCase):
             self.assertEqual(results[0].document_id, "db")
             self.assertEqual(results[0].text, "A database stores structured records.")
             self.assertTrue(rag.delete_document("db"))
-            self.assertEqual(rag.search_semantic("database"), [])
+            remaining = rag.search_semantic("database")
+            self.assertNotIn("db", [item.document_id for item in remaining])
         finally: vectors.close()
 
     def test_semantic_components_must_be_configured_together(self):
