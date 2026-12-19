@@ -235,6 +235,34 @@ class DBAPIStorageProvider:
                     fencing_token BIGINT NOT NULL DEFAULT 0
                 )
             """)
+            self._execute(connection, """
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_outbox (
+                    id BIGSERIAL PRIMARY KEY,
+                    sync_key CHAR(64) NOT NULL UNIQUE,
+                    target_backend_id VARCHAR(255) NOT NULL,
+                    document_id VARCHAR(255) NOT NULL,
+                    operation VARCHAR(16) NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    revision BIGINT NOT NULL DEFAULT 1,
+                    attempts BIGINT NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            if self.dialect == "postgresql":
+                self._execute(connection, """
+                    CREATE INDEX IF NOT EXISTS selfmemo_chunks_fts_idx
+                    ON selfmemo_chunks USING GIN (to_tsvector('simple', text))
+                """)
+            else:
+                try:
+                    self._execute(connection,
+                        "CREATE FULLTEXT INDEX selfmemo_chunks_fts_idx ON selfmemo_chunks(text)")
+                except Exception as exc:
+                    args = getattr(exc, "args", ())
+                    if not (args and args[0] == 1061):
+                        raise
 
     def _upsert_document_sql(self) -> str:
         if self.dialect == "postgresql":
@@ -447,6 +475,118 @@ class DBAPIStorageProvider:
                 score=float(row["match_score"]) / len(terms),
                 metadata=json.loads(row["metadata_json"]), source=f"{self.dialect}-like")
                 for row in rows]
+        return self._read(query_rows)
+
+    def _replication_sync_key(self, target_backend_id: str, document_id: str) -> str:
+        return hashlib.sha256((target_backend_id + "\\0" + document_id).encode("utf-8")).hexdigest()
+
+    def _enqueue_replication(self, connection: Any, target_backend_id: str,
+                             document_id: str, operation: str,
+                             payload: dict[str, object]) -> tuple[int, int]:
+        key = self._replication_sync_key(target_backend_id, document_id)
+        encoded = json.dumps(payload, ensure_ascii=False)
+        values = (key, target_backend_id, document_id, operation, encoded)
+        if self.dialect == "postgresql":
+            sql = ("INSERT INTO selfmemo_replication_outbox(sync_key, target_backend_id, document_id, operation, payload_json) "
+                   "VALUES (%s, %s, %s, %s, %s) ON CONFLICT(sync_key) DO UPDATE SET "
+                   "operation=EXCLUDED.operation, payload_json=EXCLUDED.payload_json, "
+                   "revision=selfmemo_replication_outbox.revision+1, attempts=0, last_error=NULL, updated_at=CURRENT_TIMESTAMP")
+        else:
+            sql = ("INSERT INTO selfmemo_replication_outbox(sync_key, target_backend_id, document_id, operation, payload_json) "
+                   "VALUES (%s, %s, %s, %s, %s) ON DUPLICATE KEY UPDATE operation=VALUES(operation), "
+                   "payload_json=VALUES(payload_json), revision=revision+1, attempts=0, last_error=NULL, updated_at=CURRENT_TIMESTAMP")
+        self._execute(connection, sql, values)
+        rows, _ = self._execute(connection,
+            "SELECT id, revision FROM selfmemo_replication_outbox WHERE sync_key=%s", (key,))
+        return int(rows[0]["id"]), int(rows[0]["revision"])
+
+    def upsert_document_with_replication_outbox(
+        self, document: Document, chunks: Sequence[Chunk], target_backend_ids: Sequence[str],
+    ) -> list[tuple[str, int, int]]:
+        prepared = self._validate_chunks(document, chunks)
+        targets = list(dict.fromkeys(target_backend_ids))
+        if not targets or any(not isinstance(item, str) or not item.strip() for item in targets):
+            raise ValueError("target_backend_ids must contain non-empty backend IDs")
+        payload = {
+            "document": {"id": document.id, "text": document.text, "metadata": document.metadata},
+            "chunks": [{"id": item.id, "document_id": item.document_id, "text": item.text,
+                        "ordinal": item.ordinal, "metadata": item.metadata} for item in prepared],
+        }
+        with self._transaction() as connection:
+            self._write_document(connection, document, prepared)
+            return [(target, *self._enqueue_replication(connection, target, document.id, "upsert", payload))
+                    for target in targets]
+
+    def delete_document_with_replication_outbox(
+        self, document_id: str, target_backend_ids: Sequence[str],
+    ) -> tuple[bool, list[tuple[str, int, int]]]:
+        if not isinstance(document_id, str) or not document_id:
+            raise ValueError("document_id must be a non-empty string")
+        targets = list(dict.fromkeys(target_backend_ids))
+        if not targets or any(not isinstance(item, str) or not item.strip() for item in targets):
+            raise ValueError("target_backend_ids must contain non-empty backend IDs")
+        with self._transaction() as connection:
+            self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
+            _, count = self._execute(connection, "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+            pending = [(target, *self._enqueue_replication(connection, target, document_id, "delete", {}))
+                       for target in targets]
+            return count > 0, pending
+
+    def pending_replication(self, *, limit: int = 100,
+                            target_backend_id: str | None = None) -> list[dict[str, object]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        def query(connection: Any) -> list[dict[str, object]]:
+            sql = ("SELECT id, target_backend_id, document_id, operation, payload_json, "
+                   "revision, attempts, last_error FROM selfmemo_replication_outbox")
+            params: tuple[Any, ...] = ()
+            if target_backend_id is not None:
+                sql += " WHERE target_backend_id=%s"
+                params = (target_backend_id,)
+            sql += " ORDER BY updated_at, id LIMIT %s"
+            rows, _ = self._execute(connection, sql, (*params, limit))
+            return [{"id": int(row["id"]), "target_backend_id": row["target_backend_id"],
+                     "document_id": row["document_id"], "operation": row["operation"],
+                     "payload": json.loads(row["payload_json"]), "revision": int(row["revision"]),
+                     "attempts": int(row["attempts"]), "last_error": row["last_error"]}
+                    for row in rows]
+        return self._read(query)
+
+    def complete_replication(self, item_id: int, revision: int) -> bool:
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "DELETE FROM selfmemo_replication_outbox WHERE id=%s AND revision=%s", (item_id, revision))
+            return count == 1
+
+    def fail_replication(self, item_id: int, revision: int, error: str) -> bool:
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_replication_outbox SET attempts=attempts+1, last_error=%s, "
+                "updated_at=CURRENT_TIMESTAMP WHERE id=%s AND revision=%s", (str(error), item_id, revision))
+            return count == 1
+
+    def search_native(self, query: str, *, limit: int = 5) -> list[SearchResult]:
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if not query.strip():
+            return []
+        if self.dialect == "postgresql":
+            sql = ("SELECT id AS chunk_id, document_id, text, metadata_json, "
+                   "ts_rank(to_tsvector('simple', text), plainto_tsquery('simple', %s)) AS match_score "
+                   "FROM selfmemo_chunks WHERE to_tsvector('simple', text) @@ "
+                   "plainto_tsquery('simple', %s) ORDER BY match_score DESC, document_id, ordinal, id LIMIT %s")
+        else:
+            sql = ("SELECT id AS chunk_id, document_id, text, metadata_json, "
+                   "MATCH(text) AGAINST (%s IN NATURAL LANGUAGE MODE) AS match_score "
+                   "FROM selfmemo_chunks WHERE MATCH(text) AGAINST (%s IN NATURAL LANGUAGE MODE) "
+                   "ORDER BY match_score DESC, document_id, ordinal, id LIMIT %s")
+        def query_rows(connection: Any) -> list[SearchResult]:
+            rows, _ = self._execute(connection, sql, (query, query, limit))
+            return [SearchResult(document_id=row["document_id"], chunk_id=row["chunk_id"], text=row["text"],
+                score=float(row["match_score"]), metadata=json.loads(row["metadata_json"]),
+                source=f"{self.dialect}-fulltext") for row in rows]
         return self._read(query_rows)
 
     def acquire_coordination_lease(
