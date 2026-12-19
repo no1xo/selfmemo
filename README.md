@@ -586,3 +586,46 @@ inventory reads the table into Arrow memory; use that audit capability
 deliberately for large remote tables. LanceDB does not generate embeddings in
 this adapter; the independent `EmbeddingProvider` remains responsible.
 
+
+
+### Optional Milvus / Zilliz vector backend
+
+Install with `pip install "selfmemo[vector-milvus]"`. The reviewed PyMilvus
+3.0.4 SDK and Milvus Lite 3.2.2 runtime are Apache-2.0; their installed
+runtime dependency tree is audited in CI. The local extra requires Python
+3.10+, matching the project's supported baseline.
+
+`MilvusVectorStore` supports:
+
+- Milvus Lite on a persistent local database directory.
+- Self-hosted Milvus over HTTP(S), with optional token authentication.
+- Zilliz Cloud over HTTPS with an explicit API token.
+- A separate deterministic collection for each complete `EmbeddingSpace`.
+- Stable string primary keys and idempotent upserts.
+- Document-scoped stale-vector cleanup after successful upsert; interrupted
+  multi-request updates are replayable through the SQL outbox.
+- Cosine search and paginated full inventory through the SDK query iterator.
+
+```python
+from selfmemo import MilvusVectorStore
+
+# Open-source local database:
+vectors = MilvusVectorStore.connect_local("~/.local/share/selfmemo/milvus.db")
+
+# Self-hosted Milvus:
+# vectors = MilvusVectorStore.connect_server("https://milvus.example.net:19530", token=secret)
+
+# Zilliz Cloud:
+# vectors = MilvusVectorStore.connect_cloud("https://cluster.region.zillizcloud.com:19530", token=secret)
+```
+
+Milvus Lite 3.2.2 is intended for local development and smaller workloads.
+Its storage directory can be owned by only one process at a time, and writes
+to the same collection must be serialized; the adapter serializes operations
+within one instance but cannot coordinate independent processes. Lite does
+not provide authentication or TLS, so it must not be exposed as an untrusted
+network service. For production scale, use self-hosted Milvus or Zilliz Cloud.
+The local Lite backend is tested in CI; live self-hosted and Zilliz Cloud
+endpoints are not tested because they require separately provisioned services
+and credentials.
+
