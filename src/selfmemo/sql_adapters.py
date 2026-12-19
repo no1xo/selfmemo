@@ -231,7 +231,7 @@ class DBAPIStorageProvider:
                 CREATE TABLE IF NOT EXISTS selfmemo_coordination_leases (
                     lease_name VARCHAR(255) PRIMARY KEY,
                     owner_id VARCHAR(255) NOT NULL,
-                    lease_until TIMESTAMP NOT NULL,
+                    lease_until TIMESTAMP(6) NOT NULL,
                     fencing_token BIGINT NOT NULL DEFAULT 0
                 )
             """)
@@ -473,14 +473,14 @@ class DBAPIStorageProvider:
         else:
             insert = (
                 "INSERT IGNORE INTO selfmemo_coordination_leases(lease_name, owner_id, lease_until, fencing_token) "
-                "VALUES (%s, '', CURRENT_TIMESTAMP, 0)"
+                "VALUES (%s, '', CURRENT_TIMESTAMP(6), 0)"
             )
-            expiry = "DATE_ADD(CURRENT_TIMESTAMP, INTERVAL %s SECOND)"
+            expiry = "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s SECOND)"
         with self._transaction() as connection:
             self._execute(connection, insert, (lease_name,))
             rows, _ = self._execute(connection,
                 "SELECT owner_id, fencing_token, "
-                "CASE WHEN lease_until <= " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP") + " THEN 1 ELSE 0 END AS expired "
+                "CASE WHEN lease_until <= " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)") + " THEN 1 ELSE 0 END AS expired "
                 "FROM selfmemo_coordination_leases WHERE lease_name=%s FOR UPDATE",
                 (lease_name,))
             if not rows:
@@ -516,7 +516,7 @@ class DBAPIStorageProvider:
             _, count = self._execute(connection,
                 "UPDATE selfmemo_coordination_leases SET lease_until=" + expiry
                 + " WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s "
-                  "AND lease_until > " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP"),
+                  "AND lease_until > " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)"),
                 (float(ttl_seconds), lease_name.strip(), owner_id.strip(), fencing_token))
             return count == 1
 
@@ -531,7 +531,7 @@ class DBAPIStorageProvider:
             raise ValueError("fencing_token must be a positive integer")
         with self._transaction() as connection:
             _, count = self._execute(connection,
-                "UPDATE selfmemo_coordination_leases SET lease_until=" + ("clock_timestamp() " if self.dialect == "postgresql" else "CURRENT_TIMESTAMP ")
+                "UPDATE selfmemo_coordination_leases SET lease_until=" + ("clock_timestamp() " if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6) ")
                 + "WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s",
                 (lease_name.strip(), owner_id.strip(), fencing_token))
             return count == 1
