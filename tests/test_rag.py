@@ -64,3 +64,110 @@ class RAGEngineTests(unittest.TestCase):
         with self.assertRaises(RuntimeError): self.rag.search_semantic("query")
 
 if __name__ == "__main__": unittest.main()
+
+
+class LocalFirstRAGTests(unittest.TestCase):
+    def setUp(self):
+        self.store = SQLiteStore()
+        self.vectors = SQLiteVectorStore()
+
+    def tearDown(self):
+        self.vectors.close()
+        self.store.close()
+
+    def test_embedding_failure_preserves_local_document(self):
+        class BrokenEmbedding:
+            space = EmbeddingSpace("test", "broken", "1", 2)
+
+            def embed(self, texts):
+                raise RuntimeError("embedding service unavailable")
+
+        rag = RAGEngine(
+            self.store,
+            embedding_provider=BrokenEmbedding(),
+            vector_store=self.vectors,
+        )
+        report = rag.add_document(Document("local-survives", "durable local content"))
+
+        self.assertEqual(report.providers_succeeded, ("local",))
+        self.assertIn("embedding", report.provider_errors)
+        self.assertIn("embedding service unavailable", report.provider_errors["embedding"])
+        self.assertIsNotNone(self.store.get_document("local-survives"))
+        self.assertEqual(len(self.store.search("durable local")), 1)
+
+    def test_invalid_embedding_output_preserves_local_document(self):
+        class InvalidEmbedding:
+            space = EmbeddingSpace("test", "invalid", "1", 2)
+
+            def embed(self, texts):
+                return [(True, 0.5) for _ in texts]
+
+        rag = RAGEngine(
+            self.store,
+            embedding_provider=InvalidEmbedding(),
+            vector_store=self.vectors,
+        )
+        report = rag.add_document(Document("invalid-vector", "lexical data remains"))
+
+        self.assertEqual(report.providers_succeeded, ("local",))
+        self.assertIn("embedding", report.provider_errors)
+        self.assertIn("real numbers", report.provider_errors["embedding"])
+        self.assertIsNotNone(self.store.get_document("invalid-vector"))
+        self.assertEqual(
+            self.vectors.search_vectors(
+                (1.0, 0.0),
+                space=InvalidEmbedding.space,
+            ),
+            [],
+        )
+
+    def test_vector_store_failure_is_reported_after_local_success(self):
+        class BrokenVectorStore:
+            def upsert_vectors(self, records):
+                raise OSError("vector database unavailable")
+
+            def search_vectors(self, query_vector, *, space, limit=5):
+                return []
+
+            def delete_document(self, document_id, *, space=None):
+                return 0
+
+        rag = RAGEngine(
+            self.store,
+            embedding_provider=FakeEmbeddingProvider(),
+            vector_store=BrokenVectorStore(),
+        )
+        report = rag.add_document(Document("vector-fails", "database record"))
+
+        self.assertEqual(report.providers_succeeded, ("local",))
+        self.assertIn("vector", report.provider_errors)
+        self.assertIn("vector database unavailable", report.provider_errors["vector"])
+        self.assertIsNotNone(self.store.get_document("vector-fails"))
+
+    def test_semantic_search_rejects_empty_query_and_boolean_limit(self):
+        rag = RAGEngine(
+            self.store,
+            embedding_provider=FakeEmbeddingProvider(),
+            vector_store=self.vectors,
+        )
+        with self.assertRaisesRegex(ValueError, "query"):
+            rag.search_semantic("   ")
+        with self.assertRaisesRegex(ValueError, "limit"):
+            rag.search_semantic("valid query", limit=True)
+
+    def test_semantic_search_rejects_malformed_provider_vector(self):
+        class InvalidQueryEmbedding:
+            space = EmbeddingSpace("test", "invalid-query", "1", 2)
+
+            def embed(self, texts):
+                return [(False, 1.0)]
+
+        rag = RAGEngine(
+            self.store,
+            embedding_provider=InvalidQueryEmbedding(),
+            vector_store=self.vectors,
+        )
+        with self.assertRaisesRegex(TypeError, "real numbers"):
+            rag.search_semantic("valid query")
+
+
