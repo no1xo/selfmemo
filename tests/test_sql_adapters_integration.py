@@ -1,8 +1,9 @@
 """Live SQL adapter integration tests, enabled by the CI service job."""
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
-from selfmemo import Chunk, Document, MariaDBStore, MySQLStore, PostgreSQLStore
+from selfmemo import Chunk, Document, EmbeddingSpace, MariaDBStore, MySQLStore, PostgreSQLStore
 
 
 ENABLED = os.environ.get("SELFMEMO_SQL_INTEGRATION") == "1"
@@ -32,6 +33,42 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                              [doc_id + "-replacement"])
             self.assertTrue(store.delete_document(doc_id))
             self.assertIsNone(store.get_document(doc_id))
+
+            # Multiple pooled leases can execute independent reads concurrently.
+            store.upsert_document(
+                Document(doc_id, "parallel pooled reads"),
+                [Chunk(doc_id + "-parallel", doc_id, "parallel pooled reads", 0)],
+            )
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                results = list(executor.map(lambda _: store.get_document(doc_id), range(12)))
+            self.assertTrue(all(item is not None and item.text == "parallel pooled reads"
+                                for item in results))
+
+            # Document mutations and outbox intents share one SQL transaction.
+            space = EmbeddingSpace("integration", "test-model", "v1", 3)
+            item_id, revision = store.upsert_document_with_outbox(
+                Document(doc_id, "durable outbox write"),
+                [Chunk(doc_id + "-outbox", doc_id, "durable outbox write", 0)],
+                space,
+            )
+            pending = store.pending_vector_sync(space=space)
+            self.assertEqual(len(pending), 1)
+            self.assertEqual((pending[0]["id"], pending[0]["revision"]), (item_id, revision))
+            self.assertTrue(store.fail_vector_sync(item_id, revision, "transient vector failure"))
+            self.assertEqual(store.vector_sync_status()["attempts"], 1)
+            self.assertTrue(store.complete_vector_sync(item_id, revision))
+            self.assertEqual(store.vector_sync_status()["pending"], 0)
+
+            store.set_active_embedding_space(space)
+            self.assertEqual(store.get_active_embedding_space(), space)
+            deleted, tombstone_id, tombstone_revision = store.delete_document_with_outbox(doc_id, space)
+            self.assertTrue(deleted)
+            tombstones = store.pending_vector_sync(space=space)
+            self.assertEqual(len(tombstones), 1)
+            self.assertEqual(tombstones[0]["operation"], "delete")
+            self.assertEqual((tombstones[0]["id"], tombstones[0]["revision"]),
+                             (tombstone_id, tombstone_revision))
+            self.assertTrue(store.complete_vector_sync(tombstone_id, tombstone_revision))
         finally:
             store.close()
 
