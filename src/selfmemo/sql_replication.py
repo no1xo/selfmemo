@@ -87,7 +87,6 @@ class SQLReplicationEngine:
         self.primary = primary.provider
         self.worker_id = worker_id.strip()
         self.lease_ttl_seconds = float(lease_ttl_seconds)
-        self.lease_coordinator = SQLLeaseCoordinator(self.primary, owner_id=self.worker_id)
 
     def _targets(self, target_backend_ids: Sequence[str] | None = None) -> tuple[str, ...]:
         if target_backend_ids is None:
@@ -149,12 +148,17 @@ class SQLReplicationEngine:
 
         replicated = failed = superseded = lease_skipped = 0
         failures: list[SQLReplicationFailure] = []
+        # Every invocation gets a distinct owner, including concurrent calls
+        # made by the same engine instance.
+        coordinator = SQLLeaseCoordinator(
+            self.primary, owner_id=(self.worker_id[:190] + "-" + uuid4().hex)
+        )
         for target_id, items in by_target.items():
             try:
                 target = self.registry.require("sql", target_id)
                 if target.descriptor.role != "replica":
                     raise ValueError("outbox target is no longer registered as a replica")
-                lease = self.lease_coordinator.acquire(
+                lease = coordinator.acquire(
                     self._lease_name(target_id), ttl_seconds=self.lease_ttl_seconds
                 )
                 if lease is None:
@@ -167,7 +171,7 @@ class SQLReplicationEngine:
                             "replica has already accepted a higher fencing token; refusing stale worker"
                         )
                     for index, item in enumerate(items):
-                        if not self.lease_coordinator.renew(
+                        if not coordinator.renew(
                             lease, ttl_seconds=self.lease_ttl_seconds
                         ):
                             lease_skipped += len(items) - index
@@ -188,7 +192,7 @@ class SQLReplicationEngine:
                             failed += 1
                             self._record_failure(item, exc, failures)
                 finally:
-                    self.lease_coordinator.release(lease)
+                    coordinator.release(lease)
             except Exception as exc:
                 for item in items:
                     failed += 1
