@@ -1,15 +1,16 @@
 import unittest
+from selfmemo import Document, EmbeddingSpace, RAGEngine, SQLiteStore, SQLiteVectorStore
 
-from selfmemo import Document, RAGEngine, SQLiteStore
-
+class FakeEmbeddingProvider:
+    space = EmbeddingSpace("test", "fake", "1", 2)
+    def embed(self, texts):
+        return [(1.0, 0.0) if "database" in text.lower() else (0.0, 1.0) for text in texts]
 
 class RAGEngineTests(unittest.TestCase):
     def setUp(self):
         self.store = SQLiteStore()
         self.rag = RAGEngine(self.store)
-
-    def tearDown(self):
-        self.store.close()
+    def tearDown(self): self.store.close()
 
     def test_add_and_search_document_offline(self):
         report = self.rag.add_document(Document("doc-1", "SQLite provides transactional local storage."))
@@ -35,15 +36,26 @@ class RAGEngineTests(unittest.TestCase):
     def test_empty_query_and_invalid_limit(self):
         self.rag.add_document(Document("doc-1", "some content"))
         self.assertEqual(self.rag.search("   "), [])
-        with self.assertRaises(ValueError):
-            self.rag.search("content", limit=0)
+        with self.assertRaises(ValueError): self.rag.search("content", limit=0)
 
     def test_invalid_document_rejected(self):
-        with self.assertRaises(ValueError):
-            Document(" ", "content")
-        with self.assertRaises(ValueError):
-            Document("id", " ")
+        with self.assertRaises(ValueError): Document(" ", "content")
+        with self.assertRaises(ValueError): Document("id", " ")
 
+    def test_semantic_ingest_and_retrieval(self):
+        vectors = SQLiteVectorStore()
+        try:
+            rag = RAGEngine(self.store, embedding_provider=FakeEmbeddingProvider(), vector_store=vectors)
+            report = rag.add_document(Document("db", "A database stores structured records."))
+            rag.add_document(Document("other", "A garden contains flowers."))
+            self.assertEqual(report.providers_succeeded, ("local", "vector"))
+            self.assertEqual(rag.search_semantic("database")[0].document_id, "db")
+        finally: vectors.close()
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_semantic_components_must_be_configured_together(self):
+        with self.assertRaises(ValueError): RAGEngine(self.store, embedding_provider=FakeEmbeddingProvider())
+
+    def test_semantic_search_requires_configuration(self):
+        with self.assertRaises(RuntimeError): self.rag.search_semantic("query")
+
+if __name__ == "__main__": unittest.main()
