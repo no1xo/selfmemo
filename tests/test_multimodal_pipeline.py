@@ -17,7 +17,7 @@ class BrokenOCR:
 
 class WrongSourceOCR:
     def extract(self, request):
-        return ProcessingResult("succeeded")
+        return object()
 
 
 class MediaPipelineTests(unittest.TestCase):
@@ -73,7 +73,7 @@ class MediaPipelineTests(unittest.TestCase):
             MediaPipelineRequest(self.media, ocr=True)
         )
         self.assertEqual(result.status, "failed")
-        self.assertIn("ProcessingResult", result.error)
+        self.assertIn("must return ProcessingResult", result.error)
 
     def test_request_requires_at_least_one_stage(self):
         with self.assertRaisesRegex(ValueError, "at least one"):
