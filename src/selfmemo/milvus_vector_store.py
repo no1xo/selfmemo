@@ -362,7 +362,7 @@ class MilvusVectorStore:
             output: list[dict[str, object]] = []
             try:
                 while True:
-                    batch = self._call(iterator.next)
+                    batch = iterator.next()
                     if not batch:
                         break
                     for row in batch:
