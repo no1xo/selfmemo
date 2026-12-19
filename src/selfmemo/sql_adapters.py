@@ -511,7 +511,7 @@ class DBAPIStorageProvider:
             raise ValueError("fencing_token must be a positive integer")
         self._validate_timeout(ttl_seconds)
         expiry = ("clock_timestamp() + (%s * INTERVAL '1 second')" if self.dialect == "postgresql"
-                  else "DATE_ADD(CURRENT_TIMESTAMP, INTERVAL %s SECOND)")
+                  else "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s SECOND)")
         with self._transaction() as connection:
             _, count = self._execute(connection,
                 "UPDATE selfmemo_coordination_leases SET lease_until=" + expiry
