@@ -179,7 +179,14 @@ class VectorBackendRouter:
                 failures.append(f"{backend_id}: {type(exc).__name__}: {exc}")
                 continue
             self._success(backend_id)
-            return results
+            return [SearchResult(
+                document_id=item.document_id,
+                chunk_id=item.chunk_id,
+                text=item.text,
+                score=item.score,
+                metadata=dict(item.metadata),
+                source=f"routed:{backend_id}:{item.source}",
+            ) for item in results]
         raise RuntimeError("no vector backend available for read: " + "; ".join(failures))
 
     def __getattr__(self, name: str):
