@@ -245,25 +245,38 @@ class SQLReplicationTests(unittest.TestCase):
 
     def test_same_engine_concurrent_calls_use_distinct_lease_owners(self):
         self.engine.upsert(Document("doc-5", "parallel worker lease"), [])
-        barrier = threading.Barrier(3)
+        apply_started = threading.Event()
+        allow_apply = threading.Event()
+        original_apply = self.replica.apply_replication_fenced
+
+        def blocked_apply(*args, **kwargs):
+            apply_started.set()
+            if not allow_apply.wait(3):
+                raise TimeoutError("test did not release the first worker")
+            return original_apply(*args, **kwargs)
+
+        self.replica.apply_replication_fenced = blocked_apply
         reports = []
         errors = []
 
         def run():
             try:
-                barrier.wait()
                 reports.append(self.engine.reconcile_pending())
             except Exception as exc:
                 errors.append(exc)
 
-        workers = [threading.Thread(target=run) for _ in range(2)]
-        for worker in workers:
-            worker.start()
-        barrier.wait()
-        for worker in workers:
-            worker.join(2)
+        first = threading.Thread(target=run)
+        first.start()
+        self.assertTrue(apply_started.wait(2))
+        second = threading.Thread(target=run)
+        second.start()
+        second.join(2)
+        allow_apply.set()
+        first.join(2)
+
         self.assertFalse(errors)
-        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
         self.assertEqual(sum(report.replicated for report in reports), 1)
         self.assertEqual(sum(report.lease_skipped for report in reports), 1)
         self.assertEqual(self.primary.outbox, [])
