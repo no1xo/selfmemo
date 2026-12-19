@@ -176,6 +176,7 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
         ), replica)
         engine = SQLReplicationEngine(registry, worker_id="integration-worker")
         doc_id = "replication-" + uuid.uuid4().hex
+        orphan_id = "orphan-" + doc_id
         document = Document(doc_id, "transactional durable replication architecture")
         chunks = [Chunk(doc_id + "-chunk", doc_id,
                         "transactional durable replication architecture", 0)]
@@ -216,7 +217,6 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
 
             # Audit detects replica drift and repairs it through the primary's
             # durable outbox rather than mutating the replica inline.
-            orphan_id = "orphan-" + doc_id
             replica.upsert_document(Document(doc_id, "manually corrupted replica"), [])
             replica.upsert_document(Document(orphan_id, "replica-only document"), [])
             drift = engine.audit_replica_consistency()
