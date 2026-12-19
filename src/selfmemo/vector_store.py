@@ -38,7 +38,7 @@ class SQLiteVectorStore:
                     document_id TEXT NOT NULL, chunk_id TEXT NOT NULL,
                     provider TEXT NOT NULL, model TEXT NOT NULL, version TEXT NOT NULL,
                     dimensions INTEGER NOT NULL, vector_json TEXT NOT NULL,
-                    metadata_json TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (chunk_id, provider, model, version, dimensions)
                 )
             """)
@@ -50,20 +50,24 @@ class SQLiteVectorStore:
 
     def upsert_vectors(self, records: Sequence[VectorRecord]) -> None:
         prepared = []
+        namespaces = set()
         for record in records:
             values = _validated_vector(record.values, record.space.dimensions)
+            namespaces.add((record.document_id, record.space.provider, record.space.model,
+                            record.space.version, record.space.dimensions))
             prepared.append((record.document_id, record.chunk_id, record.space.provider,
                 record.space.model, record.space.version, record.space.dimensions,
-                json.dumps(values), json.dumps(record.metadata, ensure_ascii=False)))
+                json.dumps(values), json.dumps(record.metadata, ensure_ascii=False), record.text))
         with self._connection:
+            for document_id, provider, model, version, dimensions in namespaces:
+                self._connection.execute("""
+                    DELETE FROM vectors WHERE document_id=? AND provider=? AND model=?
+                    AND version=? AND dimensions=?
+                """, (document_id, provider, model, version, dimensions))
             self._connection.executemany("""
                 INSERT INTO vectors(document_id, chunk_id, provider, model, version,
-                                    dimensions, vector_json, metadata_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(chunk_id, provider, model, version, dimensions)
-                DO UPDATE SET document_id=excluded.document_id,
-                              vector_json=excluded.vector_json,
-                              metadata_json=excluded.metadata_json
+                                    dimensions, vector_json, metadata_json, text)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, prepared)
 
     def search_vectors(self, query_vector: Sequence[float], *, space: EmbeddingSpace,
@@ -71,7 +75,7 @@ class SQLiteVectorStore:
         if limit <= 0: raise ValueError("limit must be positive")
         query = _validated_vector(query_vector, space.dimensions)
         rows = self._connection.execute("""
-            SELECT document_id, chunk_id, vector_json, metadata_json FROM vectors
+            SELECT document_id, chunk_id, vector_json, metadata_json, text FROM vectors
             WHERE provider=? AND model=? AND version=? AND dimensions=?
         """, (space.provider, space.model, space.version, space.dimensions)).fetchall()
         ranked = []
@@ -80,7 +84,7 @@ class SQLiteVectorStore:
             ranked.append((score, row))
         ranked.sort(key=lambda item: (-item[0], item[1]["chunk_id"]))
         return [SearchResult(document_id=row["document_id"], chunk_id=row["chunk_id"],
-            text="", score=score, metadata=json.loads(row["metadata_json"]),
+            text=row["text"], score=score, metadata=json.loads(row["metadata_json"]),
             source="sqlite-vector") for score, row in ranked[:limit]]
 
     def delete_document(self, document_id: str, *, space: EmbeddingSpace | None = None) -> int:
