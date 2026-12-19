@@ -75,71 +75,42 @@ The original media reference remains distinct from derived artifacts. OCR output
 
 The fake OCR provider is for tests and examples only; it does not perform OCR.
 
-## Phase 1.8 — Provider registry and capability discovery
+## Phase 1.8 — Provider registry, adapter lifecycle, and protocol bridges
 - ProviderCapability describes an operation, modalities, supported media types, and optional model identifiers.
 - ProviderDescriptor gives each adapter a stable provider ID, display name, version, and declared capabilities.
 - ProviderRegistry supports explicit registration, replacement, lookup, removal, and deterministic capability queries.
 - Capability discovery can filter by operation, modality, media type, and model ID. Empty media/model constraints mean no advertised restriction, not guaranteed runtime compatibility.
 - The registry is thread-safe and never invokes, loads, downloads, or automatically selects a provider.
-- Concrete adapters remain optional and are responsible for implementing the existing OCR, document, generation, or multimodal protocols.
-
-### Registry usage
-
-    from selfmemo import ProviderCapability, ProviderDescriptor, ProviderRegistry
-
-    registry = ProviderRegistry()
-    descriptor = ProviderDescriptor(
-        provider_id="local.tesseract",
-        display_name="Tesseract OCR",
-        version="5",
-        capabilities=(
-            ProviderCapability(
-                "ocr.extract",
-                modalities=("image", "document"),
-                media_types=("image/png", "application/pdf"),
-            ),
-        ),
-    )
-    registry.register(descriptor, provider=my_ocr_adapter)
-    matches = registry.find("ocr.extract", modality="image", media_type="image/png")
-
-my_ocr_adapter is an application-supplied implementation of OCRProvider; the core does not include Tesseract.
-
-### Provider adapter base
-- ProviderAdapterBase provides a synchronous execution boundary with explicit close lifecycle and context-manager support.
-- ProviderExecutionPolicy validates timeout and bounded retry/backoff settings.
-- ProviderExecutionError normalizes provider ID, operation, stable error code, retryability, and attempt count.
+- ProviderAdapterBase supplies a synchronous execution boundary, explicit close lifecycle, bounded retries, timeout propagation, and normalized errors.
 - TimeoutError and ConnectionError are classified as retryable; unknown exceptions are non-retryable unless an adapter raises ProviderExecutionError with an explicit classification.
 - Closing waits for in-flight calls to finish, then releases adapter-owned resources once. Calls after closing begins are rejected.
-- The configured timeout is passed to the concrete adapter. Python cannot safely terminate arbitrary blocked synchronous code; each adapter must enforce its timeout in its HTTP client, subprocess, or model runtime.
-- The base class does not implement OCR/model protocols, load models, or perform network access. Concrete adapters expose the relevant protocol methods and delegate execution through this base.
+- A timeout is passed to the backend; concrete adapters must enforce it in their HTTP client, subprocess, or model runtime.
+- OCRProviderAdapter implements the extract interface, DocumentProcessorAdapter implements process, and MultimodalProviderAdapter implements analyze. Each validates request/result types and artifact source identities.
+- These are integration bridges, not bundled engines. No real OCR, ASR, vision model, file decoder, or model runtime is installed.
 
-### Adapter base usage
+### Protocol bridge usage
 
     from selfmemo import (
-        ProviderAdapterBase, ProviderCapability, ProviderDescriptor,
-        ProviderExecutionPolicy,
+        MediaPipeline, MediaPipelineRequest, OCRProviderAdapter,
+        ProviderCapability, ProviderDescriptor,
     )
 
-    class MyAdapter(ProviderAdapterBase):
+    class LocalOCR(OCRProviderAdapter):
+        def __init__(self, backend):
+            super().__init__(ProviderDescriptor(
+                "local.ocr", "Local OCR", "1",
+                (ProviderCapability("ocr.extract"),),
+            ))
+            self.backend = backend
+
         def _invoke(self, operation, request, *, timeout_seconds):
-            # Dispatch to the backend and enforce timeout_seconds there.
-            return backend_call(operation, request, timeout=timeout_seconds)
+            return self.backend.extract(request, timeout=timeout_seconds)
 
-        def _close(self):
-            backend.close()
+    ocr = LocalOCR(backend)
+    pipeline = MediaPipeline(ocr_provider=ocr)
+    result = pipeline.process(MediaPipelineRequest(media, ocr=True))
 
-    descriptor = ProviderDescriptor(
-        "local.example", "Example adapter", "1",
-        (ProviderCapability("ocr.extract"),),
-    )
-    adapter = MyAdapter(
-        descriptor,
-        execution_policy=ProviderExecutionPolicy(
-            timeout_seconds=20, max_attempts=2,
-        ),
-    )
-    result = adapter.execute("ocr.extract", request)
+The backend in this example is application-supplied. The core does not install or select an OCR engine.
 
 ## Minimal usage
 
