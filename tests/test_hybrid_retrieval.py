@@ -115,6 +115,17 @@ class HybridRetrievalTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rrf_k"):
             self.rag.search_hybrid("database", rrf_k=True)
 
+    def test_query_dependent_weight_resolver_is_applied(self):
+        self.rag.add_document(Document("db", "database SQL records"))
+        self.rag.add_document(Document("garden", "garden flowers plants"))
+        calls = []
+        def resolver(query):
+            calls.append(query)
+            return (3.0, 1.0) if "SQL" in query else (1.0, 3.0)
+        results = self.rag.search_hybrid("SQL database", weight_resolver=resolver)
+        self.assertTrue(results)
+        self.assertEqual(calls, ["SQL database"])
+
     def test_hybrid_requires_semantic_backend(self):
         lexical_only = RAGEngine(self.store)
         with self.assertRaisesRegex(RuntimeError, "requires"):
