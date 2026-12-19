@@ -11,6 +11,7 @@ from selfmemo import (
 class MemorySQL:
     def __init__(self):
         self.documents = {}
+        self.dangling_chunks = []
         self.outbox = []
         self.next_id = 1
         self._lock = threading.RLock()
@@ -32,7 +33,7 @@ class MemorySQL:
 
     def list_document_chunks(self):
         with self._lock:
-            return [
+            return self.dangling_chunks + [
                 chunk
                 for key in sorted(self.documents)
                 for chunk in self.documents[key][1]
@@ -40,6 +41,9 @@ class MemorySQL:
 
     def delete_document(self, document_id):
         with self._lock:
+            self.dangling_chunks = [
+                chunk for chunk in self.dangling_chunks if chunk.document_id != document_id
+            ]
             return self.documents.pop(document_id, None) is not None
 
     def search(self, query, *, limit=5):
@@ -228,6 +232,22 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertEqual(status.checked_documents, 3)
         self.assertEqual(self.primary.outbox, [])
         self.assertEqual(self.replica.get_document("orphan").text, "replica-only")
+
+    def test_replica_audit_detects_and_repairs_dangling_replica_chunks(self):
+        self.replica.dangling_chunks.append(
+            Chunk("dangling", "deleted-doc", "stale orphan chunk", 0)
+        )
+        report = self.engine.audit_replica_consistency()
+        self.assertEqual(
+            report.targets[0].replica_dangling_chunk_document_ids, ("deleted-doc",)
+        )
+        self.assertFalse(report.consistent)
+
+        planned = self.engine.audit_replica_consistency(repair=True)
+        self.assertEqual(planned.queued_deletes, 1)
+        self.engine.reconcile_pending()
+        self.assertTrue(self.engine.audit_replica_consistency().consistent)
+        self.assertEqual(self.replica.list_document_chunks(), [])
 
     def test_replica_audit_repair_queues_durable_intents_then_verifies(self):
         self.primary.upsert_document(
