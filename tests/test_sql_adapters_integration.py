@@ -140,6 +140,11 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertFalse(report.partial)
             self.assertEqual({item.document_id for item in results}, set(documents.values()))
             self.assertEqual(len(results), 3)
+            native_results = FederatedSQLSearch(
+                registry, search_method="search_native"
+            ).search("federated lexical", limit=10)
+            self.assertEqual({item.document_id for item in native_results}, set(documents.values()))
+            self.assertEqual(len(native_results), 3)
         finally:
             for backend_id, store in stores.items():
                 doc_id = documents.get(backend_id)
