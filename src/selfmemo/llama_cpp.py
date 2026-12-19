@@ -123,12 +123,14 @@ class LlamaCppGenerationProvider(ProviderAdapterBase):
                 retryable=retryable,
                 attempts=1,
             ) from exc
-        except (TimeoutError, OSError) as exc:
-            raise TimeoutError("llama.cpp HTTP request timed out or failed") from exc
         except URLError as exc:
             reason = exc.reason
             if isinstance(reason, TimeoutError):
                 raise TimeoutError("llama.cpp HTTP request timed out") from exc
+            raise ConnectionError("could not connect to llama.cpp server") from exc
+        except TimeoutError as exc:
+            raise TimeoutError("llama.cpp HTTP request timed out") from exc
+        except OSError as exc:
             raise ConnectionError("could not connect to llama.cpp server") from exc
 
         try:
