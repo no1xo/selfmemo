@@ -7,6 +7,8 @@ from selfmemo import (
     ExtractedArtifact,
     MediaReference,
     MultimodalProviderAdapter,
+    MediaPipeline,
+    MediaPipelineRequest,
     MultimodalRequest,
     MultimodalResponse,
     OCRProviderAdapter,
@@ -90,6 +92,22 @@ class ProviderProtocolBridgeTests(unittest.TestCase):
         self.assertIsInstance(adapter, OCRProviderAdapter)
         self.assertEqual(adapter.extract(OCRRequest(self.media)), expected)
         self.assertEqual(backend.calls[0][0], "ocr.extract")
+
+    def test_ocr_adapter_integrates_with_media_pipeline(self):
+        expected = ProcessingResult("succeeded", (artifact("m-1"),))
+        adapter = OCRBridge(Backend(expected))
+        pipeline = MediaPipeline(ocr_provider=adapter)
+        result = pipeline.process(MediaPipelineRequest(self.media, ocr=True))
+        self.assertEqual(result, expected)
+
+    def test_document_adapter_integrates_with_media_pipeline(self):
+        expected = ProcessingResult("succeeded", (artifact("m-1", kind="document_text"),))
+        adapter = DocumentBridge(Backend(expected))
+        pipeline = MediaPipeline(document_processor=adapter)
+        result = pipeline.process(
+            MediaPipelineRequest(self.media, document_processing=True)
+        )
+        self.assertEqual(result, expected)
 
     def test_ocr_adapter_rejects_wrong_request(self):
         adapter = OCRBridge(Backend(ProcessingResult("succeeded")))
