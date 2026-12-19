@@ -35,6 +35,42 @@ Document and vector writes use separate provider interfaces and are not a distri
 
 The memory store is independent from the RAG document/vector stores. Cross-store writes are not a distributed transaction. Expired records are excluded from recall and physically removed when prune_expired is called. This phase does not infer facts from conversations, resolve contradictions, perform summarization, or train model weights.
 
+## Phase 1.4 — Retrieval Evaluation Engine
+
+- Provider-neutral EvaluationDataset and relevance judgments for document or memory identifiers.
+- Precision@K, Recall@K, MRR, binary nDCG@K, and mean/p50/p95 retrieval latency.
+- Duplicate document chunks are deduplicated at document identity before ranking metrics are calculated.
+- RetrievalEvaluator accepts a simple callable adapter, so lexical, semantic, memory, and external provider results share one evaluation protocol.
+- BenchmarkRunner evaluates multiple named providers against the same dataset in deterministic provider-name order.
+- EvaluationReport exports structured dictionaries and stable-key JSON without external services or runtime dependencies.
+
+Metrics are macro-averaged across queries. Precision@K uses K as its denominator (unreturned ranks count as non-relevant); recall is zero for queries with no relevant IDs. nDCG uses binary relevance. Empty datasets produce zero-valued aggregate metrics. Latency is measured locally and naturally varies between runs; retrieval metrics and report structure are reproducible for fixed results, but measured latency values are not expected to be identical.
+
+### Evaluation example
+
+    from selfmemo import (
+        EvaluationDataset, EvaluationQuery, RetrievalEvaluator,
+    )
+
+    dataset = EvaluationDataset((
+        EvaluationQuery("q1", "database transaction", ("doc-1",)),
+    ), name="smoke-test")
+
+    # Adapter contract: callable(query: str, limit: int) -> sequence of results.
+    report = RetrievalEvaluator().evaluate(
+        dataset,
+        lambda query, limit: rag.search(query, limit=limit),
+        k=5,
+        provider_name="sqlite-fts5",
+    )
+    print(report.to_json())
+
+For memory recall, use an adapter such as
+`lambda query, limit: memory_engine.recall(query, limit=limit)`.
+The evaluator reads `SearchResult.document_id`, `MemoryRecall.memory.id`,
+`MemoryRecord.id`, or mapping/object equivalents. Relevance IDs must use the
+same identity domain as the selected retriever.
+
 ## Requirements
 
 - Python 3.10+
