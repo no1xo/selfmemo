@@ -77,3 +77,44 @@ class VectorRecord:
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+from typing import ClassVar
+
+@dataclass(frozen=True, slots=True)
+class MemoryRecord:
+    """A durable memory with explicit type, salience, confidence, and lifecycle timestamps."""
+    TYPES: ClassVar[frozenset[str]] = frozenset({"episodic", "semantic", "procedural"})
+    id: str
+    content: str
+    memory_type: str
+    metadata: dict[str, Any] = field(default_factory=dict)
+    importance: float = 0.5
+    confidence: float = 1.0
+    created_at: str = field(default_factory=utc_now_iso)
+    updated_at: str = field(default_factory=utc_now_iso)
+    last_accessed_at: str | None = None
+    access_count: int = 0
+    expires_at: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.id or not self.id.strip(): raise ValueError("memory id must not be empty")
+        if not isinstance(self.content, str) or not self.content.strip(): raise ValueError("memory content must not be empty")
+        if self.memory_type not in self.TYPES: raise ValueError(f"memory_type must be one of {sorted(self.TYPES)}")
+        if not 0.0 <= self.importance <= 1.0: raise ValueError("importance must be between 0 and 1")
+        if not 0.0 <= self.confidence <= 1.0: raise ValueError("confidence must be between 0 and 1")
+        if self.access_count < 0: raise ValueError("access_count must not be negative")
+        for field_name in ("created_at", "updated_at", "last_accessed_at", "expires_at"):
+            value = getattr(self, field_name)
+            if value is None: continue
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except (AttributeError, ValueError) as exc:
+                raise ValueError(f"{field_name} must be a valid ISO-8601 timestamp") from exc
+            if parsed.tzinfo is None: raise ValueError(f"{field_name} must include a timezone")
+            object.__setattr__(self, field_name, parsed.astimezone(timezone.utc).isoformat())
+
+@dataclass(frozen=True, slots=True)
+class MemoryRecall:
+    memory: MemoryRecord
+    score: float
+    lexical_score: float
