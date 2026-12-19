@@ -50,6 +50,41 @@ implementations retain their existing behavior unless they implement the
 outbox methods. Reconciliation requires the same embedding-space identity
 (provider, model, version, dimensions) used when the intent was recorded.
 
+## Phase 1.14 — Embedding-space migration and verified cutover
+
+`RAGEngine.migrate_embedding_space(target_provider, dry_run=True)` plans a
+migration from the currently configured embedding space into a separate
+target namespace. The default dry-run is read-only. Set `dry_run=False` to
+embed the authoritative local chunks and write them into the target space.
+Migration is idempotent per document and can be rerun after partial failure;
+the source namespace remains untouched.
+
+The migration report includes source/target identities, document and chunk
+counts, per-document errors, and a full target-space consistency verification.
+`cutover_embedding_space(target_provider)` changes the active provider only
+when the target namespace has no missing, orphaned, stale, or corrupt vectors
+and no pending outbox work. SQLite persists the active embedding-space identity;
+a new RAGEngine instance must be configured with that exact provider identity.
+The old namespace remains available for rollback.
+
+`rollback_embedding_space(previous_provider)` verifies the previous namespace
+against the current local corpus before switching back. Do not delete the old
+namespace until the new space has been observed in production and rollback is
+no longer required. Search-quality comparison remains application/evaluation
+policy: successful structural migration does not imply equivalent retrieval
+quality, so benchmark both spaces on a representative relevance dataset before
+cutover.
+
+```python
+plan = rag.migrate_embedding_space(target_provider)  # dry-run only
+migration = rag.migrate_embedding_space(target_provider, dry_run=False)
+if migration.successful:
+    rag.cutover_embedding_space(target_provider)
+
+# If required, restore the retained source namespace:
+rag.rollback_embedding_space(source_provider)
+```
+
 ## Phase 1.13 — Vector consistency audit and self-healing
 
 `RAGEngine.audit_vector_consistency()` compares the authoritative SQLite
