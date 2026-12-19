@@ -1,8 +1,10 @@
+import threading
+import time
 import unittest
 
 from selfmemo import (
     BackendDescriptor, BackendRegistry, Chunk, Document,
-    SQLReplicationEngine,
+    SQLLeaseCoordinator, SQLReplicationEngine, StaleReplicationTokenError,
 )
 
 
@@ -11,62 +13,152 @@ class MemorySQL:
         self.documents = {}
         self.outbox = []
         self.next_id = 1
+        self._lock = threading.RLock()
+        self._leases = {}
+        self._fences = {}
 
     def upsert_document(self, document, chunks):
-        self.documents[document.id] = (document, list(chunks))
+        with self._lock:
+            self.documents[document.id] = (document, list(chunks))
 
     def get_document(self, document_id):
-        item = self.documents.get(document_id)
-        return None if item is None else item[0]
+        with self._lock:
+            item = self.documents.get(document_id)
+            return None if item is None else item[0]
 
     def delete_document(self, document_id):
-        return self.documents.pop(document_id, None) is not None
+        with self._lock:
+            return self.documents.pop(document_id, None) is not None
 
     def search(self, query, *, limit=5):
         return []
 
     def upsert_document_with_replication_outbox(self, document, chunks, target_backend_ids):
-        self.upsert_document(document, chunks)
-        result = []
-        for target in target_backend_ids:
-            item = {"id": self.next_id, "target_backend_id": target, "document_id": document.id,
-                    "operation": "upsert", "revision": 1, "payload": {
-                        "document": {"id": document.id, "text": document.text, "metadata": document.metadata},
-                        "chunks": [{"id": c.id, "document_id": c.document_id, "text": c.text,
-                                    "ordinal": c.ordinal, "metadata": c.metadata} for c in chunks]}}
-            self.next_id += 1
-            self.outbox.append(item)
-            result.append((target, item["id"], item["revision"]))
-        return result
+        with self._lock:
+            self.upsert_document(document, chunks)
+            result = []
+            for target in target_backend_ids:
+                item = {"id": self.next_id, "target_backend_id": target, "document_id": document.id,
+                        "operation": "upsert", "revision": 1, "attempts": 0, "last_error": None,
+                        "created": time.monotonic(), "payload": {
+                            "document": {"id": document.id, "text": document.text, "metadata": document.metadata},
+                            "chunks": [{"id": c.id, "document_id": c.document_id, "text": c.text,
+                                        "ordinal": c.ordinal, "metadata": c.metadata} for c in chunks]}}
+                self.next_id += 1
+                self.outbox.append(item)
+                result.append((target, item["id"], item["revision"]))
+            return result
 
     def delete_document_with_replication_outbox(self, document_id, target_backend_ids):
-        deleted = self.delete_document(document_id)
-        result = []
-        for target in target_backend_ids:
-            item = {"id": self.next_id, "target_backend_id": target, "document_id": document_id,
-                    "operation": "delete", "revision": 1, "payload": {}}
-            self.next_id += 1
-            self.outbox.append(item)
-            result.append((target, item["id"], item["revision"]))
-        return deleted, result
+        with self._lock:
+            deleted = self.delete_document(document_id)
+            result = []
+            for target in target_backend_ids:
+                item = {"id": self.next_id, "target_backend_id": target, "document_id": document_id,
+                        "operation": "delete", "revision": 1, "attempts": 0, "last_error": None,
+                        "created": time.monotonic(), "payload": {}}
+                self.next_id += 1
+                self.outbox.append(item)
+                result.append((target, item["id"], item["revision"]))
+            return deleted, result
 
-    def pending_replication(self, *, limit=100):
-        return list(self.outbox[:limit])
+    def pending_replication(self, *, limit=100, target_backend_id=None):
+        with self._lock:
+            items = [item for item in self.outbox
+                     if target_backend_id is None or item["target_backend_id"] == target_backend_id]
+            return [dict(item) for item in items[:limit]]
 
     def complete_replication(self, item_id, revision):
-        for item in list(self.outbox):
-            if item["id"] == item_id and item["revision"] == revision:
-                self.outbox.remove(item)
-                return True
-        return False
+        with self._lock:
+            for item in list(self.outbox):
+                if item["id"] == item_id and item["revision"] == revision:
+                    self.outbox.remove(item)
+                    return True
+            return False
 
     def fail_replication(self, item_id, revision, error):
-        for item in self.outbox:
-            if item["id"] == item_id and item["revision"] == revision:
-                item["attempts"] = item.get("attempts", 0) + 1
-                item["last_error"] = error
-                return True
-        return False
+        with self._lock:
+            for item in self.outbox:
+                if item["id"] == item_id and item["revision"] == revision:
+                    item["attempts"] += 1
+                    item["last_error"] = error
+                    return True
+            return False
+
+    def acquire_coordination_lease(self, lease_name, owner_id, *, ttl_seconds):
+        with self._lock:
+            now = time.monotonic()
+            current = self._leases.get(lease_name, {"owner_id": "", "token": 0, "until": 0})
+            if current["until"] > now and current["owner_id"] != owner_id:
+                return None
+            token = current["token"] + (1 if current["until"] <= now else 0)
+            self._leases[lease_name] = {
+                "owner_id": owner_id, "token": token, "until": now + ttl_seconds,
+            }
+            return {"lease_name": lease_name, "owner_id": owner_id, "fencing_token": token}
+
+    def renew_coordination_lease(self, lease_name, owner_id, fencing_token, *, ttl_seconds):
+        with self._lock:
+            current = self._leases.get(lease_name)
+            if (current is None or current["owner_id"] != owner_id
+                    or current["token"] != fencing_token or current["until"] <= time.monotonic()):
+                return False
+            current["until"] = time.monotonic() + ttl_seconds
+            return True
+
+    def release_coordination_lease(self, lease_name, owner_id, fencing_token):
+        with self._lock:
+            current = self._leases.get(lease_name)
+            if current is None or current["owner_id"] != owner_id or current["token"] != fencing_token:
+                return False
+            current["until"] = 0
+            return True
+
+    def advance_replication_fence(self, replication_group, fencing_token):
+        with self._lock:
+            current = self._fences.get(replication_group, 0)
+            if fencing_token < current:
+                return False
+            self._fences[replication_group] = max(current, fencing_token)
+            return True
+
+    def apply_replication_fenced(self, replication_group, fencing_token, document_id, operation, payload):
+        with self._lock:
+            current = self._fences.get(replication_group, 0)
+            if fencing_token < current:
+                raise StaleReplicationTokenError(
+                    f"stale fencing token {fencing_token}; replica has accepted token {current}"
+                )
+            self._fences[replication_group] = max(current, fencing_token)
+            if operation == "delete":
+                self.delete_document(document_id)
+            elif operation == "upsert":
+                raw = payload["document"]
+                document = Document(raw["id"], raw["text"], raw.get("metadata", {}))
+                chunks = [Chunk(
+                    item["id"], item["document_id"], item["text"], item["ordinal"],
+                    item.get("metadata", {}),
+                ) for item in payload["chunks"]]
+                self.upsert_document(document, chunks)
+            else:
+                raise ValueError("unsupported operation")
+            return True
+
+    def replication_status(self):
+        with self._lock:
+            output = []
+            for target in sorted({item["target_backend_id"] for item in self.outbox}):
+                items = [item for item in self.outbox if item["target_backend_id"] == target]
+                output.append({
+                    "target_backend_id": target,
+                    "pending_count": len(items),
+                    "failed_count": sum(item["last_error"] is not None for item in items),
+                    "max_attempts": max(item["attempts"] for item in items),
+                    "oldest_pending_age_seconds": max(0.0, time.monotonic() - min(
+                        item["created"] for item in items
+                    )),
+                })
+            return output
 
 
 class SQLReplicationTests(unittest.TestCase):
@@ -80,19 +172,23 @@ class SQLReplicationTests(unittest.TestCase):
         self.registry.register(BackendDescriptor(
             "replica", "sql", "mysql", "remote", role="replica", priority=2,
         ), self.replica)
-        self.engine = SQLReplicationEngine(self.registry)
+        self.engine = SQLReplicationEngine(self.registry, worker_id="test-worker")
 
-    def test_atomic_intent_delivery_upsert_and_delete(self):
+    def test_fenced_upsert_delete_and_replication_lag_status(self):
         document = Document("doc-1", "durable replication content", {"source": "test"})
         chunks = [Chunk("chunk-1", "doc-1", "durable replication content", 0, {"kind": "body"})]
         queued = self.engine.upsert(document, chunks)
         self.assertEqual([item[0] for item in queued], ["replica"])
-        self.assertEqual(len(self.primary.outbox), 1)
+        status = self.engine.status()
+        self.assertEqual(status[0].pending_count, 1)
+        self.assertGreaterEqual(status[0].oldest_pending_age_seconds, 0.0)
 
         report = self.engine.reconcile_pending()
-        self.assertEqual((report.scanned, report.replicated, report.failed), (1, 1, 0))
+        self.assertEqual((report.scanned, report.replicated, report.failed, report.lease_skipped),
+                         (1, 1, 0, 0))
         self.assertEqual(self.replica.get_document("doc-1"), document)
         self.assertEqual(self.primary.outbox, [])
+        self.assertEqual(self.engine.status(), ())
 
         deleted, queued = self.engine.delete("doc-1")
         self.assertTrue(deleted)
@@ -101,9 +197,9 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertEqual(report.replicated, 1)
         self.assertIsNone(self.replica.get_document("doc-1"))
 
-    def test_replica_failure_is_retained_for_retry(self):
+    def test_replica_failure_is_retained_for_retry_and_reported(self):
         class FailingReplica(MemorySQL):
-            def upsert_document(self, document, chunks):
+            def apply_replication_fenced(self, *args, **kwargs):
                 raise ConnectionError("replica unavailable")
         failing = FailingReplica()
         self.registry.unregister("sql", "replica")
@@ -116,10 +212,61 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertEqual(report.failed, 1)
         self.assertEqual(len(self.primary.outbox), 1)
         self.assertIn("ConnectionError", self.primary.outbox[0]["last_error"])
+        status = self.engine.status()[0]
+        self.assertEqual((status.pending_count, status.failed_count, status.max_attempts), (1, 1, 1))
 
     def test_primary_cannot_be_selected_as_replica(self):
         with self.assertRaisesRegex(ValueError, "not a distinct SQL replica"):
             self.engine.upsert(Document("doc-3", "invalid"), [], target_backend_ids=["primary"])
+
+    def test_stale_worker_token_is_rejected_after_newer_fence_is_accepted(self):
+        group = self.engine._replication_group("replica")
+        self.assertTrue(self.replica.advance_replication_fence(group, 8))
+        with self.assertRaisesRegex(StaleReplicationTokenError, "stale fencing token"):
+            self.replica.apply_replication_fenced(
+                group, 7, "stale-doc", "upsert",
+                {"document": {"id": "stale-doc", "text": "stale write", "metadata": {}}, "chunks": []},
+            )
+        self.assertIsNone(self.replica.get_document("stale-doc"))
+
+    def test_active_worker_lease_skips_then_retry_reconciles(self):
+        self.engine.upsert(Document("doc-4", "lease contention"), [])
+        blocker = SQLLeaseCoordinator(self.primary, owner_id="blocker")
+        lease = blocker.acquire(self.engine._lease_name("replica"), ttl_seconds=30)
+        self.assertIsNotNone(lease)
+        skipped = self.engine.reconcile_pending()
+        self.assertEqual((skipped.replicated, skipped.lease_skipped), (0, 1))
+        self.assertEqual(len(self.primary.outbox), 1)
+        self.assertTrue(blocker.release(lease))
+
+        retried = self.engine.reconcile_pending()
+        self.assertEqual((retried.replicated, retried.lease_skipped), (1, 0))
+        self.assertEqual(self.replica.get_document("doc-4").text, "lease contention")
+
+    def test_same_engine_concurrent_calls_use_distinct_lease_owners(self):
+        self.engine.upsert(Document("doc-5", "parallel worker lease"), [])
+        barrier = threading.Barrier(3)
+        reports = []
+        errors = []
+
+        def run():
+            try:
+                barrier.wait()
+                reports.append(self.engine.reconcile_pending())
+            except Exception as exc:
+                errors.append(exc)
+
+        workers = [threading.Thread(target=run) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        barrier.wait()
+        for worker in workers:
+            worker.join(2)
+        self.assertFalse(errors)
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual(sum(report.replicated for report in reports), 1)
+        self.assertEqual(sum(report.lease_skipped for report in reports), 1)
+        self.assertEqual(self.primary.outbox, [])
 
 
 if __name__ == "__main__":
