@@ -1,0 +1,234 @@
+name: tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+  sql-driver-license-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional SQL drivers
+        run: python -m pip install -e ".[sql-all]"
+      - name: Audit installed SQL runtime licenses
+        run: |
+          python -m pip install pip-licenses
+          python scripts/check_runtime_licenses.py
+
+  sql-live-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: selfmemo-test-password
+          POSTGRES_DB: selfmemo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root-test-password
+          MYSQL_DATABASE: selfmemo_test
+          MYSQL_USER: selfmemo
+          MYSQL_PASSWORD: selfmemo-test-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot-test-password"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      mariadb:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: root-test-password
+          MARIADB_DATABASE: selfmemo_test
+          MARIADB_USER: selfmemo
+          MARIADB_PASSWORD: selfmemo-test-password
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and SQL drivers
+        run: python -m pip install -e ".[sql-all]"
+      - name: Run live SQL adapter integration tests
+        env:
+          SELFMEMO_SQL_INTEGRATION: "1"
+        run: python -m unittest discover -s tests -p 'test_sql_adapters_integration.py' -v
+
+  fastembed-real-model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional FastEmbed runtime
+        run: python -m pip install -e ".[fastembed]"
+      - name: Audit installed runtime licenses
+        run: |
+          python -m pip install pip-licenses
+          python scripts/check_runtime_licenses.py
+      - name: Run real CPU embedding integration
+        env:
+          SELFMEMO_FASTEMBED_INTEGRATION: "1"
+          FASTEMBED_CACHE_PATH: ${{ runner.temp }}/fastembed-cache
+        run: python -m unittest discover -s tests -p 'test_fastembed_integration.py' -v
+
+  qdrant-live-integration:
+    runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.20.4
+        ports:
+          - 6333:6333
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional Qdrant runtime
+        run: python -m pip install -e ".[vector-qdrant]"
+      - name: Audit installed Qdrant runtime licenses
+        run: |
+          python -m pip install pip-licenses
+          python scripts/check_runtime_licenses.py
+      - name: Wait for Qdrant server
+        run: |
+          python - <<'PY'
+          import socket
+          import time
+
+          deadline = time.monotonic() + 90
+          while time.monotonic() < deadline:
+              try:
+                  with socket.create_connection(("127.0.0.1", 6333), timeout=1):
+                      break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise SystemExit("Qdrant server did not become ready")
+          PY
+      - name: Run Qdrant local and server integration tests
+        env:
+          SELFMEMO_QDRANT_URL: http://127.0.0.1:6333
+        run: python -m unittest discover -s tests -p 'test_qdrant_vector_store.py' -v
+
+  lancedb-local-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional LanceDB runtime
+        run: python -m pip install -e ".[vector-lancedb]"
+      - name: Audit installed LanceDB runtime licenses
+        run: |
+          python -m pip install pip-licenses
+          python scripts/check_runtime_licenses.py
+      - name: Run LanceDB Embedded integration tests
+        run: python -m unittest discover -s tests -p 'test_lancedb_vector_store.py' -v
+
+  milvus-lite-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional Milvus Lite runtime
+        run: python -m pip install -e ".[vector-milvus]"
+      - name: Audit installed Milvus runtime licenses
+        run: |
+          python -m pip install pip-licenses
+          python scripts/check_runtime_licenses.py
+      - name: Run Milvus Lite integration tests
+        run: python -m unittest discover -s tests -p 'test_milvus_vector_store.py' -v
+
+  weaviate-live-integration:
+    runs-on: ubuntu-latest
+    services:
+      weaviate:
+        image: cr.weaviate.io/semitechnologies/weaviate:1.41.3
+        ports:
+          - 8080:8080
+          - 50051:50051
+        env:
+          AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+          PERSISTENCE_DATA_PATH: "/var/lib/weaviate"
+          DEFAULT_VECTORIZER_MODULE: "none"
+          CLUSTER_HOSTNAME: "node1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional Weaviate client
+        run: python -m pip install -e ".[vector-weaviate]"
+      - name: Audit installed Weaviate runtime licenses
+        run: |
+          python -m pip install pip-licenses
+          python scripts/check_runtime_licenses.py
+      - name: Wait for Weaviate HTTP and gRPC endpoints
+        run: |
+          python - <<'PY'
+          import socket
+          import time
+
+          for port in (8080, 50051):
+              deadline = time.monotonic() + 120
+              while time.monotonic() < deadline:
+                  try:
+                      with socket.create_connection(("127.0.0.1", port), timeout=1):
+                          break
+                  except OSError:
+                      time.sleep(1)
+              else:
+                  raise SystemExit(f"Weaviate port {port} did not become ready")
+          PY
+      - name: Run Weaviate server integration tests
+        env:
+          SELFMEMO_WEAVIATE_URL: http://127.0.0.1:8080
+          SELFMEMO_WEAVIATE_GRPC_PORT: "50051"
+        run: python -m unittest discover -s tests -p 'test_weaviate_vector_store.py' -v

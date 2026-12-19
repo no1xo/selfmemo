@@ -1,0 +1,745 @@
+"""Optional DB-API SQL stores with bounded pooling and transactional vector outbox."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from contextlib import contextmanager
+from threading import RLock
+from typing import Any, Iterator, Sequence
+
+from .models import Chunk, Document, EmbeddingSpace, SearchResult
+from .sql_pool import DBAPIConnectionPool
+
+
+class DBAPIStorageProvider:
+    """DB-API 2.0 SQL store with optional pooling and durable vector-sync intents.
+
+    PostgreSQL uses pg8000; MySQL and MariaDB use PyMySQL. The direct-connection
+    constructor remains available for caller-managed connections. Factory
+    constructors create a bounded pool. Reads may retry once after a classified
+    transient connection error; writes are never blindly retried after an
+    ambiguous commit outcome.
+    """
+
+    _DIALECTS = frozenset({"postgresql", "mysql", "mariadb"})
+
+    def __init__(
+        self,
+        connection: Any = None,
+        *,
+        dialect: str,
+        close_connection: bool = True,
+        connection_pool: DBAPIConnectionPool | None = None,
+        read_retries: int = 1,
+        enable_native_fts: bool = True,
+    ) -> None:
+        if dialect not in self._DIALECTS:
+            raise ValueError("dialect must be postgresql, mysql, or mariadb")
+        if (connection is None) == (connection_pool is None):
+            raise ValueError("provide exactly one of connection or connection_pool")
+        if connection is not None and not callable(getattr(connection, "cursor", None)):
+            raise TypeError("connection must implement the DB-API cursor interface")
+        if connection_pool is not None and not isinstance(connection_pool, DBAPIConnectionPool):
+            raise TypeError("connection_pool must be a DBAPIConnectionPool")
+        if type(close_connection) is not bool:
+            raise TypeError("close_connection must be a boolean")
+        if type(enable_native_fts) is not bool:
+            raise TypeError("enable_native_fts must be a boolean")
+        if isinstance(read_retries, bool) or not isinstance(read_retries, int) or not 0 <= read_retries <= 3:
+            raise ValueError("read_retries must be an integer from 0 to 3")
+        self._connection = connection
+        self._pool = connection_pool
+        self._close_connection = close_connection
+        self._lock = RLock()
+        self._closed = False
+        self._read_retries = read_retries
+        self.enable_native_fts = enable_native_fts
+        self.dialect = dialect
+        self._initialize()
+
+    @classmethod
+    def connect_postgresql(
+        cls, *, host: str, database: str, user: str, password: str,
+        port: int = 5432, timeout_seconds: float = 10.0,
+        pool_size: int = 5, acquire_timeout: float = 10.0,
+        connect_kwargs: dict[str, Any] | None = None,
+    ) -> "DBAPIStorageProvider":
+        cls._validate_timeout(timeout_seconds)
+        kwargs = dict(connect_kwargs or {})
+        forbidden = {"host", "database", "user", "password", "port", "timeout"} & kwargs.keys()
+        if forbidden:
+            raise ValueError(f"connect_kwargs cannot override managed options: {', '.join(sorted(forbidden))}")
+        try:
+            import pg8000.dbapi
+        except ImportError as exc:
+            raise ImportError("PostgreSQL support requires the optional 'sql-postgresql' extra (pg8000)") from exc
+
+        def factory() -> Any:
+            return pg8000.dbapi.connect(
+                host=host, database=database, user=user, password=password,
+                port=port, timeout=float(timeout_seconds), **kwargs,
+            )
+
+        pool = DBAPIConnectionPool(factory, max_size=pool_size, acquire_timeout=acquire_timeout)
+        if cls is DBAPIStorageProvider:
+            return cls(dialect="postgresql", connection_pool=pool)
+        return cls(connection_pool=pool)
+
+    @classmethod
+    def connect_mysql(
+        cls, *, host: str, database: str, user: str, password: str,
+        port: int = 3306, timeout_seconds: float = 10.0,
+        pool_size: int = 5, acquire_timeout: float = 10.0,
+        connect_kwargs: dict[str, Any] | None = None,
+        dialect: str = "mysql",
+    ) -> "DBAPIStorageProvider":
+        if dialect not in {"mysql", "mariadb"}:
+            raise ValueError("dialect must be mysql or mariadb")
+        cls._validate_timeout(timeout_seconds)
+        kwargs = dict(connect_kwargs or {})
+        forbidden = {"host", "database", "user", "password", "port", "connect_timeout",
+                     "read_timeout", "write_timeout", "autocommit"} & kwargs.keys()
+        if forbidden:
+            raise ValueError(f"connect_kwargs cannot override managed options: {', '.join(sorted(forbidden))}")
+        try:
+            import pymysql
+        except ImportError as exc:
+            raise ImportError("MySQL/MariaDB support requires the optional 'sql-mysql' extra (PyMySQL)") from exc
+
+        def factory() -> Any:
+            return pymysql.connect(
+                host=host, database=database, user=user, password=password, port=port,
+                connect_timeout=max(1, int(timeout_seconds)),
+                read_timeout=max(1, int(timeout_seconds)),
+                write_timeout=max(1, int(timeout_seconds)),
+                autocommit=False, **kwargs,
+            )
+
+        pool = DBAPIConnectionPool(factory, max_size=pool_size, acquire_timeout=acquire_timeout)
+        if cls is DBAPIStorageProvider:
+            return cls(dialect=dialect, connection_pool=pool)
+        return cls(connection_pool=pool)
+
+    @staticmethod
+    def _validate_timeout(value: float) -> None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise ValueError("timeout_seconds must be finite and positive")
+
+    @staticmethod
+    def _is_transient_error(exc: Exception) -> bool:
+        name = type(exc).__name__.lower()
+        if name in {"operationalerror", "interfaceerror", "connectionerror", "timeout"}:
+            return True
+        sqlstate = getattr(exc, "sqlstate", None) or getattr(exc, "pgcode", None)
+        if isinstance(sqlstate, str) and (sqlstate.startswith("08") or sqlstate in {"57P01", "57P02", "57P03"}):
+            return True
+        args = getattr(exc, "args", ())
+        return bool(args and isinstance(args[0], int) and args[0] in {2006, 2013, 2055, 2003, 2002})
+
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("SQL storage provider is closed")
+
+    @contextmanager
+    def _lease(self) -> Iterator[Any]:
+        self._ensure_open()
+        if self._pool is not None:
+            with self._pool.connection() as connection:
+                yield connection
+        else:
+            with self._lock:
+                self._ensure_open()
+                yield self._connection
+
+    def _read(self, operation: Any) -> Any:
+        attempts = self._read_retries if self._pool is not None else 0
+        for attempt in range(attempts + 1):
+            try:
+                with self._lease() as connection:
+                    return operation(connection)
+            except Exception as exc:
+                if attempt >= attempts or not self._is_transient_error(exc):
+                    raise
+        raise RuntimeError("unreachable SQL read retry state")
+
+    @staticmethod
+    def _execute(connection: Any, sql: str, params: tuple[Any, ...] = ()) -> tuple[list[dict[str, Any]], int]:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(sql, params)
+            description = cursor.description
+            rows = []
+            if description:
+                names = [column[0] for column in description]
+                rows = [dict(zip(names, row)) for row in cursor.fetchall()]
+            return rows, int(getattr(cursor, "rowcount", -1))
+        finally:
+            cursor.close()
+
+    @contextmanager
+    def _transaction(self) -> Iterator[Any]:
+        with self._lease() as connection:
+            try:
+                yield connection
+                connection.commit()
+            except BaseException:
+                try:
+                    connection.rollback()
+                except Exception:
+                    pass
+                raise
+
+    def _initialize(self) -> None:
+        if self.dialect == "postgresql":
+            docs = "id VARCHAR(255) PRIMARY KEY, text TEXT NOT NULL, metadata_json TEXT NOT NULL"
+            chunks = ("id VARCHAR(255) PRIMARY KEY, document_id VARCHAR(255) NOT NULL, "
+                      "text TEXT NOT NULL, ordinal INTEGER NOT NULL, metadata_json TEXT NOT NULL")
+            outbox_id = "BIGSERIAL PRIMARY KEY"
+        else:
+            docs = "id VARCHAR(255) PRIMARY KEY, text LONGTEXT NOT NULL, metadata_json LONGTEXT NOT NULL"
+            chunks = ("id VARCHAR(255) PRIMARY KEY, document_id VARCHAR(255) NOT NULL, "
+                      "text LONGTEXT NOT NULL, ordinal INTEGER NOT NULL, metadata_json LONGTEXT NOT NULL")
+            outbox_id = "BIGINT AUTO_INCREMENT PRIMARY KEY"
+        with self._transaction() as connection:
+            self._execute(connection, f"CREATE TABLE IF NOT EXISTS selfmemo_documents ({docs})")
+            self._execute(connection, f"CREATE TABLE IF NOT EXISTS selfmemo_chunks ({chunks})")
+            self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_vector_sync_outbox (
+                    id {outbox_id},
+                    sync_key CHAR(64) NOT NULL UNIQUE,
+                    document_id VARCHAR(255) NOT NULL,
+                    provider VARCHAR(255) NOT NULL,
+                    model VARCHAR(255) NOT NULL,
+                    version VARCHAR(255) NOT NULL,
+                    dimensions INTEGER NOT NULL,
+                    operation VARCHAR(16) NOT NULL,
+                    payload_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    revision BIGINT NOT NULL DEFAULT 1,
+                    attempts BIGINT NOT NULL DEFAULT 0,
+                    last_error {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"},
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            self._execute(connection, """
+                CREATE TABLE IF NOT EXISTS selfmemo_active_embedding_space (
+                    singleton INTEGER PRIMARY KEY,
+                    provider VARCHAR(255) NOT NULL,
+                    model VARCHAR(255) NOT NULL,
+                    version VARCHAR(255) NOT NULL,
+                    dimensions INTEGER NOT NULL
+                )
+            """)
+            self._execute(connection, """
+                CREATE TABLE IF NOT EXISTS selfmemo_coordination_leases (
+                    lease_name VARCHAR(255) PRIMARY KEY,
+                    owner_id VARCHAR(255) NOT NULL,
+                    lease_until TIMESTAMP(6) NOT NULL,
+                    fencing_token BIGINT NOT NULL DEFAULT 0
+                )
+            """)
+            replication_id = "BIGSERIAL PRIMARY KEY" if self.dialect == "postgresql" else "BIGINT AUTO_INCREMENT PRIMARY KEY"
+            self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_outbox (
+                    id {replication_id},
+                    sync_key CHAR(64) NOT NULL UNIQUE,
+                    target_backend_id VARCHAR(255) NOT NULL,
+                    document_id VARCHAR(255) NOT NULL,
+                    operation VARCHAR(16) NOT NULL,
+                    payload_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    revision BIGINT NOT NULL DEFAULT 1,
+                    attempts BIGINT NOT NULL DEFAULT 0,
+                    last_error {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"},
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            if self.enable_native_fts:
+                if self.dialect == "postgresql":
+                    self._execute(connection, """
+                        CREATE INDEX IF NOT EXISTS selfmemo_chunks_fts_idx
+                        ON selfmemo_chunks USING GIN (to_tsvector('simple', text))
+                    """)
+                else:
+                    try:
+                        self._execute(connection,
+                            "CREATE FULLTEXT INDEX selfmemo_chunks_fts_idx ON selfmemo_chunks(text)")
+                    except Exception as exc:
+                        args = getattr(exc, "args", ())
+                        if not (args and args[0] == 1061):
+                            raise
+
+    def _upsert_document_sql(self) -> str:
+        if self.dialect == "postgresql":
+            return ("INSERT INTO selfmemo_documents(id, text, metadata_json) VALUES (%s, %s, %s) "
+                    "ON CONFLICT(id) DO UPDATE SET text=EXCLUDED.text, metadata_json=EXCLUDED.metadata_json")
+        return ("INSERT INTO selfmemo_documents(id, text, metadata_json) VALUES (%s, %s, %s) "
+                "ON DUPLICATE KEY UPDATE text=VALUES(text), metadata_json=VALUES(metadata_json)")
+
+    def _write_document(self, connection: Any, document: Document, chunks: Sequence[Chunk]) -> None:
+        self._execute(connection, self._upsert_document_sql(), (
+            document.id, document.text, json.dumps(document.metadata, ensure_ascii=False)))
+        self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document.id,))
+        for chunk in chunks:
+            self._execute(connection,
+                "INSERT INTO selfmemo_chunks(id, document_id, text, ordinal, metadata_json) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (chunk.id, chunk.document_id, chunk.text, chunk.ordinal,
+                 json.dumps(chunk.metadata, ensure_ascii=False)))
+
+    def upsert_document(self, document: Document, chunks: Sequence[Chunk]) -> None:
+        prepared = self._validate_chunks(document, chunks)
+        with self._transaction() as connection:
+            self._write_document(connection, document, prepared)
+
+    @staticmethod
+    def _validate_chunks(document: Document, chunks: Sequence[Chunk]) -> list[Chunk]:
+        if not isinstance(document, Document):
+            raise TypeError("document must be a Document")
+        prepared = list(chunks)
+        if any(not isinstance(chunk, Chunk) or chunk.document_id != document.id for chunk in prepared):
+            raise ValueError("all chunks must be Chunk instances belonging to the document")
+        return prepared
+
+    def _sync_key(self, document_id: str, space: EmbeddingSpace) -> str:
+        raw = "\0".join((document_id, space.provider, space.model, space.version, str(space.dimensions)))
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def _enqueue_vector_sync(
+        self, connection: Any, operation: str, document_id: str,
+        space: EmbeddingSpace, payload: dict[str, object],
+    ) -> tuple[int, int]:
+        if operation not in {"upsert", "delete"}:
+            raise ValueError("outbox operation must be 'upsert' or 'delete'")
+        if not isinstance(space, EmbeddingSpace):
+            raise TypeError("space must be an EmbeddingSpace")
+        encoded = json.dumps(payload, ensure_ascii=False)
+        key = self._sync_key(document_id, space)
+        values = (key, document_id, space.provider, space.model, space.version,
+                  space.dimensions, operation, encoded)
+        if self.dialect == "postgresql":
+            sql = ("INSERT INTO selfmemo_vector_sync_outbox(sync_key, document_id, provider, model, version, "
+                   "dimensions, operation, payload_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                   "ON CONFLICT(sync_key) DO UPDATE SET operation=EXCLUDED.operation, "
+                   "payload_json=EXCLUDED.payload_json, revision=selfmemo_vector_sync_outbox.revision+1, "
+                   "attempts=0, last_error=NULL, updated_at=CURRENT_TIMESTAMP")
+        else:
+            sql = ("INSERT INTO selfmemo_vector_sync_outbox(sync_key, document_id, provider, model, version, "
+                   "dimensions, operation, payload_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                   "ON DUPLICATE KEY UPDATE operation=VALUES(operation), payload_json=VALUES(payload_json), "
+                   "revision=revision+1, attempts=0, last_error=NULL, updated_at=CURRENT_TIMESTAMP")
+        self._execute(connection, sql, values)
+        rows, _ = self._execute(connection,
+            "SELECT id, revision FROM selfmemo_vector_sync_outbox WHERE sync_key=%s", (key,))
+        return int(rows[0]["id"]), int(rows[0]["revision"])
+
+    def upsert_document_with_outbox(
+        self, document: Document, chunks: Sequence[Chunk], space: EmbeddingSpace,
+    ) -> tuple[int, int]:
+        prepared = self._validate_chunks(document, chunks)
+        payload = {"chunks": [
+            {"id": chunk.id, "document_id": chunk.document_id, "text": chunk.text,
+             "ordinal": chunk.ordinal, "metadata": chunk.metadata}
+            for chunk in prepared
+        ]}
+        with self._transaction() as connection:
+            self._write_document(connection, document, prepared)
+            return self._enqueue_vector_sync(connection, "upsert", document.id, space, payload)
+
+    def delete_document_with_outbox(
+        self, document_id: str, space: EmbeddingSpace,
+    ) -> tuple[bool, int, int]:
+        with self._transaction() as connection:
+            self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
+            _, count = self._execute(connection, "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+            item_id, revision = self._enqueue_vector_sync(connection, "delete", document_id, space, {})
+            return count > 0, item_id, revision
+
+    def pending_vector_sync(
+        self, *, limit: int = 100, space: EmbeddingSpace | None = None,
+    ) -> list[dict[str, object]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+
+        def query(connection: Any) -> list[dict[str, object]]:
+            sql = ("SELECT id, document_id, provider, model, version, dimensions, operation, "
+                   "payload_json, revision, attempts, last_error FROM selfmemo_vector_sync_outbox")
+            params: tuple[Any, ...] = ()
+            if space is not None:
+                sql += " WHERE provider=%s AND model=%s AND version=%s AND dimensions=%s"
+                params = (space.provider, space.model, space.version, space.dimensions)
+            sql += " ORDER BY updated_at, id LIMIT %s"
+            rows, _ = self._execute(connection, sql, (*params, limit))
+            return [{
+                "id": int(row["id"]), "document_id": row["document_id"],
+                "space": EmbeddingSpace(row["provider"], row["model"], row["version"], int(row["dimensions"])),
+                "operation": row["operation"], "payload": json.loads(row["payload_json"]),
+                "revision": int(row["revision"]), "attempts": int(row["attempts"]),
+                "last_error": row["last_error"],
+            } for row in rows]
+        return self._read(query)
+
+    def complete_vector_sync(self, item_id: int, revision: int) -> bool:
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "DELETE FROM selfmemo_vector_sync_outbox WHERE id=%s AND revision=%s",
+                (item_id, revision))
+            return count == 1
+
+    def fail_vector_sync(self, item_id: int, revision: int, error: str) -> bool:
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_vector_sync_outbox SET attempts=attempts+1, last_error=%s, "
+                "updated_at=CURRENT_TIMESTAMP WHERE id=%s AND revision=%s",
+                (str(error), item_id, revision))
+            return count == 1
+
+    def vector_sync_status(self) -> dict[str, int]:
+        def query(connection: Any) -> dict[str, int]:
+            rows, _ = self._execute(connection,
+                "SELECT COUNT(*) AS pending, COALESCE(SUM(attempts), 0) AS attempts "
+                "FROM selfmemo_vector_sync_outbox")
+            return {"pending": int(rows[0]["pending"]), "attempts": int(rows[0]["attempts"])}
+        return self._read(query)
+
+    def list_document_chunks(self) -> list[Chunk]:
+        def query(connection: Any) -> list[Chunk]:
+            rows, _ = self._execute(connection,
+                "SELECT id, document_id, text, ordinal, metadata_json FROM selfmemo_chunks "
+                "ORDER BY document_id, ordinal, id")
+            return [Chunk(row["id"], row["document_id"], row["text"], int(row["ordinal"]),
+                          json.loads(row["metadata_json"])) for row in rows]
+        return self._read(query)
+
+    def get_active_embedding_space(self) -> EmbeddingSpace | None:
+        def query(connection: Any) -> EmbeddingSpace | None:
+            rows, _ = self._execute(connection,
+                "SELECT provider, model, version, dimensions FROM selfmemo_active_embedding_space "
+                "WHERE singleton=1")
+            if not rows:
+                return None
+            row = rows[0]
+            return EmbeddingSpace(row["provider"], row["model"], row["version"], int(row["dimensions"]))
+        return self._read(query)
+
+    def set_active_embedding_space(self, space: EmbeddingSpace) -> None:
+        if not isinstance(space, EmbeddingSpace):
+            raise TypeError("space must be an EmbeddingSpace")
+        values = (1, space.provider, space.model, space.version, space.dimensions)
+        if self.dialect == "postgresql":
+            sql = ("INSERT INTO selfmemo_active_embedding_space(singleton, provider, model, version, dimensions) "
+                   "VALUES (%s, %s, %s, %s, %s) ON CONFLICT(singleton) DO UPDATE SET "
+                   "provider=EXCLUDED.provider, model=EXCLUDED.model, version=EXCLUDED.version, "
+                   "dimensions=EXCLUDED.dimensions")
+        else:
+            sql = ("INSERT INTO selfmemo_active_embedding_space(singleton, provider, model, version, dimensions) "
+                   "VALUES (%s, %s, %s, %s, %s) ON DUPLICATE KEY UPDATE provider=VALUES(provider), "
+                   "model=VALUES(model), version=VALUES(version), dimensions=VALUES(dimensions)")
+        with self._transaction() as connection:
+            self._execute(connection, sql, values)
+
+    def get_document(self, document_id: str) -> Document | None:
+        def query(connection: Any) -> Document | None:
+            rows, _ = self._execute(connection,
+                "SELECT id, text, metadata_json FROM selfmemo_documents WHERE id=%s", (document_id,))
+            if not rows:
+                return None
+            row = rows[0]
+            return Document(row["id"], row["text"], json.loads(row["metadata_json"]))
+        return self._read(query)
+
+    def delete_document(self, document_id: str) -> bool:
+        with self._transaction() as connection:
+            self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
+            _, count = self._execute(connection,
+                "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+            return count > 0
+
+    def search(self, query: str, *, limit: int = 5) -> list[SearchResult]:
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        terms = [term for term in query.split() if term]
+        if not terms:
+            return []
+        clauses = " AND ".join("LOWER(text) LIKE LOWER(%s) ESCAPE '!'" for _ in terms)
+        patterns = tuple("%" + term.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+                         for term in terms)
+        score_terms = " + ".join(
+            "CASE WHEN LOWER(text) LIKE LOWER(%s) ESCAPE '!' THEN 1 ELSE 0 END"
+            for _ in terms)
+        sql = ("SELECT id AS chunk_id, document_id, text, metadata_json, "
+               f"({score_terms}) AS match_score FROM selfmemo_chunks "
+               f"WHERE {clauses} ORDER BY match_score DESC, document_id, ordinal, id LIMIT %s")
+
+        def query_rows(connection: Any) -> list[SearchResult]:
+            rows, _ = self._execute(connection, sql, (*patterns, *patterns, limit))
+            return [SearchResult(
+                document_id=row["document_id"], chunk_id=row["chunk_id"], text=row["text"],
+                score=float(row["match_score"]) / len(terms),
+                metadata=json.loads(row["metadata_json"]), source=f"{self.dialect}-like")
+                for row in rows]
+        return self._read(query_rows)
+
+    def _replication_sync_key(self, target_backend_id: str, document_id: str) -> str:
+        return hashlib.sha256((target_backend_id + "\\0" + document_id).encode("utf-8")).hexdigest()
+
+    def _enqueue_replication(self, connection: Any, target_backend_id: str,
+                             document_id: str, operation: str,
+                             payload: dict[str, object]) -> tuple[int, int]:
+        key = self._replication_sync_key(target_backend_id, document_id)
+        encoded = json.dumps(payload, ensure_ascii=False)
+        values = (key, target_backend_id, document_id, operation, encoded)
+        if self.dialect == "postgresql":
+            sql = ("INSERT INTO selfmemo_replication_outbox(sync_key, target_backend_id, document_id, operation, payload_json) "
+                   "VALUES (%s, %s, %s, %s, %s) ON CONFLICT(sync_key) DO UPDATE SET "
+                   "operation=EXCLUDED.operation, payload_json=EXCLUDED.payload_json, "
+                   "revision=selfmemo_replication_outbox.revision+1, attempts=0, last_error=NULL, updated_at=CURRENT_TIMESTAMP")
+        else:
+            sql = ("INSERT INTO selfmemo_replication_outbox(sync_key, target_backend_id, document_id, operation, payload_json) "
+                   "VALUES (%s, %s, %s, %s, %s) ON DUPLICATE KEY UPDATE operation=VALUES(operation), "
+                   "payload_json=VALUES(payload_json), revision=revision+1, attempts=0, last_error=NULL, updated_at=CURRENT_TIMESTAMP")
+        self._execute(connection, sql, values)
+        rows, _ = self._execute(connection,
+            "SELECT id, revision FROM selfmemo_replication_outbox WHERE sync_key=%s", (key,))
+        return int(rows[0]["id"]), int(rows[0]["revision"])
+
+    def upsert_document_with_replication_outbox(
+        self, document: Document, chunks: Sequence[Chunk], target_backend_ids: Sequence[str],
+    ) -> list[tuple[str, int, int]]:
+        prepared = self._validate_chunks(document, chunks)
+        targets = list(dict.fromkeys(target_backend_ids))
+        if not targets or any(not isinstance(item, str) or not item.strip() for item in targets):
+            raise ValueError("target_backend_ids must contain non-empty backend IDs")
+        payload = {
+            "document": {"id": document.id, "text": document.text, "metadata": document.metadata},
+            "chunks": [{"id": item.id, "document_id": item.document_id, "text": item.text,
+                        "ordinal": item.ordinal, "metadata": item.metadata} for item in prepared],
+        }
+        with self._transaction() as connection:
+            self._write_document(connection, document, prepared)
+            return [(target, *self._enqueue_replication(connection, target, document.id, "upsert", payload))
+                    for target in targets]
+
+    def delete_document_with_replication_outbox(
+        self, document_id: str, target_backend_ids: Sequence[str],
+    ) -> tuple[bool, list[tuple[str, int, int]]]:
+        if not isinstance(document_id, str) or not document_id:
+            raise ValueError("document_id must be a non-empty string")
+        targets = list(dict.fromkeys(target_backend_ids))
+        if not targets or any(not isinstance(item, str) or not item.strip() for item in targets):
+            raise ValueError("target_backend_ids must contain non-empty backend IDs")
+        with self._transaction() as connection:
+            self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
+            _, count = self._execute(connection, "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+            pending = [(target, *self._enqueue_replication(connection, target, document_id, "delete", {}))
+                       for target in targets]
+            return count > 0, pending
+
+    def pending_replication(self, *, limit: int = 100,
+                            target_backend_id: str | None = None) -> list[dict[str, object]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        def query(connection: Any) -> list[dict[str, object]]:
+            sql = ("SELECT id, target_backend_id, document_id, operation, payload_json, "
+                   "revision, attempts, last_error FROM selfmemo_replication_outbox")
+            params: tuple[Any, ...] = ()
+            if target_backend_id is not None:
+                sql += " WHERE target_backend_id=%s"
+                params = (target_backend_id,)
+            sql += " ORDER BY updated_at, id LIMIT %s"
+            rows, _ = self._execute(connection, sql, (*params, limit))
+            return [{"id": int(row["id"]), "target_backend_id": row["target_backend_id"],
+                     "document_id": row["document_id"], "operation": row["operation"],
+                     "payload": json.loads(row["payload_json"]), "revision": int(row["revision"]),
+                     "attempts": int(row["attempts"]), "last_error": row["last_error"]}
+                    for row in rows]
+        return self._read(query)
+
+    def complete_replication(self, item_id: int, revision: int) -> bool:
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "DELETE FROM selfmemo_replication_outbox WHERE id=%s AND revision=%s", (item_id, revision))
+            return count == 1
+
+    def fail_replication(self, item_id: int, revision: int, error: str) -> bool:
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_replication_outbox SET attempts=attempts+1, last_error=%s, "
+                "updated_at=CURRENT_TIMESTAMP WHERE id=%s AND revision=%s", (str(error), item_id, revision))
+            return count == 1
+
+    def search_native(self, query: str, *, limit: int = 5) -> list[SearchResult]:
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if not query.strip():
+            return []
+        if not self.enable_native_fts:
+            raise RuntimeError("native full-text search is disabled for this SQL provider")
+        if self.dialect == "postgresql":
+            sql = ("SELECT id AS chunk_id, document_id, text, metadata_json, "
+                   "ts_rank(to_tsvector('simple', text), plainto_tsquery('simple', %s)) AS match_score "
+                   "FROM selfmemo_chunks WHERE to_tsvector('simple', text) @@ "
+                   "plainto_tsquery('simple', %s) ORDER BY match_score DESC, document_id, ordinal, id LIMIT %s")
+        else:
+            sql = ("SELECT id AS chunk_id, document_id, text, metadata_json, "
+                   "MATCH(text) AGAINST (%s IN NATURAL LANGUAGE MODE) AS match_score "
+                   "FROM selfmemo_chunks WHERE MATCH(text) AGAINST (%s IN NATURAL LANGUAGE MODE) "
+                   "ORDER BY match_score DESC, document_id, ordinal, id LIMIT %s")
+        def query_rows(connection: Any) -> list[SearchResult]:
+            rows, _ = self._execute(connection, sql, (query, query, limit))
+            return [SearchResult(document_id=row["document_id"], chunk_id=row["chunk_id"], text=row["text"],
+                score=float(row["match_score"]), metadata=json.loads(row["metadata_json"]),
+                source=f"{self.dialect}-fulltext") for row in rows]
+        return self._read(query_rows)
+
+    def acquire_coordination_lease(
+        self, lease_name: str, owner_id: str, *, ttl_seconds: float,
+    ) -> dict[str, object] | None:
+        """Acquire/renew a lease atomically using the database server clock.
+
+        The fencing token increases whenever an expired lease changes owner.
+        Callers must persist/check that token at the protected resource; a
+        lease alone cannot fence systems that ignore it.
+        """
+        if not isinstance(lease_name, str) or not lease_name.strip() or len(lease_name) > 255:
+            raise ValueError("lease_name must be a non-empty string of at most 255 characters")
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 255:
+            raise ValueError("owner_id must be a non-empty string of at most 255 characters")
+        self._validate_timeout(ttl_seconds)
+        lease_name, owner_id = lease_name.strip(), owner_id.strip()
+        if self.dialect == "postgresql":
+            insert = (
+                "INSERT INTO selfmemo_coordination_leases(lease_name, owner_id, lease_until, fencing_token) "
+                "VALUES (%s, '', clock_timestamp(), 0) ON CONFLICT(lease_name) DO NOTHING"
+            )
+            expiry = "clock_timestamp() + (%s * INTERVAL '1 second')"
+        else:
+            insert = (
+                "INSERT IGNORE INTO selfmemo_coordination_leases(lease_name, owner_id, lease_until, fencing_token) "
+                "VALUES (%s, '', CURRENT_TIMESTAMP(6), 0)"
+            )
+            expiry = "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s SECOND)"
+        with self._transaction() as connection:
+            self._execute(connection, insert, (lease_name,))
+            rows, _ = self._execute(connection,
+                "SELECT owner_id, fencing_token, "
+                "CASE WHEN lease_until <= " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)") + " THEN 1 ELSE 0 END AS expired "
+                "FROM selfmemo_coordination_leases WHERE lease_name=%s FOR UPDATE",
+                (lease_name,))
+            if not rows:
+                raise RuntimeError("coordination lease row disappeared during acquisition")
+            row = rows[0]
+            current_owner = str(row["owner_id"])
+            token = int(row["fencing_token"])
+            expired = bool(row["expired"])
+            if not expired and current_owner != owner_id:
+                return None
+            if expired:
+                token += 1
+            sql = (
+                "UPDATE selfmemo_coordination_leases SET owner_id=%s, lease_until=" + expiry
+                + ", fencing_token=%s WHERE lease_name=%s"
+            )
+            self._execute(connection, sql, (owner_id, float(ttl_seconds), token, lease_name))
+            return {"lease_name": lease_name, "owner_id": owner_id, "fencing_token": token}
+
+    def renew_coordination_lease(
+        self, lease_name: str, owner_id: str, fencing_token: int, *, ttl_seconds: float,
+    ) -> bool:
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise ValueError("lease_name must be a non-empty string")
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be a non-empty string")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+        self._validate_timeout(ttl_seconds)
+        expiry = ("clock_timestamp() + (%s * INTERVAL '1 second')" if self.dialect == "postgresql"
+                  else "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s SECOND)")
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_coordination_leases SET lease_until=" + expiry
+                + " WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s "
+                  "AND lease_until > " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)"),
+                (float(ttl_seconds), lease_name.strip(), owner_id.strip(), fencing_token))
+            if count == 1:
+                return True
+            # MySQL may report zero changed rows when a second-level TIMESTAMP
+            # rounds a same-second renewal to the existing value. Verify ownership
+            # and active expiry instead of treating that as a failed renewal.
+            rows, _ = self._execute(connection,
+                "SELECT 1 AS active FROM selfmemo_coordination_leases "
+                "WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s "
+                "AND lease_until > " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)"),
+                (lease_name.strip(), owner_id.strip(), fencing_token))
+            return bool(rows)
+
+    def release_coordination_lease(
+        self, lease_name: str, owner_id: str, fencing_token: int,
+    ) -> bool:
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise ValueError("lease_name must be a non-empty string")
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be a non-empty string")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_coordination_leases SET lease_until=" + ("clock_timestamp() " if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6) ")
+                + "WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s",
+                (lease_name.strip(), owner_id.strip(), fencing_token))
+            return count == 1
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._pool is not None:
+            self._pool.close()
+        elif self._close_connection:
+            self._connection.close()
+
+    @property
+    def pool_stats(self) -> dict[str, int | bool] | None:
+        return None if self._pool is None else self._pool.stats
+
+    def __enter__(self) -> "DBAPIStorageProvider":
+        self._ensure_open()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+
+class PostgreSQLStore(DBAPIStorageProvider):
+    """PostgreSQL StorageProvider using optional pg8000."""
+
+    def __init__(self, connection: Any = None, *, close_connection: bool = True,
+                 connection_pool: DBAPIConnectionPool | None = None,
+                 enable_native_fts: bool = True) -> None:
+        super().__init__(connection, dialect="postgresql", close_connection=close_connection,
+                         connection_pool=connection_pool, enable_native_fts=enable_native_fts)
+
+
+class MySQLStore(DBAPIStorageProvider):
+    """MySQL StorageProvider using optional PyMySQL."""
+
+    def __init__(self, connection: Any = None, *, close_connection: bool = True,
+                 connection_pool: DBAPIConnectionPool | None = None,
+                 enable_native_fts: bool = True) -> None:
+        super().__init__(connection, dialect="mysql", close_connection=close_connection,
+                         connection_pool=connection_pool, enable_native_fts=enable_native_fts)
+
+
+class MariaDBStore(DBAPIStorageProvider):
+    """MariaDB StorageProvider using PyMySQL and the MySQL-compatible protocol."""
+
+    def __init__(self, connection: Any = None, *, close_connection: bool = True,
+                 connection_pool: DBAPIConnectionPool | None = None,
+                 enable_native_fts: bool = True) -> None:
+        super().__init__(connection, dialect="mariadb", close_connection=close_connection,
+                         connection_pool=connection_pool, enable_native_fts=enable_native_fts)

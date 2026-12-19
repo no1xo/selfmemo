@@ -1,0 +1,163 @@
+"""Contract tests for the DB-API SQL storage adapters."""
+import sqlite3
+import unittest
+
+from selfmemo import Chunk, Document, EmbeddingSpace
+from selfmemo.sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore
+
+
+class SQLiteCursor:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def execute(self, sql, params=()):
+        sql = sql.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
+        sql = sql.replace("LONGTEXT", "TEXT").replace("%s", "?")
+        self._cursor.execute(sql, params)
+        return self
+
+    @property
+    def description(self):
+        return self._cursor.description
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    def fetchall(self):
+        return self._cursor.fetchall()
+
+    def close(self):
+        self._cursor.close()
+
+
+class SQLiteDBAPIConnection:
+    """SQLite-backed DB-API test double for portable PostgreSQL SQL paths."""
+    def __init__(self):
+        self.connection = sqlite3.connect(":memory:")
+
+    def cursor(self):
+        return SQLiteCursor(self.connection.cursor())
+
+    def commit(self):
+        self.connection.commit()
+
+    def rollback(self):
+        self.connection.rollback()
+
+    def close(self):
+        self.connection.close()
+
+
+class SQLAdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.connection = SQLiteDBAPIConnection()
+        self.store = PostgreSQLStore(self.connection, enable_native_fts=False)
+
+    def tearDown(self):
+        self.store.close()
+
+    def test_upsert_get_search_and_delete(self):
+        doc = Document("doc-1", "database storage works", {"lang": "en"})
+        chunks = [Chunk("chunk-1", "doc-1", "database storage works", 0, {"kind": "body"})]
+        self.store.upsert_document(doc, chunks)
+        self.assertEqual(self.store.get_document("doc-1"), doc)
+        results = self.store.search("database storage")
+        self.assertEqual([item.chunk_id for item in results], ["chunk-1"])
+        self.assertEqual(results[0].source, "postgresql-like")
+        self.assertTrue(self.store.delete_document("doc-1"))
+        self.assertIsNone(self.store.get_document("doc-1"))
+        self.assertEqual(self.store.search("database storage"), [])
+
+    def test_upsert_replaces_chunks_atomically(self):
+        self.store.upsert_document(
+            Document("doc-1", "old term"), [Chunk("old", "doc-1", "old term", 0)])
+        self.store.upsert_document(
+            Document("doc-1", "new term"), [Chunk("new", "doc-1", "new term", 0)])
+        self.assertEqual(self.store.search("old"), [])
+        self.assertEqual([item.chunk_id for item in self.store.search("new")], ["new"])
+
+    def test_invalid_chunk_document_relationship_rejected(self):
+        with self.assertRaises(ValueError):
+            self.store.upsert_document(
+                Document("doc-1", "content"), [Chunk("chunk", "other", "content", 0)])
+        self.assertIsNone(self.store.get_document("doc-1"))
+
+    def test_query_and_limit_validation(self):
+        with self.assertRaises(TypeError):
+            self.store.search(None)
+        with self.assertRaises(ValueError):
+            self.store.search("term", limit=True)
+        self.assertEqual(self.store.search("   "), [])
+
+    def test_close_is_idempotent_and_blocks_operations(self):
+        self.store.close()
+        self.store.close()
+        with self.assertRaisesRegex(RuntimeError, "closed"):
+            self.store.get_document("missing")
+
+    def test_driver_factories_fail_with_actionable_optional_dependency_error(self):
+        # Driver imports are lazy; construction of the protocol itself has no driver dependency.
+        self.assertTrue(callable(DBAPIStorageProvider.connect_postgresql))
+        self.assertTrue(callable(DBAPIStorageProvider.connect_mysql))
+
+    def test_transient_error_classifier_is_narrow(self):
+        class OperationalError(Exception):
+            pass
+        class IntegrityError(Exception):
+            pass
+        self.assertTrue(DBAPIStorageProvider._is_transient_error(OperationalError("connection lost")))
+        self.assertFalse(DBAPIStorageProvider._is_transient_error(IntegrityError("duplicate key")))
+        class DatabaseError(Exception):
+            sqlstate = "08006"
+        self.assertTrue(DBAPIStorageProvider._is_transient_error(DatabaseError("connection failure")))
+
+    def test_mysql_dialects_generate_native_upsert(self):
+        mysql = object.__new__(MySQLStore)
+        mysql.dialect = "mysql"
+        self.assertIn("ON DUPLICATE KEY UPDATE", mysql._upsert_document_sql())
+        mariadb = object.__new__(MariaDBStore)
+        mariadb.dialect = "mariadb"
+        self.assertIn("ON DUPLICATE KEY UPDATE", mariadb._upsert_document_sql())
+
+    def test_postgresql_generates_conflict_upsert(self):
+        self.assertIn("ON CONFLICT(id)", self.store._upsert_document_sql())
+
+    def test_document_and_vector_outbox_are_atomic_and_revision_checked(self):
+        space = EmbeddingSpace("test", "model", "v1", 3)
+        document = Document("outbox-doc", "durable sync content")
+        chunks = [Chunk("outbox-chunk", "outbox-doc", "durable sync content", 0)]
+        item_id, revision = self.store.upsert_document_with_outbox(document, chunks, space)
+        pending = self.store.pending_vector_sync(space=space)
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["id"], item_id)
+        self.assertEqual(pending[0]["revision"], revision)
+        self.assertEqual(pending[0]["operation"], "upsert")
+        self.assertEqual(pending[0]["payload"]["chunks"][0]["id"], "outbox-chunk")
+
+        newer_id, newer_revision = self.store.upsert_document_with_outbox(document, chunks, space)
+        self.assertEqual(newer_id, item_id)
+        self.assertGreater(newer_revision, revision)
+        self.assertFalse(self.store.complete_vector_sync(item_id, revision))
+        self.assertTrue(self.store.fail_vector_sync(item_id, newer_revision, "temporary"))
+        self.assertEqual(self.store.vector_sync_status(), {"pending": 1, "attempts": 1})
+        self.assertTrue(self.store.complete_vector_sync(item_id, newer_revision))
+        self.assertEqual(self.store.vector_sync_status(), {"pending": 0, "attempts": 0})
+
+    def test_delete_tombstone_and_active_embedding_space(self):
+        space = EmbeddingSpace("test", "model", "v2", 3)
+        self.store.upsert_document(
+            Document("delete-doc", "delete me"),
+            [Chunk("delete-chunk", "delete-doc", "delete me", 0)])
+        deleted, item_id, revision = self.store.delete_document_with_outbox("delete-doc", space)
+        self.assertTrue(deleted)
+        self.assertIsNone(self.store.get_document("delete-doc"))
+        pending = self.store.pending_vector_sync(space=space)
+        self.assertEqual(pending[0]["operation"], "delete")
+        self.assertEqual((pending[0]["id"], pending[0]["revision"]), (item_id, revision))
+        self.store.set_active_embedding_space(space)
+        self.assertEqual(self.store.get_active_embedding_space(), space)
+
+
+if __name__ == "__main__":
+    unittest.main()

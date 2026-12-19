@@ -1,0 +1,51 @@
+from .backends import BackendDescriptor, BackendRegistration, BackendRegistry
+from .federation import (BackendHealth, BackendQueryFailure, FederatedSearchError, FederatedSearchReport, FederatedVectorStore, ReplicaSyncError, ReplicatedVectorStore, VectorBackendRouter)
+"""Local-first, provider-independent memory, RAG, context, and multimodal contracts."""
+from .adapter import ProviderAdapterBase, ProviderExecutionError, ProviderExecutionPolicy
+from .adapter_protocols import DocumentProcessorAdapter, MultimodalProviderAdapter, OCRProviderAdapter
+from .context import ContextAssembler, ContextCandidate, ContextFormatter, ContextPolicy, ContextReport, TokenBudget, TokenCounter, Utf8ByteCounter
+from .embedding import EmbeddingBackend, EmbeddingProviderAdapter
+from .fastembed import FastEmbedBackend
+from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
+from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
+from .llama_cpp import LlamaCppGenerationProvider
+from .memory import MemoryEngine
+from .memory_store import SQLiteMemoryStore
+from .models import Chunk, ConsistencyReport, Document, EmbeddingMigrationReport, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
+from .ports import EmbeddingProvider, VectorStore, VectorStoreInspection
+from .processing import DocumentProcessRequest, DocumentProcessor, OCRProvider, OCRRequest
+from .pipeline import MediaPipeline, MediaPipelineRequest
+from .providers import ProviderCapability, ProviderDescriptor, ProviderRegistration, ProviderRegistry
+from .rag import RAGEngine
+from .runtime import GenerationConfig, GenerationError, GenerationProvider, GenerationRequest, GenerationResponse, MultimodalProvider, MultimodalRequest, MultimodalResponse
+from .sqlite_store import SQLiteStore
+from .sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore
+from .sql_pool import DBAPIConnectionPool
+from .sql_federation import (FederatedSQLSearch, FederatedSQLSearchError, FederatedSQLSearchReport, SQLBackendRouter, SQLLease, SQLLeaseCoordinator, SQLQueryFailure)
+from .sql_replication import SQLReplicationEngine, SQLReplicationFailure, SQLReplicationReport
+from .qdrant_vector_store import QdrantVectorStore
+from .lancedb_vector_store import LanceDBVectorStore
+from .milvus_vector_store import MilvusVectorStore
+from .weaviate_vector_store import WeaviateVectorStore
+from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimodalProvider, FakeOCRProvider
+from .vector_store import SQLiteVectorStore
+
+__all__ = [
+    "ArtifactSegment", "BackendHealth", "BackendQueryFailure", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore", "MilvusVectorStore", "WeaviateVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
+    "ContextFormatter", "ContextPolicy", "ContextReport", "Chunk", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
+    "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
+    "EmbeddingProviderAdapter", "FederatedSearchError", "FederatedSearchReport", "FederatedVectorStore", "EmbeddingSpace", "FastEmbedBackend", "FederatedSQLSearch", "FederatedSQLSearchError", "FederatedSQLSearchReport", "EvaluationDataset", "EvaluationMetrics",
+    "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
+    "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
+    "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
+    "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference",
+    "LlamaCppGenerationProvider", "MemoryEngine", "MemoryRecall", "MemoryRecord",
+    "MultimodalProvider", "MultimodalProviderAdapter", "MultimodalRequest", "MultimodalResponse",
+    "OCRProvider", "OCRProviderAdapter", "OCRRequest", "ProcessingResult", "ProviderAdapterBase",
+    "ProviderCapability", "ProviderDescriptor", "ProviderExecutionError",
+    "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry", "Provenance", "ReplicaSyncError", "ReplicatedVectorStore",
+    "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore",
+    "SQLBackendRouter", "SQLLease", "SQLLeaseCoordinator", "SQLQueryFailure", "SQLReplicationEngine", "SQLReplicationFailure", "SQLReplicationReport", "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
+    "VectorBackendRouter", "VectorRecord", "VectorStore", "VectorStoreInspection",
+]
+__version__ = "0.11.0"
