@@ -100,6 +100,8 @@ class PoolTests(unittest.TestCase):
             DBAPIConnectionPool(lambda: FakeConnection(), max_size=0)
         with self.assertRaises(ValueError):
             DBAPIConnectionPool(lambda: FakeConnection(), acquire_timeout=0)
+        with self.assertRaises(ValueError):
+            DBAPIConnectionPool(lambda: FakeConnection(), acquire_timeout=float("nan"))
 
 
 if __name__ == "__main__":
