@@ -151,6 +151,23 @@ class SQLBackendRouterTests(unittest.TestCase):
             router.upsert_document(Document("doc", "text"), [])
         self.assertEqual(self.replica.writes, [])
 
+    def test_non_transient_query_errors_do_not_fail_over_or_open_circuit(self):
+        self.primary.search = lambda query, *, limit=5: (_ for _ in ()).throw(ValueError("bad query"))
+        router = SQLBackendRouter(self.registry, failure_threshold=1)
+        with self.assertRaisesRegex(ValueError, "bad query"):
+            router.search("query")
+        self.assertEqual(self.replica.search_calls, 0)
+        self.assertEqual(router.health()[0]["state"], "closed")
+
+    def test_invalid_search_arguments_are_rejected_before_backend_calls(self):
+        router = SQLBackendRouter(self.registry)
+        with self.assertRaises(TypeError):
+            router.search(None)
+        with self.assertRaises(ValueError):
+            router.search("query", limit=True)
+        self.assertEqual(self.primary.search_calls, 0)
+        self.assertEqual(self.replica.search_calls, 0)
+
     def test_circuit_breaker_cooldown_and_half_open_probe(self):
         now = [50.0]
         router = SQLBackendRouter(
