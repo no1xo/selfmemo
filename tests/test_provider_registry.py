@@ -72,12 +72,15 @@ class ProviderRegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicates"):
             ProviderCapability("ocr.extract", model_ids=("model-a", "model-a"))
 
-    def test_find_filters_by_capability_media_and_model(self):
+    def test_find_filters_by_capability_modality_media_and_model(self):
         self.registry.register(self.ocr_descriptor, self.provider)
         self.assertEqual(len(self.registry.find("ocr.extract")), 1)
+        self.assertEqual(len(self.registry.find("ocr.extract", modality="IMAGE")), 1)
+        self.assertEqual(len(self.registry.find("ocr.extract", modality="audio")), 0)
         self.assertEqual(len(self.registry.find("ocr.extract", media_type="IMAGE/PNG")), 1)
         self.assertEqual(len(self.registry.find(
-            "ocr.extract", media_type="application/pdf", model_id="tesseract-5"
+            "ocr.extract", modality="document", media_type="application/pdf",
+            model_id="tesseract-5"
         )), 1)
         self.assertEqual(len(self.registry.find("ocr.extract", media_type="image/gif")), 0)
         self.assertEqual(len(self.registry.find("ocr.extract", model_id="other-model")), 0)
@@ -89,7 +92,7 @@ class ProviderRegistryTests(unittest.TestCase):
         )
         self.registry.register(descriptor, object())
         self.assertEqual(len(self.registry.find(
-            "vision.analyze", media_type="image/avif", model_id="any-model"
+            "vision.analyze", modality="image", media_type="image/avif", model_id="any-model"
         )), 1)
 
     def test_list_is_stably_sorted(self):
