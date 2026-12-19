@@ -178,10 +178,12 @@ class SQLReplicationEngine:
                             break
                         try:
                             operation = str(item["operation"])
-                            target.provider.apply_replication_fenced(
+                            applied = target.provider.apply_replication_fenced(
                                 group, lease.fencing_token, str(item["document_id"]),
                                 operation, item["payload"],
                             )
+                            if applied is not True:
+                                raise RuntimeError("replica did not confirm the fenced mutation")
                             if self.primary.complete_replication(
                                 int(item["id"]), int(item["revision"])
                             ):
