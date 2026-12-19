@@ -1,4 +1,5 @@
 """Weaviate v4 adapter integration tests against a self-hosted server."""
+import hashlib
 import os
 import unittest
 
@@ -19,11 +20,12 @@ from selfmemo.weaviate_vector_store import WeaviateVectorStore
 class WeaviateServerTests(unittest.TestCase):
     def setUp(self):
         self.space = EmbeddingSpace("test-provider", "model-a", "v1", 3)
+        prefix = "W" + hashlib.sha256(self.id().encode()).hexdigest()[:8]
         self.store = WeaviateVectorStore.connect_server(
             os.environ["SELFMEMO_WEAVIATE_URL"],
             grpc_port=int(os.environ.get("SELFMEMO_WEAVIATE_GRPC_PORT", "50051")),
             timeout_seconds=20,
-            collection_prefix="WTest",
+            collection_prefix=prefix,
         )
 
     def tearDown(self):
