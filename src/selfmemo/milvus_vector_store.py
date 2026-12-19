@@ -344,7 +344,12 @@ class MilvusVectorStore:
                 response = self._call(lambda: self.client.delete(
                     collection_name=name, filter=expression, timeout=None
                 ))
-                deleted += int(response.get("delete_count", 0))
+                if isinstance(response, list):
+                    deleted += len(response)
+                elif isinstance(response, dict):
+                    deleted += int(response.get("delete_count", 0))
+                else:
+                    deleted += int(getattr(response, "delete_count", 0))
             return deleted
 
     def list_vectors(self, *, space: EmbeddingSpace) -> list[dict[str, object]]:
