@@ -133,3 +133,30 @@ The fake provider demonstrates the contract only; it does not perform OCR.
 
 ## Extensions
 Implement StorageProvider, EmbeddingProvider, VectorStore, MemoryStore, RAGProvider, TokenCounter, GenerationProvider, MultimodalProvider, OCRProvider, and DocumentProcessor for alternate backends. Concrete engines belong in optional adapters, not in the core package.
+
+
+## llama.cpp generation adapter (Phase 1.8)
+
+`LlamaCppGenerationProvider` implements the `GenerationProvider` contract against the OpenAI-compatible HTTP API exposed by `llama.cpp`'s server. It uses only the Python standard library; no model is downloaded or loaded by selfmemo.
+
+Start a compatible server, for example with `llama-server` listening on `127.0.0.1:8080`, then:
+
+```python
+from selfmemo import GenerationRequest, LlamaCppGenerationProvider
+
+provider = LlamaCppGenerationProvider(
+    base_url="http://127.0.0.1:8080",
+    model="local-model",
+)
+response = provider.generate(GenerationRequest(
+    prompt="Summarize the supplied evidence.",
+    system_prompt="Be precise and cite evidence.",
+    context=("Evidence item one", "Evidence item two"),
+))
+print(response.text)
+provider.close()
+```
+
+The adapter maps generation settings to `/v1/chat/completions`, supports an optional bearer API key, enforces the configured HTTP timeout, and uses the shared bounded retry policy for timeouts, connection failures, rate limits, and server errors. Client errors and malformed responses are not retried. `config.extra` may add server-specific fields but cannot override standard request fields. Context is sent as a separate system message marked as untrusted reference material; consuming applications must still enforce their own prompt hierarchy and input-trust boundaries.
+
+Tests use a local mock HTTP server and do not require a running model. This adapter provides text generation only; it is not an OCR, speech, or vision integration.
