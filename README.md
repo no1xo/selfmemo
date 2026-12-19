@@ -544,3 +544,45 @@ or committed to source control.
 This is the first concrete adapter in the Phase 1.18 provider ecosystem.
 LanceDB, Milvus/Zilliz, Weaviate, and Pinecone remain separate optional
 integrations and are not advertised as implemented by this phase.
+
+
+### Optional LanceDB vector backend
+
+Install with `pip install "selfmemo[vector-lancedb]"`. The current LanceDB
+Python SDK requires Python 3.11 or later; the extra is guarded by a Python
+version marker so the dependency-free selfmemo core continues to support
+Python 3.10. LanceDB is Apache-2.0, and the optional runtime dependency tree is
+audited in CI.
+
+`LanceDBVectorStore` supports:
+
+- LanceDB Embedded on a persistent filesystem path.
+- Embedded LanceDB on supported object-storage URIs when the application
+  supplies the relevant `storage_options`.
+- LanceDB Cloud/Enterprise `db://` endpoints using an API key, region, and
+  optional HTTPS host override.
+- A separate deterministic table for each complete `EmbeddingSpace`.
+- Transactional document-level replacement through LanceDB `merge_insert`,
+  including stale-chunk deletion in the same table transaction.
+- Cosine search, document deletion, and full vector inventory for consistency
+  auditing.
+
+```python
+from selfmemo import LanceDBVectorStore
+
+# Open-source Embedded database on local disk:
+vectors = LanceDBVectorStore.connect_embedded("~/.local/share/selfmemo/lance")
+
+# Hosted LanceDB Cloud / Enterprise:
+# vectors = LanceDBVectorStore.connect_cloud("db://database", api_key=secret)
+
+# Pass vectors to RAGEngine with the selected EmbeddingProvider.
+```
+
+LanceDB Embedded local persistence is covered by CI. Cloud/Enterprise
+connection construction is implemented, but a live hosted-account test is not
+run because it requires user-provided service credentials. Full consistency
+inventory reads the table into Arrow memory; use that audit capability
+deliberately for large remote tables. LanceDB does not generate embeddings in
+this adapter; the independent `EmbeddingProvider` remains responsible.
+
