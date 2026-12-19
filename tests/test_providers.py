@@ -34,6 +34,19 @@ class ExternalProviderTests(unittest.TestCase):
         self.assertAlmostEqual(results[0].score, 0.91)
         self.assertEqual(results[0].source, "external")
 
+    def test_normalizes_haystack_document_shape(self):
+        results = normalize_external_results([{
+            "document": {
+                "id": "haystack-doc",
+                "content": "retrieved from haystack",
+                "meta": {"source": "manual.pdf"},
+            },
+            "score": 0.82,
+        }])
+        self.assertEqual(results[0].document_id, "manual.pdf")
+        self.assertEqual(results[0].chunk_id, "haystack-doc")
+        self.assertEqual(results[0].text, "retrieved from haystack")
+
 
 class HybridStoreTests(unittest.TestCase):
     def setUp(self):
