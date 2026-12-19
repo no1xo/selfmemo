@@ -6,6 +6,7 @@ from .memory import MemoryEngine
 from .memory_store import SQLiteMemoryStore
 from .models import Document, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
 from .processing import DocumentProcessRequest, DocumentProcessor, OCRProvider, OCRRequest
+from .pipeline import MediaPipeline, MediaPipelineRequest
 from .rag import RAGEngine
 from .runtime import GenerationConfig, GenerationError, GenerationProvider, GenerationRequest, GenerationResponse, MultimodalProvider, MultimodalRequest, MultimodalResponse
 from .sqlite_store import SQLiteStore
@@ -19,7 +20,7 @@ __all__ = [
     "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
     "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
     "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
-    "MediaMetadata", "MediaReference", "MemoryEngine", "MemoryRecall", "MemoryRecord",
+    "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "MemoryEngine", "MemoryRecall", "MemoryRecord",
     "MultimodalProvider", "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRRequest",
     "ProcessingResult", "Provenance", "QueryEvaluation", "RAGEngine", "RetrievalEvaluator",
     "SQLiteMemoryStore", "SQLiteStore", "SQLiteVectorStore", "SearchResult", "TokenBudget",
