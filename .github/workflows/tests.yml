@@ -26,6 +26,20 @@ jobs:
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
+  sql-driver-license-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional SQL drivers
+        run: python -m pip install -e ".[sql-all]"
+      - name: Audit installed SQL runtime licenses
+        run: |
+          python -m pip install pip-licenses
+          python scripts/check_runtime_licenses.py
+
   fastembed-real-model:
     runs-on: ubuntu-latest
     steps:
