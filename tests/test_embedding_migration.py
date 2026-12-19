@@ -91,7 +91,7 @@ class EmbeddingMigrationTests(unittest.TestCase):
 
     def test_partial_migration_reports_errors_and_cutover_is_refused(self):
         self._seed()
-        failing = DeterministicEmbedding("failing-target", 3, failures={"beta document content"})
+        failing = DeterministicEmbedding("failing-target", 3, failures={"beta"})
         report = self.rag.migrate_embedding_space(failing, dry_run=False)
         self.assertFalse(report.successful)
         self.assertTrue(report.errors)
