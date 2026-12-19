@@ -163,7 +163,7 @@ class WeaviateVectorStore:
         auth = sdk["Auth"].api_key(api_key) if api_key else None
         client = sdk["weaviate"].connect_to_custom(
             http_host=parsed.hostname,
-            http_port=parsed.port or (443 if parsed.scheme == "https" else 80),
+            http_port=parsed.port or (443 if parsed.scheme == "https" else 8080),
             http_secure=parsed.scheme == "https",
             grpc_host=parsed.hostname,
             grpc_port=grpc_port or (443 if parsed.scheme == "https" else 50051),
