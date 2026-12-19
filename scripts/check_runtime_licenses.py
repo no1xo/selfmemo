@@ -19,6 +19,7 @@ ALLOWED = (
     "apache 2.0",
     "apache-2.0",
     "apache software license",
+    "apache license, version 2.0",
     "bsd-2-clause",
     "bsd-3-clause",
     "bsd 2-clause",
