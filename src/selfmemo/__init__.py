@@ -9,7 +9,7 @@ from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaRefer
 from .llama_cpp import LlamaCppGenerationProvider
 from .memory import MemoryEngine
 from .memory_store import SQLiteMemoryStore
-from .models import Document, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
+from .models import ConsistencyReport, Document, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
 from .ports import EmbeddingProvider
 from .processing import DocumentProcessRequest, DocumentProcessor, OCRProvider, OCRRequest
 from .pipeline import MediaPipeline, MediaPipelineRequest
@@ -22,7 +22,7 @@ from .vector_store import SQLiteVectorStore
 
 __all__ = [
     "ArtifactSegment", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
-    "ContextFormatter", "ContextPolicy", "ContextReport", "Document", "DocumentProcessRequest",
+    "ContextFormatter", "ContextPolicy", "ContextReport", "ConsistencyReport", "Document", "DocumentProcessRequest",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
     "EmbeddingProviderAdapter", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
     "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
