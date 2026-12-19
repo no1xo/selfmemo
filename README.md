@@ -19,6 +19,37 @@ Hybrid mirroring is best-effort, not a distributed transaction. Local SQLite is 
 
 SQLite exact cosine search is intended for small/local corpora; larger deployments should implement VectorStore with an ANN backend. Document and vector writes are not a distributed transaction.
 
+## Phase 1.12 — Durable semantic-index synchronization
+
+When using `SQLiteStore` with semantic indexing, document writes/deletes and
+their vector-sync intent are committed together in a SQLite outbox transaction.
+Embedding or vector-store failures leave a durable pending operation instead of
+silently losing synchronization work. Newer writes coalesce older pending work
+for the same document and embedding space; revision-checked acknowledgements
+avoid deleting a newer queued intent.
+
+Call `RAGEngine.reconcile_pending()` to replay pending upserts and deletion
+tombstones after a provider/store outage. `vector_sync_status()` reports the
+pending count and accumulated failed attempts. Delivery is at-least-once:
+vector upserts and deletes must be idempotent. The outbox is durable in the
+document SQLite database; it does not create a distributed transaction with
+the vector backend. Applications should run reconciliation during startup or
+as a scheduled background task and monitor persistent failures.
+
+```python
+report = rag.add_document(document)
+if report.provider_errors:
+    print(rag.vector_sync_status())  # pending work remains durable
+
+sync_report = rag.reconcile_pending(limit=100)
+print(sync_report)  # attempted / succeeded / failed / superseded
+```
+
+The durable outbox is provided by `SQLiteStore`. Other `StorageProvider`
+implementations retain their existing behavior unless they implement the
+outbox methods. Reconciliation requires the same embedding-space identity
+(provider, model, version, dimensions) used when the intent was recorded.
+
 ## Phase 1.3 — Memory Engine
 - Typed episodic, semantic, and procedural memory records.
 - Importance/confidence, UTC lifecycle timestamps, access counters, and expiration.
