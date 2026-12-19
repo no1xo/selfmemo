@@ -282,7 +282,7 @@ class MilvusVectorStore:
                         f"and id not in [{ids_expr}]"
                     )
                     self._call(lambda expr=expression: self.client.delete(
-                        collection_name=collection, filter=expr, timeout=None
+                        collection_name=collection, filter=expr
                     ))
 
     def search_vectors(
