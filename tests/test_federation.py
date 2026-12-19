@@ -1,8 +1,8 @@
 import unittest
 
 from selfmemo import (
-    BackendDescriptor, BackendRegistry, EmbeddingSpace, SearchResult,
-    VectorRecord, SQLiteVectorStore,
+    BackendDescriptor, BackendRegistry, Document, EmbeddingSpace, RAGEngine,
+    SearchResult, VectorRecord, SQLiteStore, SQLiteVectorStore,
 )
 from selfmemo.federation import (
     FederatedSearchError, FederatedVectorStore, ReplicaSyncError,
@@ -158,6 +158,7 @@ class VectorBackendRouterTests(unittest.TestCase):
         self.primary.fail_search = 1
         results = router.search_vectors(QUERY, space=SPACE)
         self.assertEqual(results[0].document_id, "replica")
+        self.assertTrue(results[0].source.startswith("routed:replica:"))
         self.assertEqual(router.health()[0].state, "open")
 
     def test_writes_never_fail_over_to_replica(self):
@@ -239,6 +240,55 @@ class ReplicatedVectorStoreTests(unittest.TestCase):
             self.store.delete_document("doc", space=SPACE)
         self.assertIn("replica-a", caught.exception.failures)
         self.assertEqual(len(self.primary.deletes), 1)
+
+    def test_replicated_store_replays_replica_failure_through_sqlite_outbox(self):
+        class Embeddings:
+            space = SPACE
+            def embed(self, texts):
+                return [QUERY for _ in texts]
+
+        class FailOnceStore:
+            def __init__(self):
+                self.backend = SQLiteVectorStore()
+                self.failed = False
+            def upsert_vectors(self, records):
+                if not self.failed:
+                    self.failed = True
+                    raise ConnectionError("replica temporarily unavailable")
+                self.backend.upsert_vectors(records)
+            def search_vectors(self, *args, **kwargs):
+                return self.backend.search_vectors(*args, **kwargs)
+            def delete_document(self, *args, **kwargs):
+                return self.backend.delete_document(*args, **kwargs)
+            def list_vectors(self, **kwargs):
+                return self.backend.list_vectors(**kwargs)
+            def close(self):
+                self.backend.close()
+
+        documents = SQLiteStore()
+        primary = SQLiteVectorStore()
+        replica = FailOnceStore()
+        registry = BackendRegistry()
+        register(registry, "primary", primary, role="primary", priority=1)
+        register(registry, "replica", replica, role="replica", priority=1)
+        replicated = ReplicatedVectorStore(registry)
+        rag = RAGEngine(
+            documents, embedding_provider=Embeddings(), vector_store=replicated
+        )
+        try:
+            report = rag.add_document(Document("replicated-doc", "durable replica test"))
+            self.assertIn("vector", report.provider_errors)
+            self.assertEqual(rag.vector_sync_status()["pending"], 1)
+            replay = rag.reconcile_pending()
+            self.assertEqual(replay["succeeded"], 1)
+            self.assertEqual(rag.vector_sync_status()["pending"], 0)
+            self.assertTrue(rag.audit_vector_consistency().is_consistent)
+            self.assertEqual(len(primary.list_vectors(space=SPACE)), 1)
+            self.assertEqual(len(replica.list_vectors(space=SPACE)), 1)
+        finally:
+            documents.close()
+            primary.close()
+            replica.close()
 
 
 if __name__ == "__main__":
