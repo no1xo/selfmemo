@@ -12,6 +12,10 @@ from .models import Chunk, Document, EmbeddingSpace, SearchResult
 from .sql_pool import DBAPIConnectionPool
 
 
+class StaleReplicationTokenError(RuntimeError):
+    """Raised when a replica receives an operation from a fenced-out worker."""
+
+
 class DBAPIStorageProvider:
     """DB-API 2.0 SQL store with optional pooling and durable vector-sync intents.
 
@@ -237,6 +241,12 @@ class DBAPIStorageProvider:
                     owner_id VARCHAR(255) NOT NULL,
                     lease_until TIMESTAMP(6) NOT NULL,
                     fencing_token BIGINT NOT NULL DEFAULT 0
+                )
+            """)
+            self._execute(connection, """
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_fences (
+                    replication_group VARCHAR(255) PRIMARY KEY,
+                    fencing_token BIGINT NOT NULL
                 )
             """)
             replication_id = "BIGSERIAL PRIMARY KEY" if self.dialect == "postgresql" else "BIGINT AUTO_INCREMENT PRIMARY KEY"
@@ -570,6 +580,112 @@ class DBAPIStorageProvider:
                 "UPDATE selfmemo_replication_outbox SET attempts=attempts+1, last_error=%s, "
                 "updated_at=CURRENT_TIMESTAMP WHERE id=%s AND revision=%s", (str(error), item_id, revision))
             return count == 1
+
+    def _lock_replication_fence(self, connection: Any, replication_group: str) -> int:
+        if self.dialect == "postgresql":
+            self._execute(connection,
+                "INSERT INTO selfmemo_replication_fences(replication_group, fencing_token) "
+                "VALUES (%s, 0) ON CONFLICT(replication_group) DO NOTHING", (replication_group,))
+        else:
+            self._execute(connection,
+                "INSERT IGNORE INTO selfmemo_replication_fences(replication_group, fencing_token) "
+                "VALUES (%s, 0)", (replication_group,))
+        rows, _ = self._execute(connection,
+            "SELECT fencing_token FROM selfmemo_replication_fences "
+            "WHERE replication_group=%s FOR UPDATE", (replication_group,))
+        if not rows:
+            raise RuntimeError("replication fence row disappeared while locked")
+        return int(rows[0]["fencing_token"])
+
+    def advance_replication_fence(self, replication_group: str, fencing_token: int) -> bool:
+        """Persist a newly acquired worker token before it processes any outbox item."""
+        if not isinstance(replication_group, str) or not replication_group.strip() or len(replication_group) > 255:
+            raise ValueError("replication_group must be a non-empty string of at most 255 characters")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+        group = replication_group.strip()
+        with self._transaction() as connection:
+            current = self._lock_replication_fence(connection, group)
+            if fencing_token < current:
+                return False
+            if fencing_token > current:
+                self._execute(connection,
+                    "UPDATE selfmemo_replication_fences SET fencing_token=%s WHERE replication_group=%s",
+                    (fencing_token, group))
+            return True
+
+    def apply_replication_fenced(
+        self, replication_group: str, fencing_token: int, document_id: str,
+        operation: str, payload: dict[str, object],
+    ) -> bool:
+        """Atomically validate the fencing token and apply one replica mutation."""
+        if not isinstance(replication_group, str) or not replication_group.strip() or len(replication_group) > 255:
+            raise ValueError("replication_group must be a non-empty string of at most 255 characters")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+        if not isinstance(document_id, str) or not document_id:
+            raise ValueError("document_id must be a non-empty string")
+        if operation not in {"upsert", "delete"}:
+            raise ValueError("operation must be 'upsert' or 'delete'")
+        if not isinstance(payload, dict):
+            raise TypeError("payload must be a dictionary")
+        with self._transaction() as connection:
+            current = self._lock_replication_fence(connection, replication_group.strip())
+            if fencing_token < current:
+                raise StaleReplicationTokenError(
+                    f"stale fencing token {fencing_token}; replica has accepted token {current}"
+                )
+            if fencing_token > current:
+                self._execute(connection,
+                    "UPDATE selfmemo_replication_fences SET fencing_token=%s WHERE replication_group=%s",
+                    (fencing_token, replication_group.strip()))
+            if operation == "delete":
+                self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
+                self._execute(connection, "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+            else:
+                raw_doc = payload.get("document")
+                raw_chunks = payload.get("chunks")
+                if not isinstance(raw_doc, dict) or raw_doc.get("id") != document_id:
+                    raise ValueError("upsert payload document ID does not match document_id")
+                if not isinstance(raw_chunks, list):
+                    raise ValueError("upsert payload chunks must be a list")
+                document = Document(raw_doc["id"], raw_doc["text"], raw_doc.get("metadata", {}))
+                chunks = [Chunk(
+                    raw["id"], raw["document_id"], raw["text"], raw["ordinal"],
+                    raw.get("metadata", {}),
+                ) for raw in raw_chunks]
+                prepared = self._validate_chunks(document, chunks)
+                self._write_document(connection, document, prepared)
+            return True
+
+    def replication_status(self, *, target_backend_id: str | None = None) -> list[dict[str, object]]:
+        """Return per-target backlog and oldest-pending age from the SQL server clock."""
+        age_expr = (
+            "EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(created_at)))"
+            if self.dialect == "postgresql"
+            else "TIMESTAMPDIFF(MICROSECOND, MIN(created_at), CURRENT_TIMESTAMP(6)) / 1000000.0"
+        )
+        def query(connection: Any) -> list[dict[str, object]]:
+            sql = (
+                "SELECT target_backend_id, COUNT(*) AS pending_count, "
+                "SUM(CASE WHEN last_error IS NOT NULL THEN 1 ELSE 0 END) AS failed_count, "
+                "MAX(attempts) AS max_attempts, " + age_expr + " AS oldest_pending_age_seconds "
+                "FROM selfmemo_replication_outbox"
+            )
+            params: tuple[Any, ...] = ()
+            if target_backend_id is not None:
+                sql += " WHERE target_backend_id=%s"
+                params = (target_backend_id,)
+            sql += " GROUP BY target_backend_id ORDER BY target_backend_id"
+            rows, _ = self._execute(connection, sql, params)
+            return [{
+                "target_backend_id": row["target_backend_id"],
+                "pending_count": int(row["pending_count"]),
+                "failed_count": int(row["failed_count"] or 0),
+                "max_attempts": int(row["max_attempts"] or 0),
+                "oldest_pending_age_seconds": max(0.0, float(row["oldest_pending_age_seconds"] or 0.0)),
+            } for row in rows]
+        return self._read(query)
 
     def search_native(self, query: str, *, limit: int = 5) -> list[SearchResult]:
         if not isinstance(query, str):
