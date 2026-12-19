@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from numbers import Real
 
 from .chunking import chunk_document
+from .evaluation import BenchmarkRunner, EvaluationDataset
 from .external import normalize_external_results
 from .models import Chunk, ConsistencyReport, Document, EmbeddingMigrationReport, EmbeddingSpace, IngestReport, SearchResult, VectorRecord
 from .ports import EmbeddingProvider, RAGProvider, StorageProvider, VectorStore
@@ -244,6 +245,55 @@ class RAGEngine:
         return EmbeddingMigrationReport(
             source_space, target_space, len(document_ids), len(chunks),
             tuple(migrated), errors, verification, dry_run=False, cutover=False,
+        )
+
+    def compare_embedding_spaces(self, dataset: EvaluationDataset,
+                                 source_provider: EmbeddingProvider,
+                                 target_provider: EmbeddingProvider, *,
+                                 k: int = 5) -> dict[str, object]:
+        """Benchmark two already-indexed spaces on identical relevance judgments."""
+        if self.vector_store is None:
+            raise RuntimeError("embedding-space comparison requires a vector store")
+        if not isinstance(dataset, EvaluationDataset):
+            raise TypeError("dataset must be an EvaluationDataset")
+        if isinstance(k, bool) or not isinstance(k, int) or k <= 0:
+            raise ValueError("k must be a positive integer")
+        for provider in (source_provider, target_provider):
+            if not callable(getattr(provider, "embed", None)) or not isinstance(
+                    getattr(provider, "space", None), EmbeddingSpace):
+                raise TypeError("both providers must implement the EmbeddingProvider contract")
+            snapshot = self._inspect_vector_consistency(provider.space)
+            if any(snapshot[key] for key in ("missing", "orphan", "stale", "corrupt")):
+                raise RuntimeError(
+                    f"embedding space {provider.space.model!r} is not consistent; "
+                    "complete migration/repair before benchmarking"
+                )
+            pending_reader = getattr(self.store, "pending_vector_sync", None)
+            if not callable(pending_reader):
+                raise RuntimeError("comparison requires durable outbox inspection")
+            if pending_reader(limit=1, space=provider.space):
+                raise RuntimeError("resolve pending outbox work before benchmarking")
+
+        def retriever(provider: EmbeddingProvider):
+            def retrieve(query: str, limit: int):
+                embedded = provider.embed([query])
+                vector = _validated_embedding_batch(
+                    embedded, expected_count=1, dimensions=provider.space.dimensions
+                )[0]
+                return self.vector_store.search_vectors(
+                    vector, space=provider.space, limit=limit
+                )
+            return retrieve
+
+        return BenchmarkRunner().run(
+            dataset,
+            {
+                f"{source_provider.space.provider}:{source_provider.space.model}:{source_provider.space.version}":
+                    retriever(source_provider),
+                f"{target_provider.space.provider}:{target_provider.space.model}:{target_provider.space.version}":
+                    retriever(target_provider),
+            },
+            k=k,
         )
 
     def cutover_embedding_space(self, target_provider: EmbeddingProvider) -> ConsistencyReport:
