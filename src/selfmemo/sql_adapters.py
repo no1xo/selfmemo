@@ -227,6 +227,14 @@ class DBAPIStorageProvider:
                     dimensions INTEGER NOT NULL
                 )
             """)
+            self._execute(connection, """
+                CREATE TABLE IF NOT EXISTS selfmemo_coordination_leases (
+                    lease_name VARCHAR(255) PRIMARY KEY,
+                    owner_id VARCHAR(255) NOT NULL,
+                    lease_until TIMESTAMP NOT NULL,
+                    fencing_token BIGINT NOT NULL DEFAULT 0
+                )
+            """)
 
     def _upsert_document_sql(self) -> str:
         if self.dialect == "postgresql":
@@ -440,6 +448,93 @@ class DBAPIStorageProvider:
                 metadata=json.loads(row["metadata_json"]), source=f"{self.dialect}-like")
                 for row in rows]
         return self._read(query_rows)
+
+    def acquire_coordination_lease(
+        self, lease_name: str, owner_id: str, *, ttl_seconds: float,
+    ) -> dict[str, object] | None:
+        """Acquire/renew a lease atomically using the database server clock.
+
+        The fencing token increases whenever an expired lease changes owner.
+        Callers must persist/check that token at the protected resource; a
+        lease alone cannot fence systems that ignore it.
+        """
+        if not isinstance(lease_name, str) or not lease_name.strip() or len(lease_name) > 255:
+            raise ValueError("lease_name must be a non-empty string of at most 255 characters")
+        if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 255:
+            raise ValueError("owner_id must be a non-empty string of at most 255 characters")
+        self._validate_timeout(ttl_seconds)
+        lease_name, owner_id = lease_name.strip(), owner_id.strip()
+        if self.dialect == "postgresql":
+            insert = (
+                "INSERT INTO selfmemo_coordination_leases(lease_name, owner_id, lease_until, fencing_token) "
+                "VALUES (%s, '', CURRENT_TIMESTAMP, 0) ON CONFLICT(lease_name) DO NOTHING"
+            )
+            expiry = "CURRENT_TIMESTAMP + (%s * INTERVAL '1 second')"
+        else:
+            insert = (
+                "INSERT IGNORE INTO selfmemo_coordination_leases(lease_name, owner_id, lease_until, fencing_token) "
+                "VALUES (%s, '', CURRENT_TIMESTAMP, 0)"
+            )
+            expiry = "DATE_ADD(CURRENT_TIMESTAMP, INTERVAL %s SECOND)"
+        with self._transaction() as connection:
+            self._execute(connection, insert, (lease_name,))
+            rows, _ = self._execute(connection,
+                "SELECT owner_id, fencing_token, "
+                "CASE WHEN lease_until <= CURRENT_TIMESTAMP THEN 1 ELSE 0 END AS expired "
+                "FROM selfmemo_coordination_leases WHERE lease_name=%s FOR UPDATE",
+                (lease_name,))
+            if not rows:
+                raise RuntimeError("coordination lease row disappeared during acquisition")
+            row = rows[0]
+            current_owner = str(row["owner_id"])
+            token = int(row["fencing_token"])
+            expired = bool(row["expired"])
+            if not expired and current_owner != owner_id:
+                return None
+            if expired:
+                token += 1
+            sql = (
+                "UPDATE selfmemo_coordination_leases SET owner_id=%s, lease_until=" + expiry
+                + ", fencing_token=%s WHERE lease_name=%s"
+            )
+            self._execute(connection, sql, (owner_id, float(ttl_seconds), token, lease_name))
+            return {"lease_name": lease_name, "owner_id": owner_id, "fencing_token": token}
+
+    def renew_coordination_lease(
+        self, lease_name: str, owner_id: str, fencing_token: int, *, ttl_seconds: float,
+    ) -> bool:
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise ValueError("lease_name must be a non-empty string")
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be a non-empty string")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+        self._validate_timeout(ttl_seconds)
+        expiry = ("CURRENT_TIMESTAMP + (%s * INTERVAL '1 second')" if self.dialect == "postgresql"
+                  else "DATE_ADD(CURRENT_TIMESTAMP, INTERVAL %s SECOND)")
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_coordination_leases SET lease_until=" + expiry
+                + " WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s "
+                  "AND lease_until > CURRENT_TIMESTAMP",
+                (float(ttl_seconds), lease_name.strip(), owner_id.strip(), fencing_token))
+            return count == 1
+
+    def release_coordination_lease(
+        self, lease_name: str, owner_id: str, fencing_token: int,
+    ) -> bool:
+        if not isinstance(lease_name, str) or not lease_name.strip():
+            raise ValueError("lease_name must be a non-empty string")
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must be a non-empty string")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_coordination_leases SET lease_until=CURRENT_TIMESTAMP "
+                "WHERE lease_name=%s AND owner_id=%s AND fencing_token=%s",
+                (lease_name.strip(), owner_id.strip(), fencing_token))
+            return count == 1
 
     def close(self) -> None:
         if self._closed:
