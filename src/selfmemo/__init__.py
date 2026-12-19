@@ -1,4 +1,5 @@
 """Local-first, provider-independent memory, RAG, context, and multimodal contracts."""
+from .adapter import ProviderAdapterBase, ProviderExecutionError, ProviderExecutionPolicy
 from .context import ContextAssembler, ContextCandidate, ContextFormatter, ContextPolicy, ContextReport, TokenBudget, TokenCounter, Utf8ByteCounter
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
 from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
@@ -23,9 +24,10 @@ __all__ = [
     "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
     "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "MemoryEngine", "MemoryRecall", "MemoryRecord",
     "MultimodalProvider", "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRRequest",
-    "ProcessingResult", "ProviderCapability", "ProviderDescriptor", "ProviderRegistration",
-    "ProviderRegistry", "Provenance", "QueryEvaluation", "RAGEngine", "RetrievalEvaluator",
-    "SQLiteMemoryStore", "SQLiteStore", "SQLiteVectorStore", "SearchResult", "TokenBudget",
-    "TokenCounter", "Utf8ByteCounter", "VectorRecord",
+    "ProcessingResult", "ProviderAdapterBase", "ProviderCapability", "ProviderDescriptor",
+    "ProviderExecutionError", "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry",
+    "Provenance", "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore",
+    "SQLiteStore", "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter",
+    "Utf8ByteCounter", "VectorRecord",
 ]
-__version__ = "0.8.0"
+__version__ = "0.9.0"
