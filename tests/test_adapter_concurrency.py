@@ -77,6 +77,10 @@ class ProviderAdapterConcurrencyTests(unittest.TestCase):
                     self.assertEqual(adapter.max_active, call_count)
                     self.assertEqual(adapter.total_calls, call_count)
 
+                self.assertFalse(
+                    adapter.close_started.is_set(),
+                    "adapter cleanup started while calls were still active",
+                )
                 adapter.release_requests.set()
                 results = [future.result(timeout=3) for future in futures]
 
