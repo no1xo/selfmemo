@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "selfmemo"
-version = "0.3.0"
-description = "Provider-independent local-first memory and RAG foundation"
+version = "0.4.0"
+description = "Provider-independent local-first memory, RAG, and retrieval evaluation"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
