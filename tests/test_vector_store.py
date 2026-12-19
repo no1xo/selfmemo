@@ -1,0 +1,59 @@
+import tempfile
+import unittest
+from pathlib import Path
+from selfmemo import EmbeddingSpace, SQLiteVectorStore, VectorRecord
+
+class SQLiteVectorStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.store = SQLiteVectorStore()
+        self.space = EmbeddingSpace("test", "tiny-model", "1", 3)
+    def tearDown(self): self.store.close()
+
+    def test_cosine_search_and_embedding_space_isolation(self):
+        other = EmbeddingSpace("test", "other-model", "1", 3)
+        self.store.upsert_vectors([
+            VectorRecord("doc-a", "chunk-a", self.space, (1, 0, 0)),
+            VectorRecord("doc-b", "chunk-b", self.space, (0, 1, 0)),
+            VectorRecord("doc-c", "chunk-c", other, (1, 0, 0)),
+        ])
+        results = self.store.search_vectors((0.9, 0.1, 0), space=self.space)
+        self.assertEqual([item.chunk_id for item in results], ["chunk-a", "chunk-b"])
+        self.assertGreater(results[0].score, results[1].score)
+        self.assertEqual(results[0].source, "sqlite-vector")
+
+    def test_upsert_replaces_vector_in_same_namespace(self):
+        self.store.upsert_vectors([VectorRecord("doc-a", "chunk-a", self.space, (1, 0, 0))])
+        self.store.upsert_vectors([VectorRecord("doc-a", "chunk-a", self.space, (0, 1, 0))])
+        results = self.store.search_vectors((0, 1, 0), space=self.space)
+        self.assertEqual(len(results), 1)
+        self.assertAlmostEqual(results[0].score, 1.0)
+
+    def test_delete_by_document_and_optional_space(self):
+        other = EmbeddingSpace("test", "other", "1", 3)
+        self.store.upsert_vectors([
+            VectorRecord("doc-a", "a", self.space, (1, 0, 0)),
+            VectorRecord("doc-a", "b", other, (1, 0, 0)),
+        ])
+        self.assertEqual(self.store.delete_document("doc-a", space=self.space), 1)
+        self.assertEqual(len(self.store.search_vectors((1, 0, 0), space=other)), 1)
+        self.assertEqual(self.store.delete_document("doc-a"), 1)
+
+    def test_invalid_dimensions_zero_and_non_finite_vectors(self):
+        with self.assertRaises(ValueError): VectorRecord("d", "c", self.space, (1, 0))
+        with self.assertRaises(ValueError): VectorRecord("d", "c", self.space, (0, 0, 0))
+        with self.assertRaises(ValueError): VectorRecord("d", "c", self.space, (1, float("nan"), 0))
+        with self.assertRaises(ValueError): self.store.search_vectors((1, 0), space=self.space)
+
+class VectorPersistenceTests(unittest.TestCase):
+    def test_persistence_across_connections(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "vectors.db"
+            space = EmbeddingSpace("provider", "model", "v1", 2)
+            with SQLiteVectorStore(path) as store:
+                store.upsert_vectors([VectorRecord("doc", "chunk", space, (1, 0))])
+            with SQLiteVectorStore(path) as reopened:
+                results = reopened.search_vectors((1, 0), space=space)
+                self.assertEqual(len(results), 1)
+                self.assertEqual(results[0].chunk_id, "chunk")
+
+if __name__ == "__main__": unittest.main()
