@@ -3,7 +3,7 @@ import sqlite3
 import unittest
 
 from selfmemo import Chunk, Document, EmbeddingSpace
-from selfmemo.sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore
+from selfmemo.sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore, StaleReplicationTokenError
 
 
 class SQLiteCursor:
@@ -12,7 +12,7 @@ class SQLiteCursor:
 
     def execute(self, sql, params=()):
         sql = sql.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
-        sql = sql.replace("LONGTEXT", "TEXT").replace("%s", "?")
+        sql = sql.replace("LONGTEXT", "TEXT").replace(" FOR UPDATE", "").replace("%s", "?")
         self._cursor.execute(sql, params)
         return self
 
@@ -95,6 +95,27 @@ class SQLAdapterTests(unittest.TestCase):
         self.store.close()
         with self.assertRaisesRegex(RuntimeError, "closed"):
             self.store.get_document("missing")
+
+    def test_replica_fencing_is_atomic_and_rejects_stale_tokens(self):
+        group = "primary-to-replica"
+        payload = {
+            "document": {"id": "fenced-doc", "text": "fenced content", "metadata": {"v": 1}},
+            "chunks": [{
+                "id": "fenced-chunk", "document_id": "fenced-doc",
+                "text": "fenced content", "ordinal": 0, "metadata": {},
+            }],
+        }
+        self.assertTrue(self.store.advance_replication_fence(group, 4))
+        self.assertTrue(self.store.apply_replication_fenced(
+            group, 4, "fenced-doc", "upsert", payload,
+        ))
+        self.assertEqual(self.store.get_document("fenced-doc").text, "fenced content")
+        self.assertFalse(self.store.advance_replication_fence(group, 3))
+        with self.assertRaises(StaleReplicationTokenError):
+            self.store.apply_replication_fenced(group, 3, "fenced-doc", "delete", {})
+        self.assertEqual(self.store.get_document("fenced-doc").text, "fenced content")
+        self.assertTrue(self.store.apply_replication_fenced(group, 4, "fenced-doc", "delete", {}))
+        self.assertIsNone(self.store.get_document("fenced-doc"))
 
     def test_driver_factories_fail_with_actionable_optional_dependency_error(self):
         # Driver imports are lazy; construction of the protocol itself has no driver dependency.

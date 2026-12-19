@@ -4,7 +4,7 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from selfmemo import (BackendDescriptor, BackendRegistry, Chunk, Document, EmbeddingSpace, FederatedSQLSearch, MariaDBStore, MySQLStore, PostgreSQLStore, SQLLeaseCoordinator, SQLReplicationEngine)
+from selfmemo import (BackendDescriptor, BackendRegistry, Chunk, Document, EmbeddingSpace, FederatedSQLSearch, MariaDBStore, MySQLStore, PostgreSQLStore, SQLLeaseCoordinator, SQLReplicationEngine, StaleReplicationTokenError)
 
 
 ENABLED = os.environ.get("SELFMEMO_SQL_INTEGRATION") == "1"
@@ -158,6 +158,11 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             user="postgres", password="selfmemo-test-password", timeout_seconds=10,
             connect_kwargs={"ssl_context": False},
         )
+        primary_peer = PostgreSQLStore.connect_postgresql(
+            host="127.0.0.1", port=5432, database="selfmemo_test",
+            user="postgres", password="selfmemo-test-password", timeout_seconds=10,
+            connect_kwargs={"ssl_context": False},
+        )
         replica = MySQLStore.connect_mysql(
             host="127.0.0.1", port=3306, database="selfmemo_test",
             user="selfmemo", password="selfmemo-test-password", timeout_seconds=10,
@@ -169,7 +174,7 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
         registry.register(BackendDescriptor(
             "replica-mysql", "sql", "mysql", "remote", role="replica", priority=2,
         ), replica)
-        engine = SQLReplicationEngine(registry)
+        engine = SQLReplicationEngine(registry, worker_id="integration-worker")
         doc_id = "replication-" + uuid.uuid4().hex
         document = Document(doc_id, "transactional durable replication architecture")
         chunks = [Chunk(doc_id + "-chunk", doc_id,
@@ -181,16 +186,53 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             revised = Document(doc_id, "transactional durable replication architecture revised")
             revised_chunks = [Chunk(doc_id + "-chunk", doc_id,
                                     "transactional durable replication architecture revised", 0)]
-            latest = engine.upsert(revised, revised_chunks)
+            engine.upsert(revised, revised_chunks)
             pending = primary.pending_replication()
             self.assertEqual(len(pending), 1)
             self.assertGreater(pending[0]["revision"], first_revision)
             self.assertEqual(pending[0]["operation"], "upsert")
+            status = engine.status()
+            self.assertEqual(status[0].pending_count, 1)
+            self.assertGreaterEqual(status[0].oldest_pending_age_seconds, 0.0)
+
+            # A second process connected to the same primary cannot reconcile
+            # while the first process owns the target lease.
+            blocker = SQLLeaseCoordinator(primary_peer, owner_id="integration-blocker")
+            held = blocker.acquire(engine._lease_name("replica-mysql"), ttl_seconds=30)
+            self.assertIsNotNone(held)
+            blocked = SQLReplicationEngine(
+                registry, worker_id="integration-contender"
+            ).reconcile_pending()
+            self.assertEqual((blocked.replicated, blocked.lease_skipped), (0, 1))
+            self.assertTrue(blocker.release(held))
+
             report = engine.reconcile_pending()
-            self.assertEqual((report.scanned, report.replicated, report.failed), (1, 1, 0))
+            self.assertEqual((report.scanned, report.replicated, report.failed, report.lease_skipped),
+                             (1, 1, 0, 0))
             self.assertEqual(replica.get_document(doc_id), revised)
             self.assertEqual([item.document_id for item in replica.search_native(
                 "transactional replication")], [doc_id])
+            self.assertEqual(engine.status(), ())
+
+            # The replica atomically rejects a worker after a higher token has
+            # been accepted, even if the old worker resumes later.
+            group = engine._replication_group("replica-mysql")
+            old_worker = SQLLeaseCoordinator(primary_peer, owner_id="integration-old")
+            old_lease = old_worker.acquire(engine._lease_name("replica-mysql"), ttl_seconds=30)
+            self.assertIsNotNone(old_lease)
+            self.assertTrue(replica.advance_replication_fence(group, old_lease.fencing_token))
+            self.assertTrue(old_worker.release(old_lease))
+            new_worker = SQLLeaseCoordinator(primary_peer, owner_id="integration-new")
+            new_lease = new_worker.acquire(engine._lease_name("replica-mysql"), ttl_seconds=30)
+            self.assertIsNotNone(new_lease)
+            self.assertGreater(new_lease.fencing_token, old_lease.fencing_token)
+            self.assertTrue(replica.advance_replication_fence(group, new_lease.fencing_token))
+            self.assertTrue(new_worker.release(new_lease))
+            with self.assertRaises(StaleReplicationTokenError):
+                replica.apply_replication_fenced(
+                    group, old_lease.fencing_token, "stale-" + doc_id, "delete", {},
+                )
+
             deleted, _ = engine.delete(doc_id)
             self.assertTrue(deleted)
             report = engine.reconcile_pending()
@@ -200,6 +242,7 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
         finally:
             primary.delete_document(doc_id)
             replica.delete_document(doc_id)
+            primary_peer.close()
             primary.close()
             replica.close()
 
