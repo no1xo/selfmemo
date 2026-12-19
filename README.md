@@ -50,6 +50,62 @@ implementations retain their existing behavior unless they implement the
 outbox methods. Reconciliation requires the same embedding-space identity
 (provider, model, version, dimensions) used when the intent was recorded.
 
+## Phase 1.15 — Hybrid retrieval with weighted reciprocal-rank fusion
+
+`RAGEngine.search_hybrid()` combines the lexical `StorageProvider.search()`
+ranking with semantic `VectorStore.search_vectors()` results using weighted
+Reciprocal Rank Fusion (RRF). RRF uses rank positions rather than comparing
+raw FTS/BM25 scores with cosine similarities, whose scales are not directly
+comparable. Results are deduplicated by document and chunk identity, and the
+returned score is the fused RRF score.
+
+Lexical and semantic weights are independently configurable. An optional
+`weight_resolver(query)` can supply query-dependent weights; the application
+owns that policy and should validate it against a relevance-judgment dataset.
+The core does not claim an unvalidated heuristic is universally adaptive.
+
+```python
+results = rag.search_hybrid(
+    "SQLite vector retrieval",
+    limit=10,
+    lexical_weight=1.0,
+    semantic_weight=1.0,
+    rrf_k=60,
+)
+
+# Optional application-defined query-dependent weighting:
+results = rag.search_hybrid(
+    "exact error code UCLF-104",
+    weight_resolver=lambda query: (3.0, 1.0),
+)
+```
+
+### Local and cloud vector database extensions
+
+The `VectorStore` protocol is the backend boundary. An adapter for a local
+database, self-hosted vector service, or managed cloud database can implement
+`upsert_vectors`, `search_vectors`, and `delete_document` without changing
+the RAG core or the embedding provider. The core does not import vendor SDKs,
+hold credentials, or assume a network transport. Each optional adapter should
+own its connection lifecycle, authentication, timeouts, retries, pagination,
+and provider-specific error normalization.
+
+The document store and durable synchronization outbox can remain local
+(`SQLiteStore`) while vectors live in a remote backend. This is an
+eventually-consistent architecture, not a distributed transaction; remote
+upserts and deletes must be idempotent and applications should run
+`reconcile_pending()` after outages.
+
+`VectorStoreInspection` is an optional capability for full inventory
+inspection. Migration and consistency-audit operations require it; ordinary
+hybrid search does not. Remote implementations should document the cost and
+consistency semantics of listing an entire namespace.
+
+No third-party vector database adapter is bundled by this phase. Concrete
+local and cloud integrations are separate optional adapters and must pass
+the provider contract, failure/retry, namespace-isolation, persistence, and
+license checks before being advertised as supported.
+
 ## Phase 1.14 — Embedding-space migration and verified cutover
 
 `RAGEngine.migrate_embedding_space(target_provider, dry_run=True)` plans a
