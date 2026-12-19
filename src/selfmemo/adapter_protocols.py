@@ -1,17 +1,10 @@
 """Protocol bridges that expose common adapters as existing provider contracts."""
 from __future__ import annotations
 
-from typing import Any
-
 from .adapter import ProviderAdapterBase
 from .media import ProcessingResult
-from .processing import (
-    DocumentProcessRequest,
-    DocumentProcessor,
-    OCRProvider,
-    OCRRequest,
-)
-from .runtime import MultimodalProvider, MultimodalRequest, MultimodalResponse
+from .processing import DocumentProcessRequest, OCRRequest
+from .runtime import MultimodalRequest, MultimodalResponse
 
 
 class OCRProviderAdapter(ProviderAdapterBase):
