@@ -86,7 +86,10 @@ class QdrantVectorStore:
             raise ImportError(
                 "Qdrant support requires the optional 'vector-qdrant' extra (qdrant-client)"
             ) from exc
-        client = QdrantClient(path=str(path), **options)
+        local_path = str(path)
+        if local_path != ":memory:":
+            local_path = str(Path(local_path).expanduser())
+        client = QdrantClient(path=local_path, **options)
         return cls(client, collection_prefix=collection_prefix)
 
     @classmethod
@@ -307,6 +310,8 @@ class QdrantVectorStore:
     ) -> list[SearchResult]:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
+        if not isinstance(space, EmbeddingSpace):
+            raise TypeError("space must be an EmbeddingSpace")
         vector = self._validate_vector(query_vector, space.dimensions)
         self._ensure_open()
         collection = self._collection_name(space)
