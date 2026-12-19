@@ -1,6 +1,7 @@
-import json
 """Built-in RAG orchestration over pluggable lexical and semantic stores."""
 from __future__ import annotations
+
+import json
 
 import math
 from collections.abc import Sequence
