@@ -54,7 +54,6 @@ SQLite exact cosine search is intended for small/local corpora; larger deploymen
 
 The original media reference remains distinct from derived artifacts. OCR output is not treated as a vision model's interpretation; both can coexist and be traced to the same source. Coordinates are provider-defined and must declare their coordinate space (for example, pixels or normalized units).
 
-
 ## Phase 1.7 — Multimodal ingestion pipeline
 - MediaPipeline coordinates explicitly selected DocumentProcessor and OCRProvider stages.
 - Provider outputs are checked to ensure every artifact references the submitted source media.
@@ -75,6 +74,36 @@ The original media reference remains distinct from derived artifacts. OCR output
     print(result.status, result.artifacts[0].content)
 
 The fake OCR provider is for tests and examples only; it does not perform OCR.
+
+## Phase 1.8 — Provider registry and capability discovery
+- ProviderCapability describes an operation, modalities, supported media types, and optional model identifiers.
+- ProviderDescriptor gives each adapter a stable provider ID, display name, version, and declared capabilities.
+- ProviderRegistry supports explicit registration, replacement, lookup, removal, and deterministic capability queries.
+- Capability discovery can filter by operation, media type, and model ID. Empty media/model constraints mean no advertised restriction, not guaranteed runtime compatibility.
+- The registry is thread-safe and never invokes, loads, downloads, or automatically selects a provider.
+- Concrete adapters remain optional and are responsible for implementing the existing OCR, document, generation, or multimodal protocols.
+
+### Registry usage
+
+    from selfmemo import ProviderCapability, ProviderDescriptor, ProviderRegistry
+
+    registry = ProviderRegistry()
+    descriptor = ProviderDescriptor(
+        provider_id="local.tesseract",
+        display_name="Tesseract OCR",
+        version="5",
+        capabilities=(
+            ProviderCapability(
+                "ocr.extract",
+                modalities=("image", "document"),
+                media_types=("image/png", "application/pdf"),
+            ),
+        ),
+    )
+    registry.register(descriptor, provider=my_ocr_adapter)
+    matches = registry.find("ocr.extract", media_type="image/png")
+
+my_ocr_adapter is an application-supplied implementation of OCRProvider; the core does not include Tesseract.
 
 ## Minimal usage
 
