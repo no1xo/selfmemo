@@ -227,7 +227,7 @@ class WeaviateVectorStore:
     def _transient(exc: Exception) -> bool:
         name = type(exc).__name__.lower()
         if any(token in name for token in (
-            "timeout", "connection", "unavailable", "grpc", "transport",
+            "timeout", "connection", "unavailable", "transport",
         )):
             return True
         status = getattr(exc, "status_code", None)
@@ -437,9 +437,16 @@ class WeaviateVectorStore:
             if space is not None:
                 names = [self._collection_name(space)]
             else:
-                listed = self._call(lambda: self.client.collections.list_all(simple=True))
+                listed = self._call(self.client.collections.list_all)
+                if isinstance(listed, dict):
+                    all_names = list(listed)
+                else:
+                    all_names = [
+                        item if isinstance(item, str) else getattr(item, "name", str(item))
+                        for item in listed
+                    ]
                 names = [
-                    name for name in listed
+                    name for name in all_names
                     if name.startswith(f"Selfmemo_{self.collection_prefix}_")
                 ]
             deleted = 0
