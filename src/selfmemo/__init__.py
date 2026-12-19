@@ -23,11 +23,12 @@ from .sql_pool import DBAPIConnectionPool
 from .qdrant_vector_store import QdrantVectorStore
 from .lancedb_vector_store import LanceDBVectorStore
 from .milvus_vector_store import MilvusVectorStore
+from .weaviate_vector_store import WeaviateVectorStore
 from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimodalProvider, FakeOCRProvider
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
-    "ArtifactSegment", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore", "MilvusVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
+    "ArtifactSegment", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore", "MilvusVectorStore", "WeaviateVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
     "ContextFormatter", "ContextPolicy", "ContextReport", "Chunk", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
     "EmbeddingProviderAdapter", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
