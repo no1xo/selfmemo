@@ -79,7 +79,7 @@ The fake OCR provider is for tests and examples only; it does not perform OCR.
 - ProviderCapability describes an operation, modalities, supported media types, and optional model identifiers.
 - ProviderDescriptor gives each adapter a stable provider ID, display name, version, and declared capabilities.
 - ProviderRegistry supports explicit registration, replacement, lookup, removal, and deterministic capability queries.
-- Capability discovery can filter by operation, media type, and model ID. Empty media/model constraints mean no advertised restriction, not guaranteed runtime compatibility.
+- Capability discovery can filter by operation, modality, media type, and model ID. Empty media/model constraints mean no advertised restriction, not guaranteed runtime compatibility.
 - The registry is thread-safe and never invokes, loads, downloads, or automatically selects a provider.
 - Concrete adapters remain optional and are responsible for implementing the existing OCR, document, generation, or multimodal protocols.
 
@@ -101,7 +101,7 @@ The fake OCR provider is for tests and examples only; it does not perform OCR.
         ),
     )
     registry.register(descriptor, provider=my_ocr_adapter)
-    matches = registry.find("ocr.extract", media_type="image/png")
+    matches = registry.find("ocr.extract", modality="image", media_type="image/png")
 
 my_ocr_adapter is an application-supplied implementation of OCRProvider; the core does not include Tesseract.
 
