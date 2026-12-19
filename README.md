@@ -420,3 +420,33 @@ The default FastEmbed model is
 FastEmbed as Apache-2.0. FastEmbed itself is Apache-2.0. This is a license
 selection policy, not a guarantee of legal suitability in every jurisdiction;
 review upstream license texts and notices for each release and distribution.
+
+
+## Phase 1.17 — Optional SQL backend adapters
+
+The core remains dependency-free. Optional DB-API 2.0 adapters are available for PostgreSQL (pg8000, BSD-3-Clause), MySQL (PyMySQL, MIT), and MariaDB (using its MySQL-compatible wire protocol through PyMySQL). Install only the required driver:
+
+- `pip install "selfmemo[sql-postgresql]"`
+- `pip install "selfmemo[sql-mysql]"`
+- `pip install "selfmemo[sql-all]"`
+
+The adapters implement the `StorageProvider` document and lexical-search contract. PostgreSQL, MySQL, and MariaDB use native idempotent document upsert syntax. Search is portable case-insensitive AND-term matching with literal wildcard escaping and deterministic match-count ranking; it is not equivalent to SQLite FTS5/BM25 ranking.
+
+```python
+from selfmemo import BackendDescriptor, BackendRegistry, PostgreSQLStore
+
+store = PostgreSQLStore.connect_postgresql(
+    host="db.example.net", port=5432, database="knowledge",
+    user="app", password=secret_from_environment, timeout_seconds=8,
+    # Supply verified TLS settings through connect_kwargs, e.g. ssl_context.
+)
+registry = BackendRegistry()
+registry.register(BackendDescriptor(
+    backend_id="sql-cloud-pg", kind="sql", backend_type="postgresql",
+    location="remote", role="primary",
+), store)
+```
+
+For MySQL or MariaDB, use `MySQLStore.connect_mysql(...)` or `MariaDBStore.connect_mysql(..., dialect="mariadb")`. TLS options are passed through driver `connect_kwargs`; credentials are never retained in backend descriptors. Connection establishment has bounded driver-level timeouts. Each adapter serializes access to one DB-API connection and closes it when requested; connection pooling and automatic retry are not claimed by this phase.
+
+**Consistency boundary:** these remote adapters implement document persistence and lexical retrieval, but do not yet implement the durable vector-sync outbox, active embedding-space inventory, or distributed transactions. For the existing crash-safe local-first vector workflow, keep `SQLiteStore` as the authoritative local corpus/outbox and register remote SQL stores as independent or replica backends until a later phase adds SQL-native outbox/reconciliation semantics. A SQL adapter must not be treated as a drop-in replacement for the full SQLite migration/audit contract.
