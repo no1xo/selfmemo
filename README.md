@@ -629,3 +629,50 @@ The local Lite backend is tested in CI; live self-hosted and Zilliz Cloud
 endpoints are not tested because they require separately provisioned services
 and credentials.
 
+
+
+### Optional Weaviate vector backend
+
+Install with `pip install "selfmemo[vector-weaviate]"`. The Weaviate Python
+v4 client is BSD-3-Clause and supports Python 3.10+. The adapter uses the
+standard Weaviate collection/object/search APIs; it does not depend on
+enterprise-only server features. Weaviate's open-source server code outside
+its separately licensed `wl` tree is BSD-3-Clause.
+
+`WeaviateVectorStore` supports:
+
+- Embedded Weaviate with a persistent local data directory.
+- A local self-hosted instance through HTTP and gRPC.
+- Remote self-hosted HTTP(S) endpoints.
+- Weaviate Cloud through HTTPS and API-key authentication.
+- A separate self-provided-vector collection for each complete
+  `EmbeddingSpace`, using cosine distance.
+- Deterministic UUIDs, retry-safe object replacement, stale-chunk cleanup,
+  vector search, and iterator-based full inventory for consistency audits.
+
+```python
+from selfmemo import WeaviateVectorStore
+
+# Embedded local database:
+vectors = WeaviateVectorStore.connect_embedded(
+    "~/.local/share/selfmemo/weaviate",
+    version="1.41.3",
+)
+
+# Existing local/self-hosted Weaviate server:
+# vectors = WeaviateVectorStore.connect_local(host="127.0.0.1")
+
+# Weaviate Cloud:
+# vectors = WeaviateVectorStore.connect_cloud(
+#     "cluster-name.weaviate.network", api_key=secret
+# )
+```
+
+The server integration suite runs against Weaviate 1.41.3 in CI. A live
+Weaviate Cloud test is not run because it requires a separately provisioned
+cluster and user credentials. Document-scoped replacement/deletion currently
+fails closed at 10,000 matching objects rather than silently truncating
+cleanup. Embedded Weaviate is documented as an experimental deployment
+option by upstream; use a managed or self-hosted server for production
+multi-process workloads.
+
