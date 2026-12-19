@@ -10,7 +10,7 @@ from .llama_cpp import LlamaCppGenerationProvider
 from .memory import MemoryEngine
 from .memory_store import SQLiteMemoryStore
 from .models import ConsistencyReport, Document, EmbeddingMigrationReport, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
-from .ports import EmbeddingProvider
+from .ports import EmbeddingProvider, VectorStore, VectorStoreInspection
 from .processing import DocumentProcessRequest, DocumentProcessor, OCRProvider, OCRRequest
 from .pipeline import MediaPipeline, MediaPipelineRequest
 from .providers import ProviderCapability, ProviderDescriptor, ProviderRegistration, ProviderRegistry
@@ -36,6 +36,6 @@ __all__ = [
     "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry", "Provenance",
     "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore",
     "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
-    "VectorRecord",
+    "VectorRecord", "VectorStore", "VectorStoreInspection",
 ]
 __version__ = "0.11.0"
