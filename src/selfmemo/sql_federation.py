@@ -177,6 +177,20 @@ class SQLBackendRouter:
         primary = self.registry.resolve("sql")
         return primary.provider.delete_document(document_id)
 
+    def __getattr__(self, name: str):
+        # Preserve optional SQL adapter capabilities such as durable outbox,
+        # embedding-space migration, and consistency inspection on the primary.
+        if name.startswith("_"):
+            raise AttributeError(name)
+        registry = self.__dict__.get("registry")
+        if registry is None:
+            raise AttributeError(name)
+        primary = registry.resolve("sql")
+        try:
+            return getattr(primary.provider, name)
+        except AttributeError:
+            raise AttributeError(name) from None
+
 
 class FederatedSQLSearch:
     """Parallel lexical search over independent SQL stores with N-way weighted RRF.
