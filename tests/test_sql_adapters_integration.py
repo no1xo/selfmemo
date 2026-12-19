@@ -4,7 +4,7 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from selfmemo import (Chunk, Document, EmbeddingSpace, MariaDBStore, MySQLStore, PostgreSQLStore, SQLLeaseCoordinator)
+from selfmemo import (BackendDescriptor, BackendRegistry, Chunk, Document, EmbeddingSpace, FederatedSQLSearch, MariaDBStore, MySQLStore, PostgreSQLStore, SQLLeaseCoordinator)
 
 
 ENABLED = os.environ.get("SELFMEMO_SQL_INTEGRATION") == "1"
@@ -94,6 +94,56 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
         finally:
             peer.close()
             store.close()
+
+    def test_federated_search_across_postgresql_mysql_and_mariadb(self):
+        stores = {
+            "postgres": PostgreSQLStore.connect_postgresql(
+                host="127.0.0.1", port=5432, database="selfmemo_test",
+                user="postgres", password="selfmemo-test-password", timeout_seconds=10,
+                connect_kwargs={"ssl_context": False},
+            ),
+            "mysql": MySQLStore.connect_mysql(
+                host="127.0.0.1", port=3306, database="selfmemo_test",
+                user="selfmemo", password="selfmemo-test-password", timeout_seconds=10,
+            ),
+            "mariadb": MariaDBStore.connect_mysql(
+                host="127.0.0.1", port=3307, database="selfmemo_test",
+                user="selfmemo", password="selfmemo-test-password", timeout_seconds=10,
+                dialect="mariadb",
+            ),
+        }
+        registry = BackendRegistry()
+        suffix = uuid.uuid4().hex
+        documents = {}
+        try:
+            for priority, (backend_id, store) in enumerate(stores.items(), start=1):
+                registry.register(
+                    BackendDescriptor(
+                        backend_id, "sql", backend_id, "remote",
+                        role="independent", priority=priority,
+                    ),
+                    store,
+                )
+                doc_id = "federated-" + backend_id + "-" + suffix
+                documents[backend_id] = doc_id
+                text = "federated lexical retrieval across SQL engines"
+                store.upsert_document(
+                    Document(doc_id, text, {"backend": backend_id}),
+                    [Chunk(doc_id + "-chunk", doc_id, text, 0)],
+                )
+            results, report = FederatedSQLSearch(registry).search_with_report(
+                "federated lexical", limit=10
+            )
+            self.assertEqual(set(report.successful_backends), set(stores))
+            self.assertFalse(report.partial)
+            self.assertEqual({item.document_id for item in results}, set(documents.values()))
+            self.assertEqual(len(results), 3)
+        finally:
+            for backend_id, store in stores.items():
+                doc_id = documents.get(backend_id)
+                if doc_id:
+                    store.delete_document(doc_id)
+                store.close()
 
     def test_postgresql_live_round_trip(self):
         store = PostgreSQLStore.connect_postgresql(
