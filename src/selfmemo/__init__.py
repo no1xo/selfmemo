@@ -18,11 +18,12 @@ from .providers import ProviderCapability, ProviderDescriptor, ProviderRegistrat
 from .rag import RAGEngine
 from .runtime import GenerationConfig, GenerationError, GenerationProvider, GenerationRequest, GenerationResponse, MultimodalProvider, MultimodalRequest, MultimodalResponse
 from .sqlite_store import SQLiteStore
+from .sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore
 from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimodalProvider, FakeOCRProvider
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
-    "ArtifactSegment", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
+    "ArtifactSegment", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
     "ContextFormatter", "ContextPolicy", "ContextReport", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
     "EmbeddingProviderAdapter", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
