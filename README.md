@@ -70,10 +70,12 @@ The old namespace remains available for rollback.
 `rollback_embedding_space(previous_provider)` verifies the previous namespace
 against the current local corpus before switching back. Do not delete the old
 namespace until the new space has been observed in production and rollback is
-no longer required. Search-quality comparison remains application/evaluation
-policy: successful structural migration does not imply equivalent retrieval
-quality, so benchmark both spaces on a representative relevance dataset before
-cutover.
+no longer required. Use `compare_embedding_spaces(dataset, source_provider, target_provider)`
+to benchmark both consistent namespaces against the same
+`EvaluationDataset`. It returns the existing precision@k, recall@k, MRR,
+nDCG@k, and latency reports. Structural consistency does not imply equivalent
+retrieval quality; review representative relevance judgments and latency
+before cutover.
 
 ```python
 plan = rag.migrate_embedding_space(target_provider)  # dry-run only
