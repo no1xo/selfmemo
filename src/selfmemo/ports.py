@@ -1,26 +1,33 @@
-"""Ports (interfaces) for replaceable storage and retrieval providers."""
+"""Ports (interfaces) for replaceable storage, embedding, and retrieval providers."""
 from __future__ import annotations
-
 from typing import Protocol, Sequence
-
-from .models import Chunk, Document, SearchResult
-
+from .models import Chunk, Document, EmbeddingSpace, SearchResult, VectorRecord
 
 class DocumentStore(Protocol):
     def upsert_document(self, document: Document, chunks: Sequence[Chunk]) -> None: ...
     def get_document(self, document_id: str) -> Document | None: ...
     def delete_document(self, document_id: str) -> bool: ...
 
-
 class RetrievalStore(Protocol):
     def search(self, query: str, *, limit: int = 5) -> list[SearchResult]: ...
 
-
 class StorageProvider(DocumentStore, RetrievalStore, Protocol):
-    """Provider implementing both document persistence and retrieval."""
+    """Provider implementing both document persistence and lexical retrieval."""
 
+class EmbeddingProvider(Protocol):
+    """Produces vectors in one explicitly identified embedding coordinate space."""
+    @property
+    def space(self) -> EmbeddingSpace: ...
+    def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]: ...
+
+class VectorStore(Protocol):
+    """Persists and searches vectors without depending on an embedding SDK."""
+    def upsert_vectors(self, records: Sequence[VectorRecord]) -> None: ...
+    def search_vectors(self, query_vector: Sequence[float], *, space: EmbeddingSpace,
+                       limit: int = 5) -> list[SearchResult]: ...
+    def delete_document(self, document_id: str, *,
+                        space: EmbeddingSpace | None = None) -> int: ...
 
 class RAGProvider(Protocol):
     """Adapter contract for LlamaIndex, Haystack, or another RAG framework."""
-
     def retrieve(self, query: str, *, limit: int = 5) -> Sequence[object]: ...
