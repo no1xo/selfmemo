@@ -1,6 +1,6 @@
 # selfmemo
 
-A local-first, provider-independent memory and RAG foundation.
+A local-first, provider-independent memory, RAG, context assembly, and multimodal foundation.
 
 ## Phase 1.1 — Lexical RAG foundation
 - Offline ingestion, deterministic chunking, SQLite FTS5 indexing, retrieval, and deletion.
@@ -37,30 +37,41 @@ SQLite exact cosine search is intended for small/local corpora; larger deploymen
 - Combines RAG and memory evidence through ContextCandidate; convenience constructors preserve document/chunk or memory provenance.
 - Deterministic ranking uses relevance, importance, confidence, optional recency, and source priorities. Recency uses only a caller-supplied reference time.
 - Normalized duplicate content is included once; tie-breaking is independent of input order.
-- ContextFormatter JSON-encodes evidence as data and labels it untrusted. Retrieved content is not promoted to executable instructions; applications must still enforce their system/developer prompt hierarchy.
+- ContextFormatter JSON-encodes evidence as data and labels it untrusted. Applications must still enforce their system/developer prompt hierarchy.
 - TokenBudget applies to the entire serialized context envelope. ContextAssembler accepts a TokenCounter adapter.
-- Default Utf8ByteCounter counts UTF-8 bytes as a conservative dependency-free budget unit, not exact tokens for a specific model. Supply the target tokenizer for model-specific accounting.
+- Default Utf8ByteCounter counts UTF-8 bytes, not exact tokens for a specific model. Supply the target tokenizer for model-specific accounting.
 - ContextReport returns selected candidates, exclusion reasons, final context, and measured count.
 
-Example:
+## Phase 1.6 — Multimodal core contracts
+- MediaReference preserves an opaque reference to the original source, with optional checksum, size, and metadata.
+- MediaMetadata represents known image, audio, video, and document properties without guessing missing values.
+- ExtractedArtifact separates OCR text, document parsing, ASR transcription, and vision/model interpretation.
+- ArtifactSegment can anchor text to page numbers, bounding boxes, coordinate spaces, and media timestamps.
+- Provenance records provider, operation, provider version, source media identity, timestamp, and parameters.
+- GenerationProvider, MultimodalProvider, OCRProvider, and DocumentProcessor are independent provider protocols.
+- Fake providers support deterministic tests and integration development without model or OCR dependencies.
+- No real OCR engine, ASR model, vision model, file decoder, or model runtime is installed by this phase.
 
-    from selfmemo import ContextAssembler, ContextCandidate, TokenBudget
-    candidates = [
-        ContextCandidate("chunk-1", "SQLite uses transactions.", "rag", relevance=0.9),
-        ContextCandidate("memory-1", "The project uses SQLite.", "memory", importance=0.8),
-    ]
-    report = ContextAssembler().assemble(candidates, TokenBudget(4096))
-    prompt_context = report.text
+The original media reference remains distinct from derived artifacts. OCR output is not treated as a vision model's interpretation; both can coexist and be traced to the same source. Coordinates are provider-defined and must declare their coordinate space (for example, pixels or normalized units).
 
-This phase does not call an LLM, infer new memories, or train model weights.
+## Minimal usage
+
+    from selfmemo import MediaReference, OCRRequest, FakeOCRProvider
+
+    image = MediaReference("img-1", "file:///data/page.png", "image/png")
+    result = FakeOCRProvider("recognized text").extract(OCRRequest(image, languages=("eng",)))
+    artifact = result.artifacts[0]
+    print(artifact.content, artifact.provenance.provider)
+
+The fake provider demonstrates the contract only; it does not perform OCR.
 
 ## Requirements
 - Python 3.10+
-- SQLite built with FTS5
+- SQLite built with FTS5 for the local stores
 - No runtime third-party dependencies
 
 ## Tests
     python -m unittest discover -s tests -v
 
 ## Extensions
-Implement StorageProvider, EmbeddingProvider, VectorStore, MemoryStore, RAGProvider, and TokenCounter for alternate backends. The core imports no external framework or model SDK.
+Implement StorageProvider, EmbeddingProvider, VectorStore, MemoryStore, RAGProvider, TokenCounter, GenerationProvider, MultimodalProvider, OCRProvider, and DocumentProcessor for alternate backends. Concrete engines belong in optional adapters, not in the core package.
