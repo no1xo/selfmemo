@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Sequence
 
 from .models import Chunk, Document, IngestReport, SearchResult
-from .ports import DocumentStore, RetrievalStore
+from .ports import StorageProvider
 
 
 class HybridStore:
@@ -14,11 +14,7 @@ class HybridStore:
     require strong cross-provider consistency must add an outbox/reconciliation worker.
     """
 
-    def __init__(
-        self,
-        local: DocumentStore & RetrievalStore,
-        remote: DocumentStore & RetrievalStore | None = None,
-    ) -> None:
+    def __init__(self, local: StorageProvider, remote: StorageProvider | None = None) -> None:
         self.local = local
         self.remote = remote
 
@@ -51,7 +47,6 @@ class HybridStore:
             remote_results = self.remote.search(query, limit=limit)
         except Exception:
             return local_results
-        # Stable deduplication: prefer the higher score for an identical chunk id.
         merged = {item.chunk_id: item for item in local_results}
         for item in remote_results:
             current = merged.get(item.chunk_id)
