@@ -1,17 +1,14 @@
 """Built-in RAG orchestration over pluggable stores."""
 from __future__ import annotations
 
-from typing import Sequence
-
 from .chunking import chunk_document
 from .external import normalize_external_results
 from .models import Document, IngestReport, SearchResult
-from .ports import RAGProvider
-from .sqlite_store import SQLiteStore
+from .ports import RAGProvider, StorageProvider
 
 
 class RAGEngine:
-    def __init__(self, store: SQLiteStore) -> None:
+    def __init__(self, store: StorageProvider) -> None:
         self.store = store
 
     def add_document(self, document: Document, *, chunk_size: int = 800, overlap: int = 120) -> IngestReport:
