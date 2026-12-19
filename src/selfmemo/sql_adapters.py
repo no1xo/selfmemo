@@ -182,18 +182,23 @@ class DBAPIStorageProvider:
         terms = [term for term in query.split() if term]
         if not terms:
             return []
-        clauses = " AND ".join("LOWER(text) LIKE LOWER(%s)" for _ in terms)
-        params = tuple("%" + term.replace("%", "\\%").replace("_", "\\_") + "%" for term in terms)
-        sql = ("SELECT id AS chunk_id, document_id, text, metadata_json FROM selfmemo_chunks "
-               f"WHERE {clauses} ORDER BY document_id, ordinal, id LIMIT %s")
+        clauses = " AND ".join("LOWER(text) LIKE LOWER(%s) ESCAPE '!' " for _ in terms)
+        patterns = tuple("%" + term.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%" for term in terms)
+        score_terms = " + ".join(
+            "CASE WHEN LOWER(text) LIKE LOWER(%s) ESCAPE '!' THEN 1 ELSE 0 END"
+            for _ in terms
+        )
+        sql = ("SELECT id AS chunk_id, document_id, text, metadata_json, "
+               f"({score_terms}) AS match_score FROM selfmemo_chunks "
+               f"WHERE {clauses} ORDER BY match_score DESC, document_id, ordinal, id LIMIT %s")
         with self._lock:
             self._ensure_open()
-            rows, _ = self._execute(sql, (*params, limit))
+            rows, _ = self._execute(sql, (*patterns, *patterns, limit))
         results = []
         for row in rows:
             results.append(SearchResult(
                 document_id=row["document_id"], chunk_id=row["chunk_id"],
-                text=row["text"], score=1.0 / (1 + len(terms)),
+                text=row["text"], score=float(row["match_score"]) / len(terms),
                 metadata=json.loads(row["metadata_json"]), source=f"{self.dialect}-like"))
         return results
 
