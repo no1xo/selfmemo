@@ -114,3 +114,42 @@ jobs:
           SELFMEMO_FASTEMBED_INTEGRATION: "1"
           FASTEMBED_CACHE_PATH: ${{ runner.temp }}/fastembed-cache
         run: python -m unittest discover -s tests -p 'test_fastembed_integration.py' -v
+
+  qdrant-live-integration:
+    runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:v1.20.4
+        ports:
+          - 6333:6333
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional Qdrant runtime
+        run: python -m pip install -e ".[vector-qdrant]"
+      - name: Audit installed Qdrant runtime licenses
+        run: |
+          python -m pip install pip-licenses
+          python scripts/check_runtime_licenses.py
+      - name: Wait for Qdrant server
+        run: |
+          python - <<'PY'
+          import socket
+          import time
+
+          deadline = time.monotonic() + 90
+          while time.monotonic() < deadline:
+              try:
+                  with socket.create_connection(("127.0.0.1", 6333), timeout=1):
+                      break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise SystemExit("Qdrant server did not become ready")
+          PY
+      - name: Run Qdrant local and server integration tests
+        env:
+          SELFMEMO_QDRANT_URL: http://127.0.0.1:6333
+        run: python -m unittest discover -s tests -p 'test_qdrant_vector_store.py' -v
