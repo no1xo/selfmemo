@@ -134,6 +134,13 @@ class SQLBackendRouter:
             try:
                 result = getattr(entry.provider, operation)(*args, **kwargs)
             except Exception as exc:
+                classifier = getattr(entry.provider, "_is_transient_error", None)
+                transient = (
+                    bool(classifier(exc)) if callable(classifier)
+                    else isinstance(exc, (ConnectionError, TimeoutError, OSError))
+                )
+                if not transient:
+                    raise
                 self._failure(backend_id)
                 failures.append(f"{backend_id}: {type(exc).__name__}: {exc}")
                 continue
@@ -151,6 +158,12 @@ class SQLBackendRouter:
         raise RuntimeError(f"no SQL backend available for {operation}: " + "; ".join(failures))
 
     def search(self, query: str, *, limit: int = 5) -> list[SearchResult]:
+        if not isinstance(query, str):
+            raise TypeError("query must be a string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if not query.split():
+            return []
         return self._read("search", query, limit=limit)
 
     def get_document(self, document_id: str) -> Document | None:
