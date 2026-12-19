@@ -185,3 +185,50 @@ jobs:
           python scripts/check_runtime_licenses.py
       - name: Run Milvus Lite integration tests
         run: python -m unittest discover -s tests -p 'test_milvus_vector_store.py' -v
+
+  weaviate-live-integration:
+    runs-on: ubuntu-latest
+    services:
+      weaviate:
+        image: cr.weaviate.io/semitechnologies/weaviate:1.41.3
+        ports:
+          - 8080:8080
+          - 50051:50051
+        env:
+          AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"
+          PERSISTENCE_DATA_PATH: "/var/lib/weaviate"
+          DEFAULT_VECTORIZER_MODULE: "none"
+          CLUSTER_HOSTNAME: "node1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional Weaviate client
+        run: python -m pip install -e ".[vector-weaviate]"
+      - name: Audit installed Weaviate runtime licenses
+        run: |
+          python -m pip install pip-licenses
+          python scripts/check_runtime_licenses.py
+      - name: Wait for Weaviate HTTP and gRPC endpoints
+        run: |
+          python - <<'PY'
+          import socket
+          import time
+
+          for port in (8080, 50051):
+              deadline = time.monotonic() + 120
+              while time.monotonic() < deadline:
+                  try:
+                      with socket.create_connection(("127.0.0.1", port), timeout=1):
+                          break
+                  except OSError:
+                      time.sleep(1)
+              else:
+                  raise SystemExit(f"Weaviate port {port} did not become ready")
+          PY
+      - name: Run Weaviate server integration tests
+        env:
+          SELFMEMO_WEAVIATE_URL: http://127.0.0.1:8080
+          SELFMEMO_WEAVIATE_GRPC_PORT: "50051"
+        run: python -m unittest discover -s tests -p 'test_weaviate_vector_store.py' -v
