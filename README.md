@@ -833,4 +833,31 @@ DBAPIStorageProvider now supports a durable SQL replication outbox. Primary docu
 
 Native lexical retrieval is exposed as search_native(). PostgreSQL uses to_tsvector('simple', ...), plainto_tsquery, ts_rank, and a GIN expression index. MySQL and MariaDB use a FULLTEXT index and MATCH(...) AGAINST(... IN NATURAL LANGUAGE MODE). Tokenization, stopwords, and minimum token lengths remain database-engine-specific. Use FederatedSQLSearch(search_method="search_native") to combine native rankings across independent SQL backends with weighted Reciprocal Rank Fusion; raw engine scores are not compared directly.
 
-The primary's replication outbox is durable, but replica delivery is asynchronous. Replica reads may remain stale until reconciliation succeeds. The coordinator does not claim exactly-once delivery, cross-database atomicity, or safe concurrent stale-writer fencing; applications should run one active reconciler per primary/replica set until a fenced target-apply protocol is configured.
+The primary's replication outbox is durable, but replica delivery is asynchronous. Replica reads may remain stale until reconciliation succeeds. Delivery is at-least-once, not exactly-once, and no cross-database transaction is claimed. Phase 1.22 adds database-backed worker leases and replica-side fencing for safe concurrent reconciliation.
+
+## Phase 1.22 — fenced SQL replication workers and lag observability
+
+SQLReplicationEngine now coordinates each reconciliation invocation with a unique worker owner and a per-primary/replica lease stored in the primary SQL database. Competing workers connected through separate SQL connections cannot simultaneously own the same target lease. The worker renews the lease before each item and stops processing when renewal fails.
+
+Before applying a batch, the worker advances a monotonically increasing fencing token on the replica. Each replica mutation then locks the corresponding fence row, checks the token, and applies the document upsert/delete in the same SQL transaction. A replica that has accepted a newer token rejects stale worker writes with StaleReplicationTokenError. This closes the stale-writer window after the newer token has been published to the replica; it does not make the lease database and replica database one atomic resource. If a former worker races before the new token is accepted by the replica, operations serialize according to the replica transaction lock.
+
+SQLReplicationEngine.status() reports per-replica pending count, failed count, maximum retry attempts, and oldest pending age (calculated from the database server clock). SQLReplicationReport.lease_skipped distinguishes work skipped because another worker owns the target lease from actual replication failures.
+
+```python
+from selfmemo import SQLReplicationEngine
+
+worker = SQLReplicationEngine(
+    registry,
+    primary_backend_id="primary-pg",
+    lease_ttl_seconds=30,
+)
+report = worker.reconcile_pending(limit=100)
+for target in worker.status():
+    print(target.target_backend_id, target.pending_count,
+          target.failed_count, target.oldest_pending_age_seconds)
+print("replicated:", report.replicated, "lease skipped:", report.lease_skipped)
+```
+
+Worker IDs are unique per reconciliation invocation by default, including concurrent calls made through one engine instance. Fencing state is persisted on each replica in selfmemo_replication_fences. A replica must remain paired with the same primary/replication-group identity; replacing or restoring a replica from an older database snapshot also restores its fence state and requires operational review before workers resume.
+
+The protocol provides per-target serialization and rejects stale tokens after fence advancement. It does not provide distributed consensus, exactly-once delivery, cross-database atomicity, automatic primary promotion, or zero-lag reads. Replication remains asynchronous and at-least-once; monitor lag and retry counts and alert on persistent failures.
