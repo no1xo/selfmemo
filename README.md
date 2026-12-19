@@ -50,6 +50,54 @@ implementations retain their existing behavior unless they implement the
 outbox methods. Reconciliation requires the same embedding-space identity
 (provider, model, version, dimensions) used when the intent was recorded.
 
+## Phase 1.16 — Multi-instance SQL and vector backend registry
+
+`BackendRegistry` stores multiple caller-created SQL (`StorageProvider`) and
+vector (`VectorStore`) adapter instances at the same time. Each registration
+has a stable ID, backend type, local/remote location, role, priority, optional
+namespace, and non-secret metadata. IDs are unique within a backend kind.
+
+Roles are explicit: `primary` is eligible for implicit default resolution,
+`replica` is not selected implicitly, and `independent` represents a separate
+dataset. If multiple primary backends share the best priority, resolution
+fails as ambiguous rather than guessing. Applications can always resolve a
+specific backend ID. No automatic failover or replication is performed.
+
+```python
+from selfmemo import BackendDescriptor, BackendRegistry, SQLiteStore
+
+registry = BackendRegistry()
+local_sql = SQLiteStore("./data/local.db")
+registry.register(
+    BackendDescriptor(
+        backend_id="sql-local",
+        kind="sql",
+        backend_type="sqlite",
+        location="local",
+        role="primary",
+        priority=10,
+    ),
+    local_sql,
+)
+
+primary_sql = registry.resolve("sql")
+all_sql_backends = registry.list(kind="sql")
+```
+
+The registry validates the required adapter methods and is thread-safe. It
+does not create connections, parse connection URLs, store credentials, or
+own provider lifecycles by default. Construct adapters with secrets supplied
+by the application or a dedicated secret manager, then register the adapter
+instance. `unregister(..., close=True)` explicitly requests adapter closure.
+
+**Scope boundary:** this phase establishes multi-instance registration and
+deterministic backend selection. Existing `RAGEngine` still receives one
+`StorageProvider` and one optional `VectorStore`; multi-backend query fan-out,
+replication, health checks, connection factories, and cross-backend RRF are
+not yet implemented. They are subsequent orchestration phases. SQL and
+vector backends are independent resources; this registry does not imply a
+distributed transaction across them.
+
 ## Phase 1.15 — Hybrid retrieval with weighted reciprocal-rank fusion
 
 `RAGEngine.search_hybrid()` combines the lexical `StorageProvider.search()`
