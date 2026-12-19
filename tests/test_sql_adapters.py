@@ -101,6 +101,17 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(callable(DBAPIStorageProvider.connect_postgresql))
         self.assertTrue(callable(DBAPIStorageProvider.connect_mysql))
 
+    def test_transient_error_classifier_is_narrow(self):
+        class OperationalError(Exception):
+            pass
+        class IntegrityError(Exception):
+            pass
+        self.assertTrue(DBAPIStorageProvider._is_transient_error(OperationalError("connection lost")))
+        self.assertFalse(DBAPIStorageProvider._is_transient_error(IntegrityError("duplicate key")))
+        class DatabaseError(Exception):
+            sqlstate = "08006"
+        self.assertTrue(DBAPIStorageProvider._is_transient_error(DatabaseError("connection failure")))
+
     def test_mysql_dialects_generate_native_upsert(self):
         mysql = object.__new__(MySQLStore)
         mysql.dialect = "mysql"
