@@ -95,6 +95,7 @@ class ProviderAdapterConcurrencyTests(unittest.TestCase):
             self.assertFalse(adapter.closed)
         finally:
             adapter.release_requests.set()
+            adapter.release_close.set()
             adapter.close()
 
     def test_concurrent_close_waits_for_calls_and_rejects_new_work(self):
