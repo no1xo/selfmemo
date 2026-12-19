@@ -25,6 +25,7 @@ class MediaReference:
     media_type: str
     checksum_sha256: str | None = None
     size_bytes: int | None = None
+    technical_metadata: MediaMetadata | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -39,6 +40,8 @@ class MediaReference:
             isinstance(self.size_bytes, bool) or not isinstance(self.size_bytes, int) or self.size_bytes < 0
         ):
             raise ValueError("size_bytes must be a non-negative integer")
+        if self.technical_metadata is not None and not isinstance(self.technical_metadata, MediaMetadata):
+            raise TypeError("technical_metadata must be MediaMetadata when supplied")
         object.__setattr__(self, "metadata", dict(self.metadata))
 
 
@@ -61,7 +64,8 @@ class MediaMetadata:
         ):
             raise ValueError("duration_ms must be a non-negative integer")
         if self.frame_rate is not None and (
-            isinstance(self.frame_rate, bool) or not math.isfinite(self.frame_rate) or self.frame_rate <= 0
+            isinstance(self.frame_rate, bool) or not isinstance(self.frame_rate, (int, float))
+            or not math.isfinite(self.frame_rate) or self.frame_rate <= 0
         ):
             raise ValueError("frame_rate must be finite and positive")
         if self.codec is not None:
