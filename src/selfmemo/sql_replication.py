@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import json
 import math
 from numbers import Real
 from typing import Sequence
@@ -43,6 +44,42 @@ class SQLReplicationReport:
     superseded: int
     failures: tuple[SQLReplicationFailure, ...]
     lease_skipped: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class SQLReplicaConsistencyStatus:
+    target_backend_id: str
+    checked_documents: int
+    missing_document_ids: tuple[str, ...]
+    orphan_document_ids: tuple[str, ...]
+    mismatched_document_ids: tuple[str, ...]
+    queued_upserts: int = 0
+    queued_deletes: int = 0
+
+    @property
+    def consistent(self) -> bool:
+        return not (
+            self.missing_document_ids or self.orphan_document_ids
+            or self.mismatched_document_ids
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SQLReplicaConsistencyReport:
+    targets: tuple[SQLReplicaConsistencyStatus, ...]
+    repair_requested: bool
+
+    @property
+    def consistent(self) -> bool:
+        return all(item.consistent for item in self.targets)
+
+    @property
+    def queued_upserts(self) -> int:
+        return sum(item.queued_upserts for item in self.targets)
+
+    @property
+    def queued_deletes(self) -> int:
+        return sum(item.queued_deletes for item in self.targets)
 
 
 class SQLReplicationEngine:
@@ -209,6 +246,117 @@ class SQLReplicationEngine:
         return SQLReplicationReport(
             len(pending), replicated, failed, superseded, tuple(failures), lease_skipped
         )
+
+    @staticmethod
+    def _document_inventory(provider):
+        for name in ("list_documents", "list_document_chunks"):
+            if not callable(getattr(provider, name, None)):
+                raise TypeError(f"SQL backend does not support {name}")
+        documents = provider.list_documents()
+        chunks = provider.list_document_chunks()
+        if not isinstance(documents, (list, tuple)) or not isinstance(chunks, (list, tuple)):
+            raise TypeError("SQL inventory methods must return lists or tuples")
+        document_map = {}
+        for document in documents:
+            if not isinstance(document, Document):
+                raise TypeError("list_documents must return Document instances")
+            if document.id in document_map:
+                raise ValueError(f"SQL inventory contains duplicate document ID {document.id!r}")
+            document_map[document.id] = document
+        chunk_map = {document_id: [] for document_id in document_map}
+        for chunk in chunks:
+            if not isinstance(chunk, Chunk):
+                raise TypeError("list_document_chunks must return Chunk instances")
+            chunk_map.setdefault(chunk.document_id, []).append(chunk)
+        return document_map, chunk_map
+
+    @staticmethod
+    def _document_fingerprint(document, chunks) -> str:
+        value = {
+            "document": {
+                "id": document.id,
+                "text": document.text,
+                "metadata": document.metadata,
+            },
+            "chunks": [
+                {
+                    "id": item.id,
+                    "document_id": item.document_id,
+                    "text": item.text,
+                    "ordinal": item.ordinal,
+                    "metadata": item.metadata,
+                }
+                for item in sorted(chunks, key=lambda chunk: (chunk.ordinal, chunk.id))
+            ],
+        }
+        return json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            allow_nan=False,
+        )
+
+    def audit_replica_consistency(
+        self, *, target_backend_ids: Sequence[str] | None = None, repair: bool = False,
+    ) -> SQLReplicaConsistencyReport:
+        """Compare complete primary/replica document inventories.
+
+        Dry-run is the default. With repair=True, discrepancies are converted
+        into durable primary outbox intents; this method never writes directly
+        to a replica or claims the repair is complete. Run reconcile_pending()
+        afterwards, then audit again to verify convergence.
+        """
+        if type(repair) is not bool:
+            raise TypeError("repair must be a boolean")
+        targets = self._targets(target_backend_ids)
+        primary_docs, primary_chunks = self._document_inventory(self.primary)
+        primary_fingerprints = {
+            document_id: self._document_fingerprint(
+                document, primary_chunks.get(document_id, ())
+            )
+            for document_id, document in primary_docs.items()
+        }
+        statuses = []
+        for target_id in targets:
+            target = self.registry.require("sql", target_id)
+            replica_docs, replica_chunks = self._document_inventory(target.provider)
+            replica_fingerprints = {
+                document_id: self._document_fingerprint(
+                    document, replica_chunks.get(document_id, ())
+                )
+                for document_id, document in replica_docs.items()
+            }
+            primary_ids = set(primary_docs)
+            replica_ids = set(replica_docs)
+            missing = tuple(sorted(primary_ids - replica_ids))
+            orphaned = tuple(sorted(replica_ids - primary_ids))
+            mismatched = tuple(sorted(
+                document_id for document_id in primary_ids & replica_ids
+                if primary_fingerprints[document_id] != replica_fingerprints[document_id]
+            ))
+            discrepancies = tuple(sorted(set(missing) | set(orphaned) | set(mismatched)))
+            queued_upserts = queued_deletes = 0
+            if repair:
+                for document_id in discrepancies:
+                    if document_id in primary_docs:
+                        self.primary.upsert_document_with_replication_outbox(
+                            primary_docs[document_id], primary_chunks.get(document_id, ()),
+                            [target_id],
+                        )
+                        queued_upserts += 1
+                    else:
+                        self.primary.delete_document_with_replication_outbox(
+                            document_id, [target_id]
+                        )
+                        queued_deletes += 1
+            statuses.append(SQLReplicaConsistencyStatus(
+                target_backend_id=target_id,
+                checked_documents=len(primary_ids | replica_ids),
+                missing_document_ids=missing,
+                orphan_document_ids=orphaned,
+                mismatched_document_ids=mismatched,
+                queued_upserts=queued_upserts,
+                queued_deletes=queued_deletes,
+            ))
+        return SQLReplicaConsistencyReport(tuple(statuses), repair)
 
     def status(self) -> tuple[SQLReplicationTargetStatus, ...]:
         rows = self.primary.replication_status()
