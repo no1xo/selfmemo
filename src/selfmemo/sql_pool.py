@@ -1,0 +1,139 @@
+"""Bounded, thread-safe DB-API connection pool with explicit lease ownership."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from threading import Condition
+from time import monotonic
+from typing import Any, Callable, Iterator
+
+
+class DBAPIConnectionPool:
+    """Small bounded pool for synchronous DB-API connections.
+
+    The pool never retries SQL statements. A connection is discarded when a
+    leased operation raises, because transaction/connection state may be
+    uncertain. Credentials and driver-specific TLS settings stay in the
+    caller-supplied connection factory.
+    """
+
+    def __init__(
+        self,
+        connection_factory: Callable[[], Any],
+        *,
+        max_size: int = 5,
+        acquire_timeout: float = 10.0,
+    ) -> None:
+        if not callable(connection_factory):
+            raise TypeError("connection_factory must be callable")
+        if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size <= 0:
+            raise ValueError("max_size must be a positive integer")
+        if (isinstance(acquire_timeout, bool) or not isinstance(acquire_timeout, (int, float))
+                or acquire_timeout <= 0):
+            raise ValueError("acquire_timeout must be positive")
+        self._factory = connection_factory
+        self.max_size = max_size
+        self.acquire_timeout = float(acquire_timeout)
+        self._condition = Condition()
+        self._idle: list[Any] = []
+        self._created = 0
+        self._leased: set[int] = set()
+        self._closed = False
+
+    def _acquire(self) -> Any:
+        deadline = monotonic() + self.acquire_timeout
+        while True:
+            create = False
+            with self._condition:
+                if self._closed:
+                    raise RuntimeError("connection pool is closed")
+                if self._idle:
+                    connection = self._idle.pop()
+                    self._leased.add(id(connection))
+                    return connection
+                if self._created < self.max_size:
+                    self._created += 1
+                    create = True
+                else:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("timed out waiting for a SQL connection")
+                    self._condition.wait(remaining)
+            if create:
+                try:
+                    connection = self._factory()
+                    if connection is None or not callable(getattr(connection, "cursor", None)):
+                        raise TypeError("connection factory returned an invalid DB-API connection")
+                except BaseException:
+                    with self._condition:
+                        self._created -= 1
+                        self._condition.notify()
+                    raise
+                with self._condition:
+                    if self._closed:
+                        try:
+                            connection.close()
+                        finally:
+                            self._created -= 1
+                            self._condition.notify_all()
+                        raise RuntimeError("connection pool is closed")
+                    self._leased.add(id(connection))
+                    return connection
+
+    def _release(self, connection: Any, *, discard: bool) -> None:
+        close_connection = False
+        with self._condition:
+            self._leased.discard(id(connection))
+            if discard or self._closed:
+                self._created -= 1
+                close_connection = True
+            else:
+                self._idle.append(connection)
+            self._condition.notify()
+        if close_connection:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+    @contextmanager
+    def connection(self) -> Iterator[Any]:
+        connection = self._acquire()
+        discard = False
+        try:
+            yield connection
+        except BaseException:
+            discard = True
+            raise
+        finally:
+            self._release(connection, discard=discard)
+
+    def close(self) -> None:
+        with self._condition:
+            if self._closed:
+                return
+            self._closed = True
+            idle, self._idle = self._idle, []
+            self._created -= len(idle)
+            self._condition.notify_all()
+        for connection in idle:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+    @property
+    def stats(self) -> dict[str, int | bool]:
+        with self._condition:
+            return {
+                "max_size": self.max_size,
+                "created": self._created,
+                "idle": len(self._idle),
+                "leased": len(self._leased),
+                "closed": self._closed,
+            }
+
+    def __enter__(self) -> "DBAPIConnectionPool":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
