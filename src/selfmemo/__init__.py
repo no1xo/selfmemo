@@ -7,6 +7,7 @@ from .memory_store import SQLiteMemoryStore
 from .models import Document, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
 from .processing import DocumentProcessRequest, DocumentProcessor, OCRProvider, OCRRequest
 from .pipeline import MediaPipeline, MediaPipelineRequest
+from .providers import ProviderCapability, ProviderDescriptor, ProviderRegistration, ProviderRegistry
 from .rag import RAGEngine
 from .runtime import GenerationConfig, GenerationError, GenerationProvider, GenerationRequest, GenerationResponse, MultimodalProvider, MultimodalRequest, MultimodalResponse
 from .sqlite_store import SQLiteStore
@@ -22,8 +23,9 @@ __all__ = [
     "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
     "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "MemoryEngine", "MemoryRecall", "MemoryRecord",
     "MultimodalProvider", "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRRequest",
-    "ProcessingResult", "Provenance", "QueryEvaluation", "RAGEngine", "RetrievalEvaluator",
+    "ProcessingResult", "ProviderCapability", "ProviderDescriptor", "ProviderRegistration",
+    "ProviderRegistry", "Provenance", "QueryEvaluation", "RAGEngine", "RetrievalEvaluator",
     "SQLiteMemoryStore", "SQLiteStore", "SQLiteVectorStore", "SearchResult", "TokenBudget",
     "TokenCounter", "Utf8ByteCounter", "VectorRecord",
 ]
-__version__ = "0.7.0"
+__version__ = "0.8.0"
