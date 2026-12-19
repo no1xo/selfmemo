@@ -135,11 +135,11 @@ class BackendRegistry:
     def unregister(self, kind: str, backend_id: str, *, close: bool = False) -> bool:
         if type(close) is not bool:
             raise TypeError("close must be a boolean")
-        registration = self.get(kind, backend_id)
-        if registration is None:
-            return False
+        if kind not in _KINDS:
+            raise ValueError("kind must be 'sql' or 'vector'")
+        identifier = _validate_identifier(backend_id, "backend_id")
         with self._lock:
-            removed = self._registrations.pop((kind, registration.descriptor.backend_id), None)
+            removed = self._registrations.pop((kind, identifier), None)
         if removed is None:
             return False
         if close:
