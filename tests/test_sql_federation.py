@@ -196,7 +196,8 @@ class SQLLeaseCoordinatorTests(unittest.TestCase):
         self.assertIsInstance(lease, SQLLease)
         self.assertIsNone(second.acquire("rag-reconcile", ttl_seconds=15))
         self.assertTrue(first.renew(lease, ttl_seconds=15))
-        self.assertFalse(second.release(lease))
+        with self.assertRaisesRegex(ValueError, "belong"):
+            second.release(lease)
         self.assertTrue(first.release(lease))
         next_lease = second.acquire("rag-reconcile", ttl_seconds=15)
         self.assertGreater(next_lease.fencing_token, lease.fencing_token)
