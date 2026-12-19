@@ -1,19 +1,28 @@
-"""Local-first, provider-independent memory, RAG, and context assembly primitives."""
+"""Local-first, provider-independent memory, RAG, context, and multimodal contracts."""
 from .context import ContextAssembler, ContextCandidate, ContextFormatter, ContextPolicy, ContextReport, TokenBudget, TokenCounter, Utf8ByteCounter
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
+from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
 from .memory import MemoryEngine
 from .memory_store import SQLiteMemoryStore
 from .models import Document, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
+from .processing import DocumentProcessRequest, DocumentProcessor, OCRProvider, OCRRequest
 from .rag import RAGEngine
+from .runtime import GenerationConfig, GenerationError, GenerationProvider, GenerationRequest, GenerationResponse, MultimodalProvider, MultimodalRequest, MultimodalResponse
 from .sqlite_store import SQLiteStore
+from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimodalProvider, FakeOCRProvider
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
-    "BenchmarkRunner", "ContextAssembler", "ContextCandidate", "ContextFormatter",
-    "ContextPolicy", "ContextReport", "Document", "EmbeddingSpace", "EvaluationDataset",
-    "EvaluationMetrics", "EvaluationQuery", "EvaluationReport", "MemoryEngine",
-    "MemoryRecall", "MemoryRecord", "QueryEvaluation", "RAGEngine",
-    "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore", "SQLiteVectorStore",
-    "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter", "VectorRecord",
+    "ArtifactSegment", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
+    "ContextFormatter", "ContextPolicy", "ContextReport", "Document", "DocumentProcessRequest",
+    "DocumentProcessor", "EmbeddingSpace", "EvaluationDataset", "EvaluationMetrics",
+    "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
+    "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
+    "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
+    "MediaMetadata", "MediaReference", "MemoryEngine", "MemoryRecall", "MemoryRecord",
+    "MultimodalProvider", "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRRequest",
+    "ProcessingResult", "Provenance", "QueryEvaluation", "RAGEngine", "RetrievalEvaluator",
+    "SQLiteMemoryStore", "SQLiteStore", "SQLiteVectorStore", "SearchResult", "TokenBudget",
+    "TokenCounter", "Utf8ByteCounter", "VectorRecord",
 ]
-__version__ = "0.5.0"
+__version__ = "0.6.0"
