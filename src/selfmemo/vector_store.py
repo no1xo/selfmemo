@@ -1,0 +1,99 @@
+"""Dependency-free SQLite vector persistence and cosine-similarity retrieval."""
+from __future__ import annotations
+import json
+import math
+import sqlite3
+from pathlib import Path
+from typing import Sequence
+from .models import EmbeddingSpace, SearchResult, VectorRecord
+
+def _validated_vector(values: Sequence[float], dimensions: int) -> tuple[float, ...]:
+    vector = tuple(float(value) for value in values)
+    if len(vector) != dimensions: raise ValueError("vector length does not match embedding space dimensions")
+    if not all(math.isfinite(value) for value in vector): raise ValueError("vector values must be finite numbers")
+    if not any(value != 0.0 for value in vector): raise ValueError("zero vectors cannot be searched or indexed")
+    return vector
+
+def _cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
+    dot = sum(a * b for a, b in zip(left, right))
+    left_norm = math.sqrt(sum(value * value for value in left))
+    right_norm = math.sqrt(sum(value * value for value in right))
+    if left_norm == 0.0 or right_norm == 0.0: raise ValueError("cosine similarity is undefined for zero vectors")
+    return dot / (left_norm * right_norm)
+
+class SQLiteVectorStore:
+    """Local reference VectorStore; vectors are isolated by full embedding-space identity."""
+    def __init__(self, database: str | Path = ":memory:") -> None:
+        self.database = str(database)
+        if self.database != ":memory:":
+            Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+        self._connection = sqlite3.connect(self.database)
+        self._connection.row_factory = sqlite3.Row
+        self._initialize()
+
+    def _initialize(self) -> None:
+        with self._connection:
+            self._connection.execute("""
+                CREATE TABLE IF NOT EXISTS vectors (
+                    document_id TEXT NOT NULL, chunk_id TEXT NOT NULL,
+                    provider TEXT NOT NULL, model TEXT NOT NULL, version TEXT NOT NULL,
+                    dimensions INTEGER NOT NULL, vector_json TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    PRIMARY KEY (chunk_id, provider, model, version, dimensions)
+                )
+            """)
+            self._connection.execute("""
+                CREATE INDEX IF NOT EXISTS idx_vectors_space
+                ON vectors(provider, model, version, dimensions)
+            """)
+            self._connection.execute("CREATE INDEX IF NOT EXISTS idx_vectors_document ON vectors(document_id)")
+
+    def upsert_vectors(self, records: Sequence[VectorRecord]) -> None:
+        prepared = []
+        for record in records:
+            values = _validated_vector(record.values, record.space.dimensions)
+            prepared.append((record.document_id, record.chunk_id, record.space.provider,
+                record.space.model, record.space.version, record.space.dimensions,
+                json.dumps(values), json.dumps(record.metadata, ensure_ascii=False)))
+        with self._connection:
+            self._connection.executemany("""
+                INSERT INTO vectors(document_id, chunk_id, provider, model, version,
+                                    dimensions, vector_json, metadata_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(chunk_id, provider, model, version, dimensions)
+                DO UPDATE SET document_id=excluded.document_id,
+                              vector_json=excluded.vector_json,
+                              metadata_json=excluded.metadata_json
+            """, prepared)
+
+    def search_vectors(self, query_vector: Sequence[float], *, space: EmbeddingSpace,
+                       limit: int = 5) -> list[SearchResult]:
+        if limit <= 0: raise ValueError("limit must be positive")
+        query = _validated_vector(query_vector, space.dimensions)
+        rows = self._connection.execute("""
+            SELECT document_id, chunk_id, vector_json, metadata_json FROM vectors
+            WHERE provider=? AND model=? AND version=? AND dimensions=?
+        """, (space.provider, space.model, space.version, space.dimensions)).fetchall()
+        ranked = []
+        for row in rows:
+            score = _cosine_similarity(query, json.loads(row["vector_json"]))
+            ranked.append((score, row))
+        ranked.sort(key=lambda item: (-item[0], item[1]["chunk_id"]))
+        return [SearchResult(document_id=row["document_id"], chunk_id=row["chunk_id"],
+            text="", score=score, metadata=json.loads(row["metadata_json"]),
+            source="sqlite-vector") for score, row in ranked[:limit]]
+
+    def delete_document(self, document_id: str, *, space: EmbeddingSpace | None = None) -> int:
+        with self._connection:
+            if space is None:
+                cursor = self._connection.execute("DELETE FROM vectors WHERE document_id=?", (document_id,))
+            else:
+                cursor = self._connection.execute("""
+                    DELETE FROM vectors WHERE document_id=? AND provider=? AND model=?
+                    AND version=? AND dimensions=?
+                """, (document_id, space.provider, space.model, space.version, space.dimensions))
+            return cursor.rowcount
+
+    def close(self) -> None: self._connection.close()
+    def __enter__(self) -> "SQLiteVectorStore": return self
+    def __exit__(self, *_: object) -> None: self.close()
