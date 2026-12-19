@@ -1,4 +1,4 @@
-"""Transactional local document store and lexical retriever using SQLite FTS5."""
+"""Transactional local document store, lexical retrieval, and durable vector-sync outbox."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 from typing import Sequence
 
-from .models import Chunk, Document, SearchResult
+from .models import Chunk, Document, EmbeddingSpace, SearchResult
 
 
 class SQLiteStore:
@@ -41,27 +41,141 @@ class SQLiteStore:
                 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts
                 USING fts5(chunk_id UNINDEXED, document_id UNINDEXED, text, tokenize='unicode61')
             """)
+            self._connection.execute("""
+                CREATE TABLE IF NOT EXISTS vector_sync_outbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    document_id TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    dimensions INTEGER NOT NULL,
+                    operation TEXT NOT NULL CHECK(operation IN ('upsert', 'delete')),
+                    payload_json TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(document_id, provider, model, version, dimensions)
+                )
+            """)
+            self._connection.execute("""
+                CREATE INDEX IF NOT EXISTS idx_vector_sync_outbox_pending
+                ON vector_sync_outbox(updated_at, id)
+            """)
+
+    def _write_document(self, document: Document, chunks: Sequence[Chunk]) -> None:
+        self._connection.execute(
+            "INSERT INTO documents(id, text, metadata_json) VALUES (?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET text=excluded.text, metadata_json=excluded.metadata_json",
+            (document.id, document.text, json.dumps(document.metadata, ensure_ascii=False)),
+        )
+        self._connection.execute("DELETE FROM chunks_fts WHERE document_id = ?", (document.id,))
+        self._connection.execute("DELETE FROM chunks WHERE document_id = ?", (document.id,))
+        for chunk in chunks:
+            self._connection.execute(
+                "INSERT INTO chunks(id, document_id, text, ordinal, metadata_json) VALUES (?, ?, ?, ?, ?)",
+                (chunk.id, chunk.document_id, chunk.text, chunk.ordinal,
+                 json.dumps(chunk.metadata, ensure_ascii=False)),
+            )
+            self._connection.execute(
+                "INSERT INTO chunks_fts(chunk_id, document_id, text) VALUES (?, ?, ?)",
+                (chunk.id, chunk.document_id, chunk.text),
+            )
 
     def upsert_document(self, document: Document, chunks: Sequence[Chunk]) -> None:
         """Replace a document and all its chunks atomically."""
         with self._connection:
-            self._connection.execute(
-                "INSERT INTO documents(id, text, metadata_json) VALUES (?, ?, ?) "
-                "ON CONFLICT(id) DO UPDATE SET text=excluded.text, metadata_json=excluded.metadata_json",
-                (document.id, document.text, json.dumps(document.metadata, ensure_ascii=False)),
+            self._write_document(document, chunks)
+
+    def _enqueue_vector_sync(
+        self, operation: str, document_id: str, space: EmbeddingSpace,
+        payload: dict[str, object],
+    ) -> tuple[int, int]:
+        if operation not in {"upsert", "delete"}:
+            raise ValueError("outbox operation must be 'upsert' or 'delete'")
+        encoded = json.dumps(payload, ensure_ascii=False)
+        self._connection.execute("""
+            INSERT INTO vector_sync_outbox(
+                document_id, provider, model, version, dimensions, operation, payload_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(document_id, provider, model, version, dimensions) DO UPDATE SET
+                operation=excluded.operation,
+                payload_json=excluded.payload_json,
+                revision=vector_sync_outbox.revision + 1,
+                attempts=0,
+                last_error=NULL,
+                updated_at=CURRENT_TIMESTAMP
+        """, (document_id, space.provider, space.model, space.version,
+              space.dimensions, operation, encoded))
+        row = self._connection.execute("""
+            SELECT id, revision FROM vector_sync_outbox
+            WHERE document_id=? AND provider=? AND model=? AND version=? AND dimensions=?
+        """, (document_id, space.provider, space.model, space.version, space.dimensions)).fetchone()
+        return int(row["id"]), int(row["revision"])
+
+    def upsert_document_with_outbox(
+        self, document: Document, chunks: Sequence[Chunk], space: EmbeddingSpace
+    ) -> tuple[int, int]:
+        """Commit local content and its vector-sync intent in one SQLite transaction."""
+        payload = {"chunks": [
+            {"id": chunk.id, "document_id": chunk.document_id, "text": chunk.text,
+             "ordinal": chunk.ordinal, "metadata": chunk.metadata}
+            for chunk in chunks
+        ]}
+        with self._connection:
+            self._write_document(document, chunks)
+            return self._enqueue_vector_sync("upsert", document.id, space, payload)
+
+    def delete_document_with_outbox(
+        self, document_id: str, space: EmbeddingSpace
+    ) -> tuple[bool, int, int]:
+        """Commit local deletion and its vector tombstone atomically."""
+        with self._connection:
+            self._connection.execute("DELETE FROM chunks_fts WHERE document_id = ?", (document_id,))
+            cursor = self._connection.execute("DELETE FROM documents WHERE id = ?", (document_id,))
+            item_id, revision = self._enqueue_vector_sync("delete", document_id, space, {})
+            return cursor.rowcount > 0, item_id, revision
+
+    def pending_vector_sync(self, *, limit: int = 100) -> list[dict[str, object]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        rows = self._connection.execute("""
+            SELECT id, document_id, provider, model, version, dimensions,
+                   operation, payload_json, revision, attempts, last_error
+            FROM vector_sync_outbox ORDER BY updated_at, id LIMIT ?
+        """, (limit,)).fetchall()
+        return [{
+            "id": int(row["id"]), "document_id": row["document_id"],
+            "space": EmbeddingSpace(row["provider"], row["model"], row["version"], row["dimensions"]),
+            "operation": row["operation"], "payload": json.loads(row["payload_json"]),
+            "revision": int(row["revision"]), "attempts": int(row["attempts"]),
+            "last_error": row["last_error"],
+        } for row in rows]
+
+    def complete_vector_sync(self, item_id: int, revision: int) -> bool:
+        """Acknowledge only the exact outbox revision that was processed."""
+        with self._connection:
+            cursor = self._connection.execute(
+                "DELETE FROM vector_sync_outbox WHERE id=? AND revision=?", (item_id, revision)
             )
-            self._connection.execute("DELETE FROM chunks_fts WHERE document_id = ?", (document.id,))
-            self._connection.execute("DELETE FROM chunks WHERE document_id = ?", (document.id,))
-            for chunk in chunks:
-                self._connection.execute(
-                    "INSERT INTO chunks(id, document_id, text, ordinal, metadata_json) VALUES (?, ?, ?, ?, ?)",
-                    (chunk.id, chunk.document_id, chunk.text, chunk.ordinal,
-                     json.dumps(chunk.metadata, ensure_ascii=False)),
-                )
-                self._connection.execute(
-                    "INSERT INTO chunks_fts(chunk_id, document_id, text) VALUES (?, ?, ?)",
-                    (chunk.id, chunk.document_id, chunk.text),
-                )
+            return cursor.rowcount == 1
+
+    def fail_vector_sync(self, item_id: int, revision: int, error: str) -> bool:
+        with self._connection:
+            cursor = self._connection.execute("""
+                UPDATE vector_sync_outbox
+                SET attempts=attempts+1, last_error=?, updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND revision=?
+            """, (str(error), item_id, revision))
+            return cursor.rowcount == 1
+
+    def vector_sync_status(self) -> dict[str, int]:
+        row = self._connection.execute("""
+            SELECT COUNT(*) AS pending, COALESCE(SUM(attempts), 0) AS attempts
+            FROM vector_sync_outbox
+        """).fetchone()
+        return {"pending": int(row["pending"]), "attempts": int(row["attempts"])}
 
     def get_document(self, document_id: str) -> Document | None:
         row = self._connection.execute(
@@ -83,7 +197,6 @@ class SQLiteStore:
         terms = [term for term in query.split() if term]
         if not terms:
             return []
-        # Quote each token so user text is treated as FTS input, not query syntax.
         match_expression = " AND ".join('"' + term.replace('"', '""') + '"' for term in terms)
         rows = self._connection.execute("""
             SELECT f.chunk_id, f.document_id, f.text,
@@ -96,12 +209,9 @@ class SQLiteStore:
         """, (match_expression, limit)).fetchall()
         return [
             SearchResult(
-                document_id=row["document_id"],
-                chunk_id=row["chunk_id"],
-                text=row["text"],
-                score=float(-row["rank"]),
-                metadata=json.loads(row["metadata_json"]),
-                source="sqlite-fts5",
+                document_id=row["document_id"], chunk_id=row["chunk_id"],
+                text=row["text"], score=float(-row["rank"]),
+                metadata=json.loads(row["metadata_json"]), source="sqlite-fts5",
             )
             for row in rows
         ]
