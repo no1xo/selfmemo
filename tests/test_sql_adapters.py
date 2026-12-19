@@ -52,7 +52,7 @@ class SQLiteDBAPIConnection:
 class SQLAdapterTests(unittest.TestCase):
     def setUp(self):
         self.connection = SQLiteDBAPIConnection()
-        self.store = PostgreSQLStore(self.connection)
+        self.store = PostgreSQLStore(self.connection, enable_native_fts=False)
 
     def tearDown(self):
         self.store.close()
