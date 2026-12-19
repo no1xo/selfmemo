@@ -207,7 +207,10 @@ class FederatedSQLSearch:
         rrf_k: int = 60,
         max_workers: int = 8,
         backend_weights: Mapping[str, float] | None = None,
+        search_method: str = "search",
     ) -> None:
+        if search_method not in {"search", "search_native"}:
+            raise ValueError("search_method must be 'search' or 'search_native'")
         if not isinstance(registry, BackendRegistry):
             raise TypeError("registry must be a BackendRegistry")
         if isinstance(rrf_k, bool) or not isinstance(rrf_k, int) or rrf_k < 1:
@@ -242,6 +245,7 @@ class FederatedSQLSearch:
         self.rrf_k = rrf_k
         self.max_workers = max_workers
         self.backend_weights = weights
+        self.search_method = search_method
         self._last_report: FederatedSQLSearchReport | None = None
         self._report_lock = RLock()
 
@@ -270,7 +274,7 @@ class FederatedSQLSearch:
         failures: list[SQLQueryFailure] = []
         with ThreadPoolExecutor(max_workers=min(self.max_workers, len(entries))) as executor:
             futures = {
-                executor.submit(provider.search, query, limit=candidate_limit): backend_id
+                executor.submit(getattr(provider, self.search_method), query, limit=candidate_limit): backend_id
                 for backend_id, provider in entries
             }
             for future in as_completed(futures):
