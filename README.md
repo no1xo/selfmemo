@@ -794,11 +794,11 @@ results, report = search.search_with_report(
 ### SQL primary/replica routing
 
 `SQLBackendRouter` reads from the unique highest-priority primary first and
-falls back to registered replicas on read failures. Its circuit breaker has a
+falls back to registered replicas on classified transient read failures. Its circuit breaker has a
 configurable failure threshold and cooldown with a single half-open probe.
 `health()` exposes the in-process breaker state.
 
-Mutations always target the configured primary. A replica fallback may return
+Mutations always target the configured primary. Optional adapter capabilities (including the durable vector outbox and embedding-space inspection) are delegated to that primary. A replica fallback may return
 stale data; the router does not claim synchronous replication, automatic
 promotion, or write failover. Breaker state is process-local.
 
