@@ -53,6 +53,9 @@ class FakeSQLStore:
         self.deletes.append(document_id)
         return True
 
+    def vector_sync_status(self):
+        return {"pending": 3, "attempts": 1}
+
 
 class FederatedSQLSearchTests(unittest.TestCase):
     def setUp(self):
@@ -167,6 +170,10 @@ class SQLBackendRouterTests(unittest.TestCase):
             router.search("query", limit=True)
         self.assertEqual(self.primary.search_calls, 0)
         self.assertEqual(self.replica.search_calls, 0)
+
+    def test_optional_sql_capabilities_delegate_to_primary(self):
+        router = SQLBackendRouter(self.registry)
+        self.assertEqual(router.vector_sync_status(), {"pending": 3, "attempts": 1})
 
     def test_circuit_breaker_cooldown_and_half_open_probe(self):
         now = [50.0]
