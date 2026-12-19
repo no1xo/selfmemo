@@ -247,10 +247,10 @@ class DBAPIStorageProvider:
                     target_backend_id VARCHAR(255) NOT NULL,
                     document_id VARCHAR(255) NOT NULL,
                     operation VARCHAR(16) NOT NULL,
-                    payload_json TEXT NOT NULL,
+                    payload_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
                     revision BIGINT NOT NULL DEFAULT 1,
                     attempts BIGINT NOT NULL DEFAULT 0,
-                    last_error TEXT,
+                    last_error {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"},
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
