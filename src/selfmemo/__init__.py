@@ -1,5 +1,6 @@
 """Local-first, provider-independent memory, RAG, context, and multimodal contracts."""
 from .adapter import ProviderAdapterBase, ProviderExecutionError, ProviderExecutionPolicy
+from .adapter_protocols import DocumentProcessorAdapter, MultimodalProviderAdapter, OCRProviderAdapter
 from .context import ContextAssembler, ContextCandidate, ContextFormatter, ContextPolicy, ContextReport, TokenBudget, TokenCounter, Utf8ByteCounter
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
 from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
@@ -18,16 +19,18 @@ from .vector_store import SQLiteVectorStore
 __all__ = [
     "ArtifactSegment", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
     "ContextFormatter", "ContextPolicy", "ContextReport", "Document", "DocumentProcessRequest",
-    "DocumentProcessor", "EmbeddingSpace", "EvaluationDataset", "EvaluationMetrics",
-    "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
-    "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
-    "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
-    "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "MemoryEngine", "MemoryRecall", "MemoryRecord",
-    "MultimodalProvider", "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRRequest",
+    "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingSpace", "EvaluationDataset",
+    "EvaluationMetrics", "EvaluationQuery", "EvaluationReport", "ExtractedArtifact",
+    "FakeDocumentProcessor", "FakeGenerationProvider", "FakeMultimodalProvider",
+    "FakeOCRProvider", "GenerationConfig", "GenerationError", "GenerationProvider",
+    "GenerationRequest", "GenerationResponse", "MediaMetadata", "MediaPipeline",
+    "MediaPipelineRequest", "MediaReference", "MemoryEngine", "MemoryRecall", "MemoryRecord",
+    "MultimodalProvider", "MultimodalProviderAdapter", "MultimodalRequest",
+    "MultimodalResponse", "OCRProvider", "OCRProviderAdapter", "OCRRequest",
     "ProcessingResult", "ProviderAdapterBase", "ProviderCapability", "ProviderDescriptor",
-    "ProviderExecutionError", "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry",
-    "Provenance", "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore",
-    "SQLiteStore", "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter",
-    "Utf8ByteCounter", "VectorRecord",
+    "ProviderExecutionError", "ProviderExecutionPolicy", "ProviderRegistration",
+    "ProviderRegistry", "Provenance", "QueryEvaluation", "RAGEngine", "RetrievalEvaluator",
+    "SQLiteMemoryStore", "SQLiteStore", "SQLiteVectorStore", "SearchResult", "TokenBudget",
+    "TokenCounter", "Utf8ByteCounter", "VectorRecord",
 ]
-__version__ = "0.9.0"
+__version__ = "0.10.0"
