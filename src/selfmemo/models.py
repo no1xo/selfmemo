@@ -145,3 +145,22 @@ class ConsistencyReport:
         return not any((self.pending_sync, self.repair_errors,
                         self.remaining_missing_vectors, self.remaining_orphan_vectors,
                         self.remaining_stale_vectors, self.remaining_corrupt_vectors))
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingMigrationReport:
+    """Result of copying the authoritative local corpus into a target embedding space."""
+    source_space: EmbeddingSpace
+    target_space: EmbeddingSpace
+    documents_total: int
+    chunks_total: int
+    documents_migrated: tuple[str, ...] = ()
+    errors: dict[str, str] = field(default_factory=dict)
+    verification: ConsistencyReport | None = None
+    dry_run: bool = True
+    cutover: bool = False
+
+    @property
+    def successful(self) -> bool:
+        return (not self.errors and self.verification is not None
+                and self.verification.is_consistent and not self.dry_run)
