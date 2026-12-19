@@ -229,6 +229,8 @@ class RAGEngine:
         selected_space = space or self.embedding_provider.space
         if not isinstance(selected_space, EmbeddingSpace):
             raise TypeError("space must be an EmbeddingSpace")
+        if repair and selected_space != self.embedding_provider.space:
+            raise ValueError("repair requires the configured embedding provider to match the audited space")
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
         pending_reader = getattr(self.store, "pending_vector_sync", None)
