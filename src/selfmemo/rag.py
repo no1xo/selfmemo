@@ -25,10 +25,9 @@ class RAGEngine:
                 raise ValueError("embedding provider returned an unexpected number of vectors")
             vectors = [VectorRecord(chunk.document_id, chunk.id,
                 self.embedding_provider.space, tuple(float(value) for value in vector),
-                chunk.metadata) for chunk, vector in zip(chunks, embedded)]
+                chunk.metadata, chunk.text) for chunk, vector in zip(chunks, embedded)]
         self.store.upsert_document(document, chunks)
-        if self.vector_store is not None and vectors:
-            self.vector_store.upsert_vectors(vectors)
+        if self.vector_store is not None and vectors: self.vector_store.upsert_vectors(vectors)
         providers = ("local", "vector") if vectors else ("local",)
         return IngestReport(document.id, len(chunks), providers_succeeded=providers)
 
