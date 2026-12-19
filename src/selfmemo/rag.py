@@ -1,3 +1,4 @@
+import json
 """Built-in RAG orchestration over pluggable lexical and semantic stores."""
 from __future__ import annotations
 
@@ -7,7 +8,7 @@ from numbers import Real
 
 from .chunking import chunk_document
 from .external import normalize_external_results
-from .models import Chunk, Document, IngestReport, SearchResult, VectorRecord
+from .models import Chunk, ConsistencyReport, Document, EmbeddingSpace, IngestReport, SearchResult, VectorRecord
 from .ports import EmbeddingProvider, RAGProvider, StorageProvider, VectorStore
 
 
@@ -116,7 +117,7 @@ class RAGEngine:
         self.vector_store.delete_document(document_id)
         return deleted
 
-    def reconcile_pending(self, *, limit: int = 100) -> dict[str, int]:
+    def reconcile_pending(self, *, limit: int = 100, space: EmbeddingSpace | None = None) -> dict[str, int]:
         """Replay durable vector-sync intents with at-least-once delivery semantics."""
         if self.embedding_provider is None or self.vector_store is None:
             raise RuntimeError("reconciliation requires an embedding provider and vector store")
@@ -126,7 +127,7 @@ class RAGEngine:
         if not all(callable(method) for method in (pending, complete, fail)):
             raise RuntimeError("the configured document store does not provide a durable outbox")
         report = {"attempted": 0, "succeeded": 0, "failed": 0, "superseded": 0}
-        for item in pending(limit=limit):
+        for item in pending(limit=limit, space=space):
             report["attempted"] += 1
             try:
                 if item["space"] != self.embedding_provider.space:
@@ -151,6 +152,142 @@ class RAGEngine:
                 else:
                     report["superseded"] += 1
         return report
+
+    def _inspect_vector_consistency(self, space: EmbeddingSpace) -> dict[str, object]:
+        list_chunks = getattr(self.store, "list_document_chunks", None)
+        list_vectors = getattr(self.vector_store, "list_vectors", None)
+        if not callable(list_chunks) or not callable(list_vectors):
+            raise RuntimeError("consistency audit requires list_document_chunks and list_vectors support")
+
+        chunks = list_chunks()
+        rows = list_vectors(space=space)
+        expected = {chunk.id: chunk for chunk in chunks}
+        actual = {str(row["chunk_id"]): row for row in rows}
+        missing: set[str] = set()
+        orphan: set[str] = set()
+        stale: set[str] = set()
+        corrupt: set[str] = set()
+        affected_documents: set[str] = set()
+
+        for chunk_id, chunk in expected.items():
+            row = actual.get(chunk_id)
+            if row is None:
+                missing.add(chunk_id)
+                affected_documents.add(chunk.document_id)
+                continue
+            row_corrupt = False
+            try:
+                vector = json.loads(str(row["vector_json"]))
+                metadata = json.loads(str(row["metadata_json"]))
+                if (not isinstance(vector, list) or len(vector) != space.dimensions
+                        or not isinstance(metadata, dict)):
+                    row_corrupt = True
+                else:
+                    numeric = []
+                    for value in vector:
+                        if isinstance(value, bool) or not isinstance(value, Real):
+                            row_corrupt = True
+                            break
+                        number = float(value)
+                        if not math.isfinite(number):
+                            row_corrupt = True
+                            break
+                        numeric.append(number)
+                    if not row_corrupt and not any(value != 0.0 for value in numeric):
+                        row_corrupt = True
+            except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
+                row_corrupt = True
+            if row_corrupt:
+                corrupt.add(chunk_id)
+                affected_documents.add(chunk.document_id)
+                affected_documents.add(str(row["document_id"]))
+                continue
+            if (row["document_id"] != chunk.document_id
+                    or row["text"] != chunk.text or metadata != chunk.metadata):
+                stale.add(chunk_id)
+                affected_documents.add(chunk.document_id)
+                affected_documents.add(str(row["document_id"]))
+
+        for chunk_id, row in actual.items():
+            if chunk_id not in expected:
+                orphan.add(chunk_id)
+                affected_documents.add(str(row["document_id"]))
+
+        return {
+            "chunks": chunks, "rows": rows, "missing": tuple(sorted(missing)),
+            "orphan": tuple(sorted(orphan)), "stale": tuple(sorted(stale)),
+            "corrupt": tuple(sorted(corrupt)),
+            "affected_documents": tuple(sorted(affected_documents)),
+            "documents_checked": len({chunk.document_id for chunk in chunks}),
+        }
+
+    def audit_vector_consistency(self, *, space: EmbeddingSpace | None = None,
+                                 repair: bool = False, limit: int = 1000) -> ConsistencyReport:
+        """Audit one embedding namespace; repairs are opt-in and verified by a second scan."""
+        if self.embedding_provider is None or self.vector_store is None:
+            raise RuntimeError("consistency audit requires an embedding provider and vector store")
+        selected_space = space or self.embedding_provider.space
+        if not isinstance(selected_space, EmbeddingSpace):
+            raise TypeError("space must be an EmbeddingSpace")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        pending_reader = getattr(self.store, "pending_vector_sync", None)
+        if not callable(pending_reader):
+            raise RuntimeError("consistency audit requires durable outbox inspection")
+
+        if repair:
+            replay = self.reconcile_pending(limit=limit, space=selected_space)
+        else:
+            replay = {"failed": 0}
+        initial = self._inspect_vector_consistency(selected_space)
+        pending_count = len(pending_reader(limit=limit, space=selected_space))
+        repaired: list[str] = []
+        errors: dict[str, str] = {}
+
+        if repair and pending_count:
+            errors["outbox"] = (
+                f"{pending_count} pending operation(s) remain; repair was withheld "
+                "to avoid racing unresolved synchronization intents"
+            )
+        elif repair:
+            chunks_by_document: dict[str, list[Chunk]] = {}
+            for chunk in initial["chunks"]:
+                chunks_by_document.setdefault(chunk.document_id, []).append(chunk)
+            for document_id in initial["affected_documents"]:
+                try:
+                    local_chunks = chunks_by_document.get(document_id, [])
+                    if local_chunks:
+                        records = self._build_vector_records(local_chunks)
+                        self.vector_store.upsert_vectors(records)
+                    else:
+                        self.vector_store.delete_document(document_id, space=selected_space)
+                    repaired.append(document_id)
+                except Exception as exc:
+                    errors[document_id] = f"{type(exc).__name__}: {exc}"
+
+        final = self._inspect_vector_consistency(selected_space) if repair else initial
+        final_pending = len(pending_reader(limit=limit, space=selected_space))
+        if repair and replay["failed"] and final_pending:
+            errors.setdefault("outbox", f"{replay['failed']} pending operation(s) failed reconciliation")
+
+        return ConsistencyReport(
+            space=selected_space,
+            documents_checked=initial["documents_checked"],
+            chunks_checked=len(initial["chunks"]),
+            vectors_checked=len(initial["rows"]),
+            missing_vectors=initial["missing"],
+            orphan_vectors=initial["orphan"],
+            stale_vectors=initial["stale"],
+            corrupt_vectors=initial["corrupt"],
+            pending_sync=final_pending,
+            repaired_documents=tuple(repaired),
+            repair_errors=errors,
+            remaining_missing_vectors=final["missing"],
+            remaining_orphan_vectors=final["orphan"],
+            remaining_stale_vectors=final["stale"],
+            remaining_corrupt_vectors=final["corrupt"],
+            repair_requested=repair,
+        )
 
     def vector_sync_status(self) -> dict[str, int]:
         status = getattr(self.store, "vector_sync_status", None)
