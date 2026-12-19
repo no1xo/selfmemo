@@ -755,3 +755,74 @@ The coordinator is in-process. Circuit-breaker state is not shared across
 processes, replica lag is not independently measured, and there is no
 automatic primary promotion. Those guarantees require a distributed control
 plane and are intentionally not inferred from local health signals.
+
+## Phase 1.20 — Federated SQL retrieval and distributed coordination
+
+Phase 1.20 adds dependency-free SQL backend federation, primary/replica read
+routing, and database-backed cross-process leases. It reuses the existing
+PostgreSQL, MySQL, and MariaDB adapters; no new runtime dependency or commercial
+service is required.
+
+### Federated lexical retrieval
+
+`FederatedSQLSearch` queries registered SQL stores concurrently and fuses
+their ranked lists using N-way weighted Reciprocal Rank Fusion (RRF). Replica
+roles are excluded by default so replicated copies do not count as independent
+evidence. `search_with_report` returns successful backend IDs, per-backend
+errors, candidate counts, and whether the result is partial. All-backend
+failure raises `FederatedSQLSearchError` with the same report.
+
+The existing SQL adapter currently implements portable all-terms LIKE matching.
+This phase federates that existing lexical contract; it does not claim native
+PostgreSQL `tsvector` or MySQL `FULLTEXT` indexing. SQL engine scores are
+never compared directly. Fused RRF scores are rank scores, not calibrated
+relevance probabilities.
+
+```python
+from selfmemo import FederatedSQLSearch
+
+search = FederatedSQLSearch(
+    registry,
+    rrf_k=60,
+    backend_weights={"primary-pg": 1.0, "archive-mysql": 0.8},
+)
+results, report = search.search_with_report(
+    "distributed retrieval", limit=10, candidate_limit=50,
+)
+```
+
+### SQL primary/replica routing
+
+`SQLBackendRouter` reads from the unique highest-priority primary first and
+falls back to registered replicas on read failures. Its circuit breaker has a
+configurable failure threshold and cooldown with a single half-open probe.
+`health()` exposes the in-process breaker state.
+
+Mutations always target the configured primary. A replica fallback may return
+stale data; the router does not claim synchronous replication, automatic
+promotion, or write failover. Breaker state is process-local.
+
+### Cross-process SQL leases
+
+Each DBAPI SQL adapter creates a small `selfmemo_coordination_leases` table.
+`SQLLeaseCoordinator` uses row-level locking and the database server clock
+to acquire, renew, and release leases across independent processes connected
+to the same database. Ownership changes increment a monotonic fencing token.
+
+```python
+from selfmemo import SQLLeaseCoordinator
+
+coordinator = SQLLeaseCoordinator(primary_sql_store, owner_id="worker-01")
+lease = coordinator.acquire("memory-reconciliation", ttl_seconds=30)
+if lease is not None:
+    try:
+        # The protected resource must reject stale fencing tokens.
+        run_reconciliation(fencing_token=lease.fencing_token)
+    finally:
+        coordinator.release(lease)
+```
+
+All workers must coordinate through the same SQL database and use unique owner
+IDs. The lease token is a fencing primitive, not automatic fencing: protected
+writes must persist and reject older tokens. The library does not claim
+distributed consensus, automatic leader promotion, or cross-database atomicity.
