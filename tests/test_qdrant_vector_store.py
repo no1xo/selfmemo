@@ -8,7 +8,7 @@ try:
 except ImportError:
     qdrant_client = None
 
-from selfmemo import EmbeddingSpace, VectorRecord
+from selfmemo import Document, EmbeddingSpace, RAGEngine, SQLiteStore, VectorRecord
 from selfmemo.qdrant_vector_store import QdrantVectorStore
 
 
@@ -62,11 +62,11 @@ class QdrantLocalTests(unittest.TestCase):
         ])
         self.assertEqual(len(self.store.list_vectors(space=self.space)), 1)
         self.assertEqual(len(self.store.list_vectors(space=other)), 1)
-        self.assertEqual(
+        self.assertAlmostEqual(
             self.store.search_vectors((1.0, 0.0, 0.0), space=self.space)[0].score,
             1.0,
         )
-        self.assertEqual(
+        self.assertAlmostEqual(
             self.store.search_vectors((0.0, 1.0, 0.0), space=other)[0].score,
             1.0,
         )
@@ -131,6 +131,60 @@ class QdrantLocalTests(unittest.TestCase):
             return "ok"
         self.assertEqual(self.store._call(flaky), "ok")
         self.assertEqual(len(calls), 2)
+
+    def test_cloud_and_server_connection_validation(self):
+        with self.assertRaisesRegex(ValueError, "https"):
+            QdrantVectorStore.connect_cloud("http://localhost:6333", api_key="secret")
+        with self.assertRaisesRegex(ValueError, "api_key"):
+            QdrantVectorStore.connect_cloud("https://cluster.example.net", api_key=" ")
+        with self.assertRaisesRegex(ValueError, "credentials"):
+            QdrantVectorStore.connect_server("https://user:pass@example.net")
+        with self.assertRaises(ValueError):
+            QdrantVectorStore.connect_server("ftp://example.net")
+
+    def test_rag_outbox_reconciliation_and_consistency_audit(self):
+        class Embeddings:
+            space = EmbeddingSpace("qdrant-test", "tiny", "v1", 3)
+            def embed(self, texts):
+                return [(1.0, 0.0, 0.0) for _ in texts]
+
+        class FailOnce:
+            def __init__(self, backend):
+                self.backend = backend
+                self.failed = False
+            def upsert_vectors(self, records):
+                if not self.failed:
+                    self.failed = True
+                    raise ConnectionError("temporary backend outage")
+                self.backend.upsert_vectors(records)
+            def search_vectors(self, *args, **kwargs):
+                return self.backend.search_vectors(*args, **kwargs)
+            def delete_document(self, *args, **kwargs):
+                return self.backend.delete_document(*args, **kwargs)
+            def list_vectors(self, **kwargs):
+                return self.backend.list_vectors(**kwargs)
+
+        documents = SQLiteStore()
+        backend = QdrantVectorStore.connect_local(
+            os.path.join(self.temp.name, "rag-qdrant"), collection_prefix="rag_test"
+        )
+        wrapped = FailOnce(backend)
+        rag = RAGEngine(documents, embedding_provider=Embeddings(), vector_store=wrapped)
+        try:
+            report = rag.add_document(Document("rag-doc", "durable qdrant outbox integration"))
+            self.assertIn("vector", report.provider_errors)
+            self.assertEqual(rag.vector_sync_status()["pending"], 1)
+            replay = rag.reconcile_pending()
+            self.assertEqual(replay["succeeded"], 1)
+            self.assertEqual(rag.vector_sync_status()["pending"], 0)
+            self.assertTrue(rag.audit_vector_consistency().is_consistent)
+            self.assertEqual(rag.search_semantic("durable")[0].document_id, "rag-doc")
+            self.assertTrue(rag.delete_document("rag-doc"))
+            self.assertEqual(rag.vector_sync_status()["pending"], 0)
+            self.assertEqual(backend.list_vectors(space=Embeddings.space), [])
+        finally:
+            backend.close()
+            documents.close()
 
 
 @unittest.skipUnless(
