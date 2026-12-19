@@ -1,22 +1,30 @@
-"""Opt-in real-model smoke test; enabled only by the dedicated CI job."""
-import math
+"""Opt-in real FastEmbed -> RAGEngine -> SQLite end-to-end test."""
 import os
+import tempfile
 import unittest
+from pathlib import Path
 
-from selfmemo.adapter import ProviderExecutionPolicy
-from selfmemo.embedding import EmbeddingProviderAdapter
-from selfmemo.fastembed import FastEmbedBackend
-from selfmemo.models import EmbeddingSpace
-from selfmemo.providers import ProviderCapability, ProviderDescriptor
+from selfmemo import (
+    Document,
+    EmbeddingProviderAdapter,
+    EmbeddingSpace,
+    FastEmbedBackend,
+    ProviderCapability,
+    ProviderDescriptor,
+    ProviderExecutionPolicy,
+    RAGEngine,
+    SQLiteStore,
+    SQLiteVectorStore,
+)
 
 
 @unittest.skipUnless(
     os.environ.get("SELFMEMO_FASTEMBED_INTEGRATION") == "1",
     "set SELFMEMO_FASTEMBED_INTEGRATION=1 to download and run the real model",
 )
-class FastEmbedRealModelIntegrationTests(unittest.TestCase):
-    def test_real_cpu_model_generates_valid_vectors(self):
-        model_name = "BAAI/bge-small-en-v1.5"
+class FastEmbedRAGIntegrationTests(unittest.TestCase):
+    def test_real_multilingual_model_indexes_searches_and_persists_vectors(self):
+        model_name = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
         backend = FastEmbedBackend(model_name=model_name)
         space = EmbeddingSpace(
             provider="fastembed",
@@ -36,16 +44,65 @@ class FastEmbedRealModelIntegrationTests(unittest.TestCase):
             execution_policy=ProviderExecutionPolicy(timeout_seconds=None),
         )
 
-        vectors = adapter.embed([
-            "Selfmemo provides local-first semantic memory.",
-            "Semantic retrieval compares text embeddings.",
-        ])
+        with tempfile.TemporaryDirectory() as directory:
+            vector_db = Path(directory) / "vectors.sqlite3"
+            documents = SQLiteStore()
+            vectors = SQLiteVectorStore(vector_db)
+            rag = RAGEngine(
+                documents,
+                embedding_provider=adapter,
+                vector_store=vectors,
+            )
 
-        self.assertEqual(len(vectors), 2)
-        for vector in vectors:
-            self.assertEqual(len(vector), space.dimensions)
-            self.assertTrue(all(math.isfinite(value) for value in vector))
-            self.assertTrue(any(value != 0 for value in vector))
+            try:
+                botanical = Document(
+                    "botanical",
+                    "Fotosentez, bitkilerin güneş ışığını kullanarak "
+                    "karbondioksit ve sudan glikoz üretmesidir. Bu süreçte "
+                    "oksijen açığa çıkar ve klorofil önemli rol oynar.",
+                    {"topic": "biyoloji"},
+                )
+                astronomy = Document(
+                    "astronomy",
+                    "Güneş sistemi, Güneş ve onun kütle çekimiyle bağlı "
+                    "gezegenler, uydular, asteroitler ve kuyruklu yıldızlardan oluşur.",
+                    {"topic": "astronomi"},
+                )
+
+                report_a = rag.add_document(botanical, chunk_size=1000, overlap=0)
+                report_b = rag.add_document(astronomy, chunk_size=1000, overlap=0)
+                self.assertEqual(report_a.providers_succeeded, ("local", "vector"))
+                self.assertEqual(report_b.providers_succeeded, ("local", "vector"))
+
+                results = rag.search_semantic(
+                    "Bitkiler güneş ışığını kullanarak nasıl besin üretir?",
+                    limit=2,
+                )
+                self.assertTrue(results)
+                self.assertEqual(results[0].document_id, "botanical")
+                self.assertEqual(results[0].source, "sqlite-vector")
+                self.assertGreaterEqual(results[0].score, -1.0)
+                self.assertLessEqual(results[0].score, 1.0)
+            finally:
+                vectors.close()
+                documents.close()
+
+            # Reopen the on-disk vector database and verify durable retrieval.
+            with SQLiteStore() as reopened_documents:
+                with SQLiteVectorStore(vector_db) as reopened_vectors:
+                    reopened_rag = RAGEngine(
+                        reopened_documents,
+                        embedding_provider=adapter,
+                        vector_store=reopened_vectors,
+                    )
+                    persisted = reopened_rag.search_semantic(
+                        "Bitkiler güneş ışığını kullanarak nasıl besin üretir?",
+                        limit=2,
+                    )
+                    self.assertTrue(persisted)
+                    self.assertEqual(persisted[0].document_id, "botanical")
+
+        adapter.close()
 
 
 if __name__ == "__main__":
