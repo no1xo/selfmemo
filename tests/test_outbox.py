@@ -36,7 +36,7 @@ class OutboxTests(unittest.TestCase):
         report = self.rag.add_document(Document("retry-doc", "durable searchable content"))
 
         self.assertEqual(report.providers_succeeded, ("local",))
-        self.assertIn("embedding_or_vector", report.provider_errors)
+        self.assertIn("embedding", report.provider_errors)
         self.assertEqual(self.rag.vector_sync_status(), {"pending": 1, "attempts": 1})
         self.assertIsNotNone(self.store.get_document("retry-doc"))
 
@@ -55,7 +55,7 @@ class OutboxTests(unittest.TestCase):
             with SQLiteStore(path) as store:
                 rag = RAGEngine(store, embedding_provider=embedding, vector_store=vectors)
                 report = rag.add_document(Document("persistent-outbox", "persist this intent"))
-                self.assertIn("embedding_or_vector", report.provider_errors)
+                self.assertIn("embedding", report.provider_errors)
                 self.assertEqual(rag.vector_sync_status()["pending"], 1)
             with SQLiteStore(path) as reopened:
                 self.assertEqual(reopened.vector_sync_status()["pending"], 1)
