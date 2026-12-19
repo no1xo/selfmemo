@@ -450,3 +450,47 @@ registry.register(BackendDescriptor(
 For MySQL or MariaDB, use `MySQLStore.connect_mysql(...)` or `MariaDBStore.connect_mysql(..., dialect="mariadb")`. TLS options are passed through driver `connect_kwargs`; credentials are never retained in backend descriptors. Connection establishment has bounded driver-level timeouts. Each adapter serializes access to one DB-API connection and closes it when requested; connection pooling and automatic retry are not claimed by this phase.
 
 **Consistency boundary:** these remote adapters implement document persistence and lexical retrieval, but do not yet implement the durable vector-sync outbox, active embedding-space inventory, or distributed transactions. For the existing crash-safe local-first vector workflow, keep `SQLiteStore` as the authoritative local corpus/outbox and register remote SQL stores as independent or replica backends until a later phase adds SQL-native outbox/reconciliation semantics. A SQL adapter must not be treated as a drop-in replacement for the full SQLite migration/audit contract.
+
+
+## Phase 1.17.1 — SQL reliability and consistency
+
+The PostgreSQL, MySQL, and MariaDB stores now support a bounded DB-API
+connection pool. The driver factory methods accept `pool_size` and
+`acquire_timeout`; `pool_stats` exposes non-secret pool counters. Direct
+caller-managed connections remain supported. Pool leases are returned after
+each operation, and connections are discarded after an operation raises.
+Read-only operations may retry a bounded number of times after classified
+transient connection failures. Writes are not blindly retried after an
+ambiguous commit outcome.
+
+The SQL stores also implement the durable vector-sync outbox contract used by
+`RAGEngine`:
+
+- `upsert_document_with_outbox` commits document/chunk changes and the vector
+  upsert intent in one SQL transaction.
+- `delete_document_with_outbox` commits deletion and its vector tombstone in
+  one SQL transaction.
+- `pending_vector_sync`, `complete_vector_sync`, and `fail_vector_sync`
+  support at-least-once replay with revision-checked acknowledgements.
+- Newer intents coalesce older pending intents for the same document and
+  embedding space.
+- `get_active_embedding_space` / `set_active_embedding_space` persist the
+  active coordinate space, and `list_document_chunks` exposes the SQL corpus
+  inventory for migration and consistency workflows.
+
+Example:
+
+```python
+store = PostgreSQLStore.connect_postgresql(
+    host="db.example.net", database="knowledge", user="app",
+    password=secret_from_environment, pool_size=8, acquire_timeout=5,
+    timeout_seconds=8,
+)
+print(store.pool_stats)
+```
+
+The outbox provides atomicity only inside its owning SQL database. It does not
+create a distributed transaction with a remote vector database; vector updates
+remain at-least-once and are made idempotent by the vector adapter's upsert and
+delete contract. No automatic retry is performed for writes whose commit
+outcome is unknown.
