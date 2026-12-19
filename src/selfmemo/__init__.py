@@ -4,6 +4,7 @@ from .adapter_protocols import DocumentProcessorAdapter, MultimodalProviderAdapt
 from .context import ContextAssembler, ContextCandidate, ContextFormatter, ContextPolicy, ContextReport, TokenBudget, TokenCounter, Utf8ByteCounter
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
 from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
+from .llama_cpp import LlamaCppGenerationProvider
 from .memory import MemoryEngine
 from .memory_store import SQLiteMemoryStore
 from .models import Document, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
@@ -24,7 +25,7 @@ __all__ = [
     "FakeDocumentProcessor", "FakeGenerationProvider", "FakeMultimodalProvider",
     "FakeOCRProvider", "GenerationConfig", "GenerationError", "GenerationProvider",
     "GenerationRequest", "GenerationResponse", "MediaMetadata", "MediaPipeline",
-    "MediaPipelineRequest", "MediaReference", "MemoryEngine", "MemoryRecall", "MemoryRecord",
+    "MediaPipelineRequest", "MediaReference", "LlamaCppGenerationProvider", "MemoryEngine", "MemoryRecall", "MemoryRecord",
     "MultimodalProvider", "MultimodalProviderAdapter", "MultimodalRequest",
     "MultimodalResponse", "OCRProvider", "OCRProviderAdapter", "OCRRequest",
     "ProcessingResult", "ProviderAdapterBase", "ProviderCapability", "ProviderDescriptor",
