@@ -53,6 +53,8 @@ class SQLReplicaConsistencyStatus:
     missing_document_ids: tuple[str, ...]
     orphan_document_ids: tuple[str, ...]
     mismatched_document_ids: tuple[str, ...]
+    primary_dangling_chunk_document_ids: tuple[str, ...] = ()
+    replica_dangling_chunk_document_ids: tuple[str, ...] = ()
     queued_upserts: int = 0
     queued_deletes: int = 0
 
@@ -61,6 +63,8 @@ class SQLReplicaConsistencyStatus:
         return not (
             self.missing_document_ids or self.orphan_document_ids
             or self.mismatched_document_ids
+            or self.primary_dangling_chunk_document_ids
+            or self.replica_dangling_chunk_document_ids
         )
 
 
@@ -332,7 +336,11 @@ class SQLReplicationEngine:
                 document_id for document_id in primary_ids & replica_ids
                 if primary_fingerprints[document_id] != replica_fingerprints[document_id]
             ))
-            discrepancies = tuple(sorted(set(missing) | set(orphaned) | set(mismatched)))
+            primary_dangling = tuple(sorted(set(primary_chunks) - primary_ids))
+            replica_dangling = tuple(sorted(set(replica_chunks) - replica_ids))
+            discrepancies = tuple(sorted(
+                set(missing) | set(orphaned) | set(mismatched) | set(replica_dangling)
+            ))
             queued_upserts = queued_deletes = 0
             if repair:
                 for document_id in discrepancies:
@@ -349,10 +357,12 @@ class SQLReplicationEngine:
                         queued_deletes += 1
             statuses.append(SQLReplicaConsistencyStatus(
                 target_backend_id=target_id,
-                checked_documents=len(primary_ids | replica_ids),
+                checked_documents=len(primary_ids | replica_ids | set(primary_chunks) | set(replica_chunks)),
                 missing_document_ids=missing,
                 orphan_document_ids=orphaned,
                 mismatched_document_ids=mismatched,
+                primary_dangling_chunk_document_ids=primary_dangling,
+                replica_dangling_chunk_document_ids=replica_dangling,
                 queued_upserts=queued_upserts,
                 queued_deletes=queued_deletes,
             ))
