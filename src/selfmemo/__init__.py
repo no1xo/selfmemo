@@ -2,12 +2,14 @@
 from .adapter import ProviderAdapterBase, ProviderExecutionError, ProviderExecutionPolicy
 from .adapter_protocols import DocumentProcessorAdapter, MultimodalProviderAdapter, OCRProviderAdapter
 from .context import ContextAssembler, ContextCandidate, ContextFormatter, ContextPolicy, ContextReport, TokenBudget, TokenCounter, Utf8ByteCounter
+from .embedding import EmbeddingBackend, EmbeddingProviderAdapter
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
 from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
 from .llama_cpp import LlamaCppGenerationProvider
 from .memory import MemoryEngine
 from .memory_store import SQLiteMemoryStore
 from .models import Document, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
+from .ports import EmbeddingProvider
 from .processing import DocumentProcessRequest, DocumentProcessor, OCRProvider, OCRRequest
 from .pipeline import MediaPipeline, MediaPipelineRequest
 from .providers import ProviderCapability, ProviderDescriptor, ProviderRegistration, ProviderRegistry
@@ -20,18 +22,19 @@ from .vector_store import SQLiteVectorStore
 __all__ = [
     "ArtifactSegment", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
     "ContextFormatter", "ContextPolicy", "ContextReport", "Document", "DocumentProcessRequest",
-    "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingSpace", "EvaluationDataset",
-    "EvaluationMetrics", "EvaluationQuery", "EvaluationReport", "ExtractedArtifact",
-    "FakeDocumentProcessor", "FakeGenerationProvider", "FakeMultimodalProvider",
-    "FakeOCRProvider", "GenerationConfig", "GenerationError", "GenerationProvider",
-    "GenerationRequest", "GenerationResponse", "MediaMetadata", "MediaPipeline",
-    "MediaPipelineRequest", "MediaReference", "LlamaCppGenerationProvider", "MemoryEngine", "MemoryRecall", "MemoryRecord",
-    "MultimodalProvider", "MultimodalProviderAdapter", "MultimodalRequest",
-    "MultimodalResponse", "OCRProvider", "OCRProviderAdapter", "OCRRequest",
-    "ProcessingResult", "ProviderAdapterBase", "ProviderCapability", "ProviderDescriptor",
-    "ProviderExecutionError", "ProviderExecutionPolicy", "ProviderRegistration",
-    "ProviderRegistry", "Provenance", "QueryEvaluation", "RAGEngine", "RetrievalEvaluator",
-    "SQLiteMemoryStore", "SQLiteStore", "SQLiteVectorStore", "SearchResult", "TokenBudget",
-    "TokenCounter", "Utf8ByteCounter", "VectorRecord",
+    "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
+    "EmbeddingProviderAdapter", "EmbeddingSpace", "EvaluationDataset", "EvaluationMetrics",
+    "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
+    "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
+    "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
+    "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference",
+    "LlamaCppGenerationProvider", "MemoryEngine", "MemoryRecall", "MemoryRecord",
+    "MultimodalProvider", "MultimodalProviderAdapter", "MultimodalRequest", "MultimodalResponse",
+    "OCRProvider", "OCRProviderAdapter", "OCRRequest", "ProcessingResult", "ProviderAdapterBase",
+    "ProviderCapability", "ProviderDescriptor", "ProviderExecutionError",
+    "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry", "Provenance",
+    "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore",
+    "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
+    "VectorRecord",
 ]
 __version__ = "0.11.0"
