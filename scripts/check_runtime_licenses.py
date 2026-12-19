@@ -10,6 +10,7 @@ import sys
 ALLOWED = (
     "mit",
     "apache 2.0",
+    "apache-2.0",
     "apache software license",
     "bsd",
     "isc",
@@ -26,7 +27,7 @@ ALLOWED = (
 
 def main() -> int:
     result = subprocess.run(
-        [sys.executable, "-m", "piplicenses", "--format=json"],
+        ["pip-licenses", "--format=json"],
         check=True,
         capture_output=True,
         text=True,
