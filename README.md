@@ -542,8 +542,7 @@ and API key supplied by the application. Secrets must not be embedded in URLs
 or committed to source control.
 
 This is the first concrete adapter in the Phase 1.18 provider ecosystem.
-LanceDB, Milvus/Zilliz, Weaviate, and Pinecone remain separate optional
-integrations and are not advertised as implemented by this phase.
+LanceDB, Milvus/Zilliz, and Weaviate remain separate optional integrations.
 
 
 ### Optional LanceDB vector backend
@@ -676,3 +675,83 @@ cleanup. Embedded Weaviate is documented as an experimental deployment
 option by upstream; use a managed or self-hosted server for production
 multi-process workloads.
 
+## Federated vector retrieval, routing, and replicas
+
+Phase 1.19 adds dependency-free coordination across the registered open-source
+VectorStore adapters. It does not add a new runtime dependency or a commercial
+backend SDK.
+
+### Federated search
+
+`FederatedVectorStore` queries selected vector backends concurrently and
+combines ranked results with N-way weighted Reciprocal Rank Fusion (RRF).
+The default backend set includes primary and independent stores but excludes
+replicas, preventing duplicate copies from being counted as independent
+relevance signals. Explicit `backend_ids` can override that selection.
+`search_with_report` returns backend successes, per-backend failures, and
+candidate counts; partial results are returned when at least one backend
+succeeds. If every backend fails, `FederatedSearchError.report` preserves
+the complete failure report.
+
+The fused score is an RRF rank score, not cosine similarity and not a
+calibrated probability. Per-backend weights are optional and must be tuned
+against a representative evaluation dataset.
+
+```python
+from selfmemo import BackendRegistry, FederatedVectorStore
+
+registry = BackendRegistry()
+# Register caller-created VectorStore instances with BackendDescriptor.
+federated = FederatedVectorStore(
+    registry,
+    rrf_k=60,
+    backend_weights={"local-qdrant": 1.0, "remote-weaviate": 0.8},
+)
+results, report = federated.search_with_report(
+    query_vector,
+    space=embedding_provider.space,
+    limit=10,
+)
+```
+
+### Health-aware routing and read failover
+
+`VectorBackendRouter` reads from the unique highest-priority primary first,
+then tries registered replicas in priority order when a read fails. Its
+per-backend circuit breaker opens after a configurable number of failures,
+waits for a cooldown, then permits a single half-open probe. Health state is
+available through `router.health()`.
+
+Writes and deletes are always directed to the configured primary. A failed
+primary write is surfaced; the router never silently writes to a replica.
+This avoids split-brain writes and implicit promotion without a consensus or
+operator-controlled cutover protocol.
+
+### Primary-first replica synchronization
+
+`ReplicatedVectorStore` writes to the primary and then all registered
+replicas. Replica failures raise `ReplicaSyncError` with per-replica details
+after the primary operation has succeeded. Upserts and deletes are designed
+for idempotent replay. When used with the existing SQLite durable outbox,
+the pending operation remains retryable and reconciliation can repair
+replicas after an outage. This is eventual consistency, not a distributed
+transaction. Remote SQL adapters without the durable outbox do not gain
+crash-safe retry guarantees merely by wrapping them here.
+
+```python
+from selfmemo import ReplicatedVectorStore, VectorBackendRouter
+
+router = VectorBackendRouter(
+    registry,
+    failure_threshold=2,
+    recovery_timeout_seconds=30,
+)
+vectors = ReplicatedVectorStore(registry, router=router)
+# Pass vectors to RAGEngine with the embedding provider and authoritative
+# SQLiteStore so vector-sync intent is durably recorded in the local outbox.
+```
+
+The coordinator is in-process. Circuit-breaker state is not shared across
+processes, replica lag is not independently measured, and there is no
+automatic primary promotion. Those guarantees require a distributed control
+plane and are intentionally not inferred from local health signals.
