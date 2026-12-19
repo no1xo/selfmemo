@@ -1,3 +1,4 @@
+from .backends import BackendDescriptor, BackendRegistration, BackendRegistry
 """Local-first, provider-independent memory, RAG, context, and multimodal contracts."""
 from .adapter import ProviderAdapterBase, ProviderExecutionError, ProviderExecutionPolicy
 from .adapter_protocols import DocumentProcessorAdapter, MultimodalProviderAdapter, OCRProviderAdapter
@@ -21,7 +22,7 @@ from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimod
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
-    "ArtifactSegment", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
+    "ArtifactSegment", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
     "ContextFormatter", "ContextPolicy", "ContextReport", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
     "EmbeddingProviderAdapter", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
