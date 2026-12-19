@@ -73,8 +73,8 @@ class LanceDBVectorStore:
             ) from exc
         location = str(uri)
         parsed = urlparse(location)
-        if not parsed.scheme or parsed.scheme == "file":
-            location = str(Path(location.removeprefix("file://")).expanduser())
+        if not parsed.scheme:
+            location = str(Path(location).expanduser())
         connection = lancedb.connect(
             location, storage_options=storage_options, **options
         )
@@ -228,6 +228,8 @@ class LanceDBVectorStore:
     ) -> list[SearchResult]:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
+        if not isinstance(space, EmbeddingSpace):
+            raise TypeError("space must be an EmbeddingSpace")
         vector = self._validate_vector(query_vector, space.dimensions)
         with self._lock:
             table = self._open_table(space)
