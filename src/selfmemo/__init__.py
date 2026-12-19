@@ -20,11 +20,12 @@ from .runtime import GenerationConfig, GenerationError, GenerationProvider, Gene
 from .sqlite_store import SQLiteStore
 from .sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore
 from .sql_pool import DBAPIConnectionPool
+from .qdrant_vector_store import QdrantVectorStore
 from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimodalProvider, FakeOCRProvider
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
-    "ArtifactSegment", "DBAPIConnectionPool", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
+    "ArtifactSegment", "DBAPIConnectionPool", "QdrantVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
     "ContextFormatter", "ContextPolicy", "ContextReport", "Chunk", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
     "EmbeddingProviderAdapter", "EmbeddingSpace", "FastEmbedBackend", "EvaluationDataset", "EvaluationMetrics",
