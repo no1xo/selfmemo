@@ -36,6 +36,13 @@ class FastEmbedBackendTests(unittest.TestCase):
         backend = FastEmbedBackend(model=FakeModel([]))
         self.assertEqual(backend.embedding_size, 3)
 
+    def test_default_model_is_multilingual_apache_licensed_candidate(self):
+        backend = FastEmbedBackend(model=FakeModel([]))
+        self.assertEqual(
+            backend.model_name,
+            "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+        )
+
     def test_rejects_finite_timeout_instead_of_claiming_to_enforce_it(self):
         backend = FastEmbedBackend(model=FakeModel([]))
         with self.assertRaisesRegex(ValueError, "does not support"):
