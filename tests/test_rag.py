@@ -49,7 +49,11 @@ class RAGEngineTests(unittest.TestCase):
             report = rag.add_document(Document("db", "A database stores structured records."))
             rag.add_document(Document("other", "A garden contains flowers."))
             self.assertEqual(report.providers_succeeded, ("local", "vector"))
-            self.assertEqual(rag.search_semantic("database")[0].document_id, "db")
+            results = rag.search_semantic("database")
+            self.assertEqual(results[0].document_id, "db")
+            self.assertEqual(results[0].text, "A database stores structured records.")
+            self.assertTrue(rag.delete_document("db"))
+            self.assertEqual(rag.search_semantic("database"), [])
         finally: vectors.close()
 
     def test_semantic_components_must_be_configured_together(self):
