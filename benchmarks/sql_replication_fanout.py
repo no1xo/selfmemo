@@ -100,7 +100,7 @@ class SyntheticSQL:
             current = self.leases.get(lease_name)
             if current and current["until"] > now and current["owner_id"] != owner_id:
                 return None
-            token = int(current["token"]) + (1 if current is None or current["until"] <= now else 0)
+            token = 1 if current is None else int(current["token"]) + (1 if current["until"] <= now else 0)
             self.leases[lease_name] = {
                 "owner_id": owner_id, "token": token, "until": now + ttl_seconds,
             }
