@@ -521,3 +521,81 @@ jobs:
           path: benchmark-results/*.json
           if-no-files-found: error
           retention-days: 14
+
+
+  sqlite-vector-search-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package and optional ANN benchmark dependencies
+        run: python -m pip install -e . numpy hnswlib
+      - name: Run exact SQLite versus HNSW scaling benchmark
+        run: |
+          mkdir -p benchmark-results
+          python benchmarks/sqlite_vector_search.py --vector-counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 --ef-values 64,128,256,512,1024 --m-values 16,32 --ef-construction-values 200,400 > benchmark-results/sqlite-vector-search.json
+          cat benchmark-results/sqlite-vector-search.json
+      - name: Validate vector search benchmark reports
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/sqlite-vector-search.json").read_text())
+          assert report["benchmark"] == "sqlite-exact-vs-hnsw"
+          assert report["distance"] == "cosine"
+          assert report["hnsw_parameter_sweep"] == [
+              {"M": 16, "ef_construction": 200},
+              {"M": 32, "ef_construction": 400},
+          ]
+          assert report["ef_values"] == [64, 128, 256, 512, 1024]
+          assert [item["vector_count"] for item in report["results"]] == [1000, 5000, 10000]
+          for result in report["results"]:
+              assert result["dimensions"] == 384
+              assert result["query_count"] == 20
+              assert result["k"] == 10
+              assert result["sqlite_exact"]["build_seconds"] > 0
+              assert result["sqlite_exact"]["storage_bytes"] > 0
+              assert result["sqlite_exact"]["p50_ms"] > 0
+              numpy_exact = result["numpy_exact"]
+              assert numpy_exact["matrix_build_seconds"] > 0
+              assert numpy_exact["matrix_and_norms_bytes"] > 0
+              assert numpy_exact["recall_at_k"] == 1.0
+              assert numpy_exact["p50_ms"] > 0
+              assert numpy_exact["p50_speedup_vs_sqlite"] > 0
+              assert (
+                  numpy_exact["break_even_queries"] is None
+                  or numpy_exact["break_even_queries"] >= 1
+              )
+              assert len(result["hnsw_configurations"]) == 2
+              for config in result["hnsw_configurations"]:
+                  assert config["build_seconds"] > 0
+                  assert config["serialized_index_bytes"] > 0
+                  assert [item["requested_ef_search"] for item in config["results_by_ef"]] == [64, 128, 256, 512, 1024]
+                  for item in config["results_by_ef"]:
+                      assert 0.0 <= item["recall_at_k"] <= 1.0
+                      assert item["p50_ms"] > 0
+                      assert item["p95_ms"] > 0
+              print(
+                  f"Validated N={result['vector_count']}: exact p50={result['sqlite_exact']['p50_ms']}ms, "
+                  f"NumPy exact p50={numpy_exact['p50_ms']}ms recall@10={numpy_exact['recall_at_k']} "
+                  f"break-even={numpy_exact['break_even_queries']} queries; "
+                  + "; ".join(
+                      f"M={config['M']}/efC={config['ef_construction']} "
+                      + ", ".join(
+                          f"ef={item['ef_search']}:{item['p50_ms']}ms/recall={item['recall_at_k']}"
+                          for item in config["results_by_ef"]
+                      )
+                      for config in result["hnsw_configurations"]
+                  )
+              )
+          PY
+      - name: Upload SQLite vector search benchmark reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-vector-search-benchmark-reports
+          path: benchmark-results/*.json
+          if-no-files-found: error
+          retention-days: 14

@@ -1012,3 +1012,19 @@ report = worker.reconcile_pending(
 A failed atomic batch falls back to sequential per-item application so a poison event does not block valid neighboring events. Providers that implement neither batch method retain sequential behavior; exposing only one half of the batch contract is rejected. Custom batch providers must guarantee all-or-nothing apply semantics and preserve input order. Batch mode is opt-in; the default remains the single-item path.
 
 `benchmarks/sql_replication_batching.py` measures live PostgreSQL-primary to MySQL/MariaDB-replica reconciliation for batch sizes 1, 4, 16, and 64. Document/outbox creation is excluded from the timed interval; fencing, replica apply, and primary acknowledgements are included. CI validates complete drainage and reports throughput rather than enforcing a synthetic speedup threshold. Results depend on the real database versions, hardware, network, pool capacity, payload size, and replica workload.
+
+## Phase 1.35 — SQLite exact vector search versus HNSW benchmark
+
+The current `SQLiteVectorStore.search_vectors()` is an exact full scan: it reads every vector in the selected embedding space, decodes JSON, computes cosine similarity in Python, and sorts the full candidate set. `benchmarks/sqlite_vector_search.py` compares this exact baseline with the Apache-2.0 `hnswlib` HNSW implementation using the exact top-k as ground truth.
+
+Install the optional benchmark dependencies with `pip install numpy hnswlib`, then run:
+
+```bash
+python benchmarks/sqlite_vector_search.py --vector-counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 --ef-values 64,128,256,512,1024 --m-values 16,32 --ef-construction-values 200,400
+```
+
+The report includes exact and ANN p50/p95/p99 query latency, HNSW build time and serialized index size, and recall@k for each `ef_search`. This is benchmark-only: no ANN dependency or approximate behavior is added to the production SQLite vector store. An HNSW adapter would also need a durable rebuild/replay strategy because the SQLite rows and a separate native index cannot be committed atomically.
+
+The CI parameter sweep compares `(M=16, ef_construction=200)` and `(M=32, ef_construction=400)` at `ef_search=64,128,256,512,1024`. Higher `ef_search` improves recall at the cost of query latency; higher `M` and `ef_construction` trade build time and index size for graph quality. No single configuration is selected until it meets the required recall on representative embedding distributions.
+
+The benchmark also measures a cached NumPy exact-search path: vectors are decoded once into a float64 matrix, cosine scores are computed with native matrix multiplication, and top-k is selected with `argpartition` plus deterministic tie ordering. This path is exact (`recall@k=1.0`) and reports matrix memory plus the query-count break-even needed to amortize matrix construction. It is a benchmark candidate only; a production cache would need strict invalidation on vector upsert/delete and a bounded memory policy.
