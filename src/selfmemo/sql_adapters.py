@@ -161,7 +161,13 @@ class DBAPIStorageProvider:
         for attempt in range(attempts + 1):
             try:
                 with self._lease() as connection:
-                    return operation(connection)
+                    result = operation(connection)
+                    # End the implicit read transaction before returning a pooled
+                    # connection; otherwise REPEATABLE READ can retain a stale
+                    # snapshot across unrelated leases.
+                    if self._pool is not None:
+                        connection.commit()
+                    return result
             except Exception as exc:
                 if attempt >= attempts or not self._is_transient_error(exc):
                     raise
