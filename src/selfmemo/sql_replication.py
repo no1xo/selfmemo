@@ -295,6 +295,7 @@ class SQLReplicationEngine:
             "delete_replication_bootstrap_orphan_page_fenced",
             "begin_replication_bootstrap_document_fenced",
             "audit_replication_bootstrap_staging_fenced",
+            "clear_replication_bootstrap_target_staging_fenced",
             "repair_replication_bootstrap_chunk_drift_fenced",
             "list_replication_bootstrap_target_documents_page",
             "list_replication_bootstrap_target_chunks_page",
@@ -515,35 +516,101 @@ class SQLReplicationEngine:
                     run = self.primary.get_replication_bootstrap_run(run_id)
 
             if run["phase"] == "verify":
-                document_cursor = None
-                while True:
-                    renew()
-                    expected_documents = self.primary.list_bootstrap_documents_page(
-                        run_id, after_document_id=document_cursor, limit=batch_size
-                    )
-                    target_documents = target.provider.list_replication_bootstrap_target_documents_page(
-                        run_id, after_document_id=document_cursor, limit=batch_size
-                    )
-                    if expected_documents != target_documents:
-                        raise RuntimeError("replica bootstrap document staging differs from primary expectation")
-                    if not expected_documents:
-                        break
-                    document_cursor = expected_documents[-1].id
+                def compare_staging() -> bool:
+                    document_cursor = None
+                    while True:
+                        renew()
+                        expected_documents = self.primary.list_bootstrap_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        target_documents = target.provider.list_replication_bootstrap_target_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        if expected_documents != target_documents:
+                            return False
+                        if not expected_documents:
+                            break
+                        document_cursor = expected_documents[-1].id
 
-                chunk_cursor = None
-                while True:
+                    chunk_cursor = None
+                    while True:
+                        renew()
+                        expected_chunks = self.primary.list_bootstrap_chunks_page(
+                            run_id, after_chunk_id=chunk_cursor, limit=batch_size
+                        )
+                        target_chunks = target.provider.list_replication_bootstrap_target_chunks_page(
+                            run_id, after_chunk_id=chunk_cursor, limit=batch_size
+                        )
+                        if expected_chunks != target_chunks:
+                            return False
+                        if not expected_chunks:
+                            break
+                        chunk_cursor = expected_chunks[-1].id
+                    return True
+
+                def rebuild_target_from_primary_staging() -> None:
                     renew()
-                    expected_chunks = self.primary.list_bootstrap_chunks_page(
-                        run_id, after_chunk_id=chunk_cursor, limit=batch_size
+                    target.provider.clear_replication_bootstrap_target_staging_fenced(
+                        group, lease.fencing_token, run_id
                     )
-                    target_chunks = target.provider.list_replication_bootstrap_target_chunks_page(
-                        run_id, after_chunk_id=chunk_cursor, limit=batch_size
-                    )
-                    if expected_chunks != target_chunks:
-                        raise RuntimeError("replica bootstrap chunk staging differs from primary expectation")
-                    if not expected_chunks:
-                        break
-                    chunk_cursor = expected_chunks[-1].id
+                    document_cursor = None
+                    while True:
+                        renew()
+                        page = self.primary.list_bootstrap_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        if not page:
+                            break
+                        target.provider.stage_replication_bootstrap_documents_fenced(
+                            group, lease.fencing_token, run_id, page
+                        )
+                        document_cursor = page[-1].id
+
+                    chunk_cursor = None
+                    while True:
+                        renew()
+                        page = self.primary.list_bootstrap_chunks_page(
+                            run_id, after_chunk_id=chunk_cursor, limit=batch_size
+                        )
+                        if not page:
+                            break
+                        target.provider.stage_replication_bootstrap_chunks_fenced(
+                            group, lease.fencing_token, run_id, page
+                        )
+                        chunk_cursor = page[-1].id
+
+                    document_cursor = None
+                    while True:
+                        renew()
+                        page = self.primary.list_bootstrap_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        if not page:
+                            break
+                        for document in page:
+                            renew()
+                            target.provider.finalize_replication_bootstrap_document_fenced(
+                                group, lease.fencing_token, run_id, document.id
+                            )
+                        document_cursor = page[-1].id
+
+                    orphan_cursor = None
+                    while True:
+                        renew()
+                        orphan_result = target.provider.delete_replication_bootstrap_orphan_page_fenced(
+                            group, lease.fencing_token, run_id,
+                            after_document_id=orphan_cursor, limit=batch_size,
+                        )
+                        orphan_cursor = orphan_result["next_cursor"]
+                        if orphan_result["complete"]:
+                            break
+
+                if not compare_staging():
+                    rebuild_target_from_primary_staging()
+                    if not compare_staging():
+                        raise RuntimeError(
+                            "replica bootstrap staging still differs from primary after rebuild"
+                        )
 
                 renew()
                 audit = target.provider.audit_replication_bootstrap_staging_fenced(
@@ -552,7 +619,7 @@ class SQLReplicationEngine:
                 if audit.get("consistent") is not True:
                     if int(audit.get("dangling_staged_chunks", 0)):
                         raise RuntimeError(
-                            f"primary/replica expected staging is internally inconsistent: {audit}"
+                            f"primary expected staging is internally inconsistent: {audit}"
                         )
                     target.provider.repair_replication_bootstrap_chunk_drift_fenced(
                         group, lease.fencing_token, run_id
