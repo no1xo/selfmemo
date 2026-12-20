@@ -1,5 +1,6 @@
 """Dependency-free SQLite vector persistence and cosine-similarity retrieval."""
 from __future__ import annotations
+import heapq
 import json
 import math
 import sqlite3
@@ -90,16 +91,26 @@ class SQLiteVectorStore:
         query = _validated_vector(query_vector, space.dimensions)
         rows = self._connection.execute("""
             SELECT document_id, chunk_id, vector_json, metadata_json, text FROM vectors
-            WHERE provider=? AND model=? AND version=? AND dimensions=?
-        """, (space.provider, space.model, space.version, space.dimensions)).fetchall()
-        ranked = []
-        for row in rows:
-            score = _cosine_similarity(query, json.loads(row["vector_json"]))
-            ranked.append((score, row))
-        ranked.sort(key=lambda item: (-item[0], item[1]["chunk_id"]))
+            WHERE provider=? AND model=? AND version=?
+              AND dimensions=?
+        """, (space.provider, space.model, space.version, space.dimensions))
+
+        # Keep the best k rows while consuming the SQLite cursor. heapq.nsmallest
+        # retains O(k) candidates and applies the same deterministic ordering as
+        # the former full sort: score descending, then chunk_id ascending.
+        def scored_rows():
+            for row in rows:
+                score = _cosine_similarity(query, json.loads(row["vector_json"]))
+                yield score, row
+
+        ranked = heapq.nsmallest(
+            limit,
+            scored_rows(),
+            key=lambda item: (-item[0], item[1]["chunk_id"]),
+        )
         return [SearchResult(document_id=row["document_id"], chunk_id=row["chunk_id"],
             text=row["text"], score=score, metadata=json.loads(row["metadata_json"]),
-            source="sqlite-vector") for score, row in ranked[:limit]]
+            source="sqlite-vector") for score, row in ranked]
 
     def delete_document(self, document_id: str, *, space: EmbeddingSpace | None = None) -> int:
         with self._connection:
