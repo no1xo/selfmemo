@@ -122,3 +122,22 @@ and process RSS. The CI matrix compares batch sizes 1, 4, 16, and 64 with a
 fixed synthetic corpus. These results characterize orchestration overhead and
 batch call reduction; real provider/backend measurements remain necessary
 before changing production defaults.
+
+
+### Bounded reconciliation page follow-up
+
+The initial benchmark confirmed that claim payload memory scales with the number
+of rows claimed at once. `RAGEngine.reconcile_pending` now claims and processes
+pages of at most `batch_size` documents, while `limit` remains the maximum
+number of intents attempted in one invocation. Successful pages are completed
+before the next page is claimed, reducing simultaneously resident outbox
+payloads from O(limit) documents to O(batch_size) documents.
+
+A page that records a failed operation or superseded acknowledgement is fully
+processed, then the invocation stops. This is intentional: failed intents may
+become immediately eligible again, so fetching another page in the same call
+could reclaim and retry the same poison item repeatedly. A later invocation
+performs the retry. Deletes remain ordering barriers within each claimed page.
+The memory bound is document-count based, not chunk/byte based; one unusually
+large document remains indivisible to preserve vector-store replacement
+semantics.
