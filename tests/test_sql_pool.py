@@ -1,6 +1,5 @@
 """Tests for bounded DB-API connection pool lifecycle and concurrency."""
 import threading
-import time
 import unittest
 
 from selfmemo.sql_pool import DBAPIConnectionPool
