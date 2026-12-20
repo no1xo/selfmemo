@@ -92,8 +92,8 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
     # Build an optional in-memory float64 matrix once. This preserves exact
     # cosine ranking while moving the O(N*D) arithmetic from Python loops to
     # optimized native matrix multiplication.
-    rows = store.list_vectors(space=space)
     matrix_started = time.perf_counter()
+    rows = store.list_vectors(space=space)
     matrix = np.asarray(
         [json.loads(row["vector_json"]) for row in rows], dtype=np.float64,
     )
@@ -120,11 +120,11 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
     configurations = []
     for m, ef_construction in zip(m_values, ef_construction_values):
         index = hnswlib.Index(space="cosine", dim=dimensions)
+        started = time.perf_counter()
         index.init_index(
             max_elements=vector_count, M=m,
             ef_construction=ef_construction, random_seed=seed,
         )
-        started = time.perf_counter()
         index.add_items(vectors, ids=np.arange(vector_count, dtype=np.int64), num_threads=1)
         hnsw_build_seconds = time.perf_counter() - started
         index.set_num_threads(1)
