@@ -160,8 +160,10 @@ class RAGEngine:
         def fail_items(batch: list[dict[str, object]], exc: Exception) -> None:
             message = f"{type(exc).__name__}: {exc}"
             for item in batch:
-                fail(item["id"], item["revision"], message)
-                report["failed"] += 1
+                if fail(item["id"], item["revision"], message):
+                    report["failed"] += 1
+                else:
+                    report["superseded"] += 1
 
         def apply_upsert_batch(batch: list[dict[str, object]]) -> None:
             if not batch:
