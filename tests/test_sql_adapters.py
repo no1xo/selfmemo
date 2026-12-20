@@ -382,6 +382,10 @@ class SQLAdapterTests(unittest.TestCase):
         chunk = Chunk("target-chunk", "target-doc", "baseline target chunk", 0)
         self.store.stage_replication_bootstrap_documents_fenced(
             group, 5, run_id, [document])
+        self.store.upsert_document(
+            Document("target-conflict", "stale chunk owner"),
+            [Chunk("target-chunk", "target-conflict", "stale chunk", 0)],
+        )
         self.store.stage_replication_bootstrap_chunks_fenced(
             group, 5, run_id, [chunk])
         self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
@@ -402,8 +406,10 @@ class SQLAdapterTests(unittest.TestCase):
         cleanup = self.store.delete_replication_bootstrap_orphan_page_fenced(
             group, 5, run_id, limit=10)
         self.assertTrue(cleanup["complete"])
-        self.assertEqual(cleanup["deleted_document_ids"], ["target-orphan"])
+        self.assertEqual(set(cleanup["deleted_document_ids"]),
+                         {"target-conflict", "target-orphan"})
         self.assertIsNone(self.store.get_document("target-orphan"))
+        self.assertIsNone(self.store.get_document("target-conflict"))
         self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
             group, 5, run_id)["consistent"])
 
