@@ -128,10 +128,10 @@ before changing production defaults.
 
 The initial benchmark confirmed that claim payload memory scales with the number
 of rows claimed at once. `RAGEngine.reconcile_pending` now claims and processes
-pages of at most `batch_size` documents, while `limit` remains the maximum
+pages controlled by `claim_page_size` (default 32), while `batch_size` controls vector upsert grouping and `limit` remains the maximum
 number of intents attempted in one invocation. Successful pages are completed
 before the next page is claimed, reducing simultaneously resident outbox
-payloads from O(limit) documents to O(batch_size) documents.
+payloads from O(limit) documents to O(claim_page_size + batch_size) documents. The effective page size is rounded up to a multiple of the vector batch size to avoid extra partial batches.
 
 A page that records a failed operation or superseded acknowledgement is fully
 processed, then the invocation stops. This is intentional: failed intents may
