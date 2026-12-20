@@ -105,6 +105,17 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertEqual(persisted["fencing_token"], 7)
             self.assertEqual(store.list_bootstrap_documents_page(bootstrap_run_id), [staged_doc])
             self.assertEqual(store.list_bootstrap_chunks_page(bootstrap_run_id), [staged_chunk])
+            target_group = "bootstrap-target-group-" + uuid.uuid4().hex
+            self.assertTrue(peer.advance_replication_fence(target_group, 9))
+            peer.stage_replication_bootstrap_documents_fenced(
+                target_group, 9, bootstrap_run_id, [staged_doc])
+            peer.stage_replication_bootstrap_chunks_fenced(
+                target_group, 9, bootstrap_run_id, [staged_chunk])
+            self.assertTrue(peer.finalize_replication_bootstrap_document_fenced(
+                target_group, 9, bootstrap_run_id, staged_doc.id))
+            self.assertEqual(peer.get_document(staged_doc.id), staged_doc)
+            self.assertTrue(peer.begin_replication_bootstrap_document_fenced(
+                target_group, 9, bootstrap_run_id, staged_doc.id, "delete", {}))
             self.assertTrue(store.fail_replication_bootstrap_run(bootstrap_run_id))
 
             # Separate provider instances contend through the shared database row.
