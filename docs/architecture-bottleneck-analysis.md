@@ -13,7 +13,7 @@ bottleneck; workload measurements are required before changing defaults.
 | SQLite vector store | Reads every vector in the selected embedding space, JSON-decodes each vector, computes cosine similarity in Python, then sorts all candidates. | O(N*d + N log N) query work and allocation; suitable for small/local corpora, not large-scale ANN. | README already states the scale boundary. Use an ANN VectorStore adapter for large corpora; benchmark corpus-size crossover before adding complexity to core. |
 | Vector outbox reconciliation | Reads a bounded page, then embeds and upserts each document serially. | Repeated model invocation overhead and low accelerator utilization can dominate backlog drain. | Candidate for a bounded batch embed stage; preserve document-level replacement, per-item revision acknowledgement, and delete ordering. Not optimized yet. |
 | SQL replication reconciliation | Applies items serially per target and renews the lease before each item. | Per-item round trips can limit replica catch-up throughput. | Measure target apply latency, lease renewal overhead, batch size, and lag before introducing batch apply semantics. |
-| SQL connection pool | Bounded pool; default maximum size is five connections. | Pool acquisition wait can become the bottleneck before the database itself. | Expose acquisition wait/timeout telemetry and tune per workload; do not increase pool size without DB capacity measurements. |
+| SQL connection pool | Bounded pool; default maximum size is five connections. | Pool acquisition wait can become the bottleneck before the database itself. | Phase 1.31 exposes capacity-blocked wait count/total/max and acquisition timeouts through pool stats; correlate with DB-side saturation before tuning. |
 
 ## Phase 1.27 change
 
@@ -141,3 +141,25 @@ performs the retry. Deletes remain ordering barriers within each claimed page.
 The memory bound is document-count based, not chunk/byte based; one unusually
 large document remains indivisible to preserve vector-store replacement
 semantics.
+
+
+## Phase 1.31 — SQL pool acquisition telemetry
+
+DBAPIConnectionPool.stats retains its instantaneous gauges (max_size, created,
+idle, leased, closed) and adds cumulative acquisition contention counters:
+acquire_wait_count, acquire_wait_seconds_total,
+acquire_wait_seconds_max, and acquire_timeouts.
+
+Wait duration measures only time spent blocked because all pool slots were
+occupied. It excludes connection-factory creation time, time spent executing
+SQL, and database lock waits. Immediate acquisitions do not increment wait
+counters. Timeout attempts are included in wait_count and separately counted
+in acquire_timeouts. Counters are process-local and cumulative for the lifetime
+of the pool; they are not reset automatically and are not a substitute for
+per-operation histograms or database-side telemetry.
+
+Interpretation: sustained wait time with all connections leased indicates
+application-side pool saturation; low pool wait with slow statements points
+elsewhere (database execution, lock contention, network, or provider latency).
+Do not raise max_size solely to reduce wait counters: correlate with database
+connection limits, active sessions, CPU, lock waits, and query latency first.

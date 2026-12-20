@@ -510,6 +510,15 @@ store = PostgreSQLStore.connect_postgresql(
 print(store.pool_stats)
 ```
 
+Pool statistics include the current capacity gauges plus cumulative
+`acquire_wait_count`, `acquire_wait_seconds_total`,
+`acquire_wait_seconds_max`, and `acquire_timeouts`. Wait time measures only
+blocking caused by all pool slots being occupied; it excludes connection
+creation, SQL execution, and database lock waits. Counters are process-local
+and cumulative for the pool lifetime. Correlate sustained pool wait with
+database-side connection limits, active sessions, CPU, and lock telemetry
+before increasing `pool_size`.
+
 The outbox provides atomicity only inside its owning SQL database. It does not
 create a distributed transaction with a remote vector database; vector updates
 remain at-least-once and are made idempotent by the vector adapter's upsert and

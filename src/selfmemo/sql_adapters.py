@@ -2198,7 +2198,7 @@ class DBAPIStorageProvider:
             self._connection.close()
 
     @property
-    def pool_stats(self) -> dict[str, int | bool] | None:
+    def pool_stats(self) -> dict[str, int | float | bool] | None:
         return None if self._pool is None else self._pool.stats
 
     def __enter__(self) -> "DBAPIStorageProvider":
