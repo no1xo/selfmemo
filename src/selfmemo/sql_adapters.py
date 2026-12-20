@@ -1754,15 +1754,10 @@ class DBAPIStorageProvider:
         if not 1 <= len(mutations) <= 256:
             raise ValueError("mutations must contain between 1 and 256 entries")
         prepared = []
-        seen_documents: set[str] = set()
         for mutation in mutations:
             if not isinstance(mutation, (tuple, list)) or len(mutation) != 3:
                 raise ValueError("each mutation must contain document_id, operation, and payload")
             document_id, operation, payload = mutation
-            if document_id in seen_documents:
-                # Duplicate document mutations are valid and ordered; preserve them.
-                pass
-            seen_documents.add(document_id)
             prepared.append(self._prepare_replication_mutation(document_id, operation, payload))
         group = replication_group.strip()
         with self._transaction() as connection:
