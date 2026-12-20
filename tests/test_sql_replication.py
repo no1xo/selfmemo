@@ -493,6 +493,7 @@ class SQLReplicationTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaisesRegex(ValueError, "batch_size"):
                     self.engine.reconcile_pending(batch_size=value)
+        self.engine.upsert(Document("incomplete-batch-contract", "queued"), [])
         self.replica.apply_replication_fenced_batch = None
         with self.assertRaisesRegex(TypeError, "incomplete batch contract"):
             self.engine.reconcile_pending(batch_size=2)
