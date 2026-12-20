@@ -488,7 +488,7 @@ creation. It does not separately measure factory duration, SQL execution, or
 database lock waits. Counters are process-local and cumulative for the pool
 lifetime.
 
-The CI-only `benchmarks/sql_pool_contention.py` harness exercises the same
+The `benchmarks/sql_pool_contention.py` CI benchmark harness exercises the same
 bounded pool with synthetic DB-API connections across multiple pool sizes.
 It reports wait counters, request latency, throughput, and timeouts. It does
 not execute SQL and must not be used to infer a production database's optimal
