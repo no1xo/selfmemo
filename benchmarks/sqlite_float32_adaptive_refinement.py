@@ -368,6 +368,7 @@ def adversarial_sqlite(dimensions: int, seed: int) -> dict[str, object]:
     query = np.zeros(dimensions, dtype=np.float64)
     query[0] = 1.0
     values = 0.5 + np.arange(128, dtype=np.float64) * 1e-9
+    values[1] = values[0]  # exact tie exercises chunk_id ascending as a secondary key
     matrix = np.zeros((128, dimensions), dtype=np.float64)
     matrix[:, 0] = values
     matrix[:, 1] = np.sqrt(1.0 - values * values)
@@ -379,20 +380,29 @@ def adversarial_sqlite(dimensions: int, seed: int) -> dict[str, object]:
                 writer.upsert_vectors(batch)
         exact = SQLiteVectorStore(database, numpy_cache_max_bytes=16 * 1024 * 1024)
         adaptive_store = SQLiteVectorStore(database)
-        adaptive = SQLiteAdaptiveSearch(adaptive_store, space)
+        adaptive = SQLiteAdaptiveSearch(adaptive_store, space, strategy="baseline")
+        optimized_store = SQLiteVectorStore(database)
+        optimized = SQLiteAdaptiveSearch(optimized_store, space, strategy="batched-vectorized")
         try:
             expected = exact.search_vectors(tuple(query), space=space, limit=10)
             actual, candidates = adaptive.search(tuple(query), 10)
-            assert [x.chunk_id for x in actual] == [x.chunk_id for x in expected]
+            optimized_actual, optimized_candidates = optimized.search(tuple(query), 10)
+            expected_ids = [x.chunk_id for x in expected]
+            assert [x.chunk_id for x in actual] == expected_ids
+            assert [x.chunk_id for x in optimized_actual] == expected_ids
             return {
                 "exact_top_k_match": True,
+                "optimized_exact_top_k_match": True,
                 "candidate_count": candidates,
+                "optimized_candidate_count": optimized_candidates,
                 "candidate_total": len(matrix),
+                "exact_duplicate_tie_order": expected_ids[:2] == ["near-00000000", "near-00000001"],
                 "all_near_ties_refined_as_needed": candidates >= 10,
             }
         finally:
             exact.close()
             adaptive_store.close()
+            optimized_store.close()
 
 
 def main():
