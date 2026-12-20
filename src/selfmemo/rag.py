@@ -5,8 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 from collections.abc import Callable, Sequence
-from uuid import uuid4
 from numbers import Real
+from uuid import uuid4
 
 from .chunking import chunk_document
 from .evaluation import BenchmarkRunner, EvaluationDataset
