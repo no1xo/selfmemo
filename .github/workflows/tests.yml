@@ -69,6 +69,18 @@ jobs:
               assert result['external_write_invalidation_rebuild_ms'] > 0
           print(json.dumps(report, indent=2))
           PY
+      - name: Benchmark bounded SQLite snapshot probe
+        if: github.event_name != 'pull_request'
+        run: |
+          python benchmarks/sqlite_snapshot_probe.py --counts 1000,10000,100000 --repeats 200 > benchmark-results/sqlite-snapshot-probe.json
+          cat benchmark-results/sqlite-snapshot-probe.json
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: sqlite-snapshot-probe-benchmark-report
+          path: benchmark-results/sqlite-snapshot-probe.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
