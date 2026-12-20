@@ -12,7 +12,7 @@ from .chunking import chunk_document
 from .evaluation import BenchmarkRunner, EvaluationDataset
 from .external import normalize_external_results
 from .models import Chunk, ConsistencyReport, Document, EmbeddingMigrationReport, EmbeddingSpace, IngestReport, SearchResult, VectorRecord
-from .ports import EmbeddingProvider, RAGProvider, StorageProvider, VectorStore
+from .ports import BatchVectorStore, EmbeddingProvider, RAGProvider, StorageProvider, VectorStore
 
 
 def _validated_embedding_batch(values: object, *, expected_count: int, dimensions: int) -> tuple[tuple[float, ...], ...]:
@@ -932,9 +932,8 @@ class RAGEngine:
             expected_count=len(raw_queries),
             dimensions=self.embedding_provider.space.dimensions,
         )
-        batch_search = getattr(self.vector_store, "search_vectors_batch", None)
-        if callable(batch_search):
-            results = batch_search(
+        if isinstance(self.vector_store, BatchVectorStore):
+            results = self.vector_store.search_vectors_batch(
                 vectors, space=self.embedding_provider.space, limit=limit
             )
             if isinstance(results, (str, bytes)) or not isinstance(results, Sequence):

@@ -1,6 +1,6 @@
 """Ports (interfaces) for replaceable storage, embedding, and retrieval providers."""
 from __future__ import annotations
-from typing import Protocol, Sequence
+from typing import Protocol, Sequence, runtime_checkable
 from .models import Chunk, Document, EmbeddingSpace, MemoryRecord, SearchResult, VectorRecord
 
 class DocumentStore(Protocol):
@@ -27,6 +27,14 @@ class VectorStore(Protocol):
                        limit: int = 5) -> list[SearchResult]: ...
     def delete_document(self, document_id: str, *,
                         space: EmbeddingSpace | None = None) -> int: ...
+
+@runtime_checkable
+class BatchVectorStore(Protocol):
+    """Optional capability for vector stores that retrieve multiple queries in one call."""
+    def search_vectors_batch(
+        self, query_vectors: Sequence[Sequence[float]], *, space: EmbeddingSpace,
+        limit: int = 5,
+    ) -> list[list[SearchResult]]: ...
 
 class VectorStoreInspection(Protocol):
     """Optional capability for migration and full-index consistency audits."""

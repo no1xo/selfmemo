@@ -265,3 +265,13 @@ class SemanticBatchSearchTests(unittest.TestCase):
         rag = RAGEngine(self.store, embedding_provider=WrongCountEmbedding(), vector_store=self.vectors)
         with self.assertRaisesRegex(ValueError, "unexpected number"):
             rag.search_semantic_batch(["one", "two"])
+
+
+    def test_optional_batch_vector_store_protocol_is_detected(self):
+        from selfmemo import BatchVectorStore
+        self.assertIsInstance(self.vectors, BatchVectorStore)
+
+        class LegacyVectorStore:
+            def search_vectors(self, query_vector, *, space, limit=5):
+                return []
+        self.assertNotIsInstance(LegacyVectorStore(), BatchVectorStore)
