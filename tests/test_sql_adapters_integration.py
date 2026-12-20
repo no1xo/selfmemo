@@ -384,6 +384,10 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                         "replica-mysql", bootstrap_run_id, batch_size=1)
             finally:
                 primary.advance_replication_bootstrap_replica_cursor = original_advance_cursor
+            blocked_outbox = engine.reconcile_pending()
+            self.assertEqual(blocked_outbox.replicated, 0)
+            self.assertGreater(blocked_outbox.lease_skipped, 0)
+            self.assertIsNone(replica.get_document(bootstrap_documents[0].id))
 
             original_stage_chunks = replica.stage_replication_bootstrap_chunks_fenced
             injected = {"done": False}
