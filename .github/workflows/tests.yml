@@ -269,6 +269,50 @@ jobs:
           path: benchmark-results/numpy-cutoff-tie-selection.json
           if-no-files-found: error
           retention-days: 14
+      - name: Benchmark deterministic numeric tie ranks
+        run: |
+          mkdir -p benchmark-results
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python benchmarks/numpy_numeric_tie_rank.py --counts 1000 --ks 10,50 --dimensions 384 --queries 8 --repeats 5 > benchmark-results/numpy-numeric-tie-rank.json
+          else
+            python benchmarks/numpy_numeric_tie_rank.py --counts 1000,5000,10000 --ks 10,50,100 --dimensions 384 --queries 32 --repeats 7 > benchmark-results/numpy-numeric-tie-rank.json
+          fi
+          cat benchmark-results/numpy-numeric-tie-rank.json
+      - name: Validate deterministic numeric tie ranks
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/numpy-numeric-tie-rank.json").read_text())
+          assert report["benchmark"] == "numpy-numeric-tie-rank"
+          assert report["synthetic"] is True
+          assert report["adversarial_validation"] == {
+              "large_duplicate_cutoff_ties": True,
+              "near_tie_scores": True,
+              "deterministic_chunk_id_order": True,
+          }
+          expected_counts = [1000] if "${{ github.event_name }}" == "pull_request" else [1000, 5000, 10000]
+          expected_ks = [10, 50] if "${{ github.event_name }}" == "pull_request" else [10, 50, 100]
+          assert [item["vectors"] for item in report["results"]] == [
+              count for count in expected_counts for _ in expected_ks
+          ]
+          assert [item["k"] for item in report["results"]] == expected_ks * len(expected_counts)
+          for item in report["results"]:
+              assert item["exact_ids_and_scores_match"] is True
+              assert item["numeric_rank_bytes"] == item["vectors"] * 8
+              assert item["rank_build_ms"] > 0
+              for method in ("string_lexsort", "numeric_rank_lexsort", "numeric_rank_stable_two_pass"):
+                  assert item["timings"][method]["p50_ms"] > 0
+                  assert item["timings"][method]["p95_ms"] > 0
+          print("Validated exact deterministic top-k parity and numeric-rank cache costs.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-numeric-tie-rank-report
+          path: benchmark-results/numpy-numeric-tie-rank.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Benchmark SQLite batch cutoff-tie selection end to end
         run: |
           mkdir -p benchmark-results
