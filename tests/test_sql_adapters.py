@@ -313,6 +313,9 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(self.store.set_replication_bootstrap_verification_watermark("run-1", 2))
         self.assertTrue(self.store.transition_replication_bootstrap_phase(
             "run-1", "journal-replay", "verify"))
+        with self.assertRaises(StaleReplicationTokenError):
+            self.store.finish_replication_bootstrap_run(
+                "run-1", 2, consistent=True, fencing_token=6)
         self.assertTrue(self.store.finish_replication_bootstrap_run(
             "run-1", 2, consistent=True, fencing_token=7))
         self.assertEqual(self.store.get_replication_bootstrap_run("run-1")["status"], "complete")
