@@ -137,6 +137,18 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
             self.assertEqual(store._numpy_cache_bytes, 0)
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_cache_applies_chunk_id_tie_break_at_top_k_boundary(self):
+        space = EmbeddingSpace("test", "tie-cache", "1", 3)
+        records = [
+            VectorRecord("doc", chunk_id, space, (1, 0, 0))
+            for chunk_id in ("zeta", "alpha", "gamma", "beta", "delta")
+        ]
+        with SQLiteVectorStore(numpy_cache_max_bytes=4096) as store:
+            store.upsert_vectors(records)
+            results = store.search_vectors((1, 0, 0), space=space, limit=3)
+            self.assertEqual([item.chunk_id for item in results], ["alpha", "beta", "delta"])
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
     def test_numpy_cache_uses_aggregate_lru_budget_across_spaces(self):
         first = EmbeddingSpace("test", "first", "1", 2)
         second = EmbeddingSpace("test", "second", "1", 2)
