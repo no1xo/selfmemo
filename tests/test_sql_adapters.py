@@ -392,8 +392,12 @@ class SQLAdapterTests(unittest.TestCase):
             group, 5, run_id, document.id))
         self.assertEqual(self.store.get_document(document.id), document)
         self.assertEqual(self.store.list_document_chunks(), [chunk])
-        self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
-            group, 5, run_id)["consistent"])
+        initial_audit = self.store.audit_replication_bootstrap_staging_fenced(
+            group, 5, run_id)
+        # The conflicting chunk owner remains an extra target document until
+        # the bounded orphan cleanup phase, so the full-corpus audit must flag it.
+        self.assertFalse(initial_audit["consistent"])
+        self.assertEqual(initial_audit["orphan_documents"], 1)
         self.store.upsert_document(Document("target-doc", "out-of-band drift"), [])
         drift = self.store.audit_replication_bootstrap_staging_fenced(group, 5, run_id)
         self.assertFalse(drift["consistent"])
@@ -408,6 +412,8 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(cleanup["complete"])
         self.assertEqual(set(cleanup["deleted_document_ids"]),
                          {"target-conflict", "target-orphan"})
+        self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
+            group, 5, run_id)["consistent"])
         self.assertIsNone(self.store.get_document("target-orphan"))
         self.assertIsNone(self.store.get_document("target-conflict"))
         self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
