@@ -433,3 +433,50 @@ jobs:
           path: benchmark-results/*.json
           if-no-files-found: error
           retention-days: 14
+
+  sql-replication-fanout-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Run SQL replication fan-out matrix
+        run: |
+          mkdir -p benchmark-results
+          for targets in 1 2 4 8; do
+            python benchmarks/sql_replication_fanout.py --documents 64 --targets "$targets" --apply-delay-ms 2 --max-workers 4 > "benchmark-results/targets-$targets.json"
+          done
+      - name: Validate SQL replication fan-out reports
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          for targets in (1, 2, 4, 8):
+              report = json.loads((Path("benchmark-results") / f"targets-{targets}.json").read_text())
+              assert report["synthetic"] is True
+              assert report["documents"] == 64
+              assert report["replica_targets"] == targets
+              sequential, parallel = report["results"]
+              expected = 64 * targets
+              for result in (sequential, parallel):
+                  assert result["replication_operations"] == expected
+                  assert result["applied_operations"] == expected
+                  assert result["pending_after"] == 0
+                  assert result["failed"] == result["lease_skipped"] == 0
+                  assert result["elapsed_seconds"] > 0
+                  assert result["operations_per_second"] > 0
+              if targets > 1:
+                  assert parallel["elapsed_seconds"] < sequential["elapsed_seconds"]
+              print(f"Validated targets={targets}: sequential={sequential['operations_per_second']} ops/sec, parallel={parallel['operations_per_second']} ops/sec")
+          PY
+      - name: Upload SQL replication benchmark reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: sql-replication-fanout-benchmark-reports
+          path: benchmark-results/*.json
+          if-no-files-found: error
+          retention-days: 14
