@@ -383,3 +383,53 @@ jobs:
           path: benchmark-results/*.json
           if-no-files-found: error
           retention-days: 14
+
+
+  sql-pool-contention-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Run synthetic SQL pool contention matrix
+        run: |
+          mkdir -p benchmark-results
+          for pool_size in 1 2 4 8; do
+            python benchmarks/sql_pool_contention.py --workers 16 --pool-size "$pool_size" --requests-per-worker 20 --hold-ms 2 --factory-delay-ms 1 --acquire-timeout-ms 10000 > "benchmark-results/pool-$pool_size.json"
+          done
+      - name: Validate SQL pool contention reports
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          for pool_size in (1, 2, 4, 8):
+              report = json.loads((Path("benchmark-results") / f"pool-{pool_size}.json").read_text())
+              config = report["configuration"]
+              result = report["result"]
+              assert config["workers"] == 16
+              assert config["pool_size"] == pool_size
+              assert config["requests_per_worker"] == 20
+              assert result["attempted"] == result["succeeded"] == 320
+              assert result["timeouts"] == 0
+              assert result["connections_created"] <= pool_size
+              assert result["pool"]["created"] == result["pool"]["idle"]
+              assert result["pool"]["leased"] == 0
+              assert result["pool"]["acquire_timeouts"] == 0
+              assert result["elapsed_seconds"] > 0
+              assert result["throughput_requests_per_second"] > 0
+              assert result["request_latency_ms"]["p99"] is not None
+              if pool_size < 16:
+                  assert result["pool"]["acquire_wait_count"] > 0
+              print(f"Validated pool_size={pool_size}: {result['throughput_requests_per_second']} requests/sec")
+          PY
+      - name: Upload SQL pool benchmark reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: sql-pool-contention-benchmark-reports
+          path: benchmark-results/*.json
+          if-no-files-found: error
+          retention-days: 14

@@ -18,8 +18,9 @@ class DBAPIConnectionPool:
 
     The stats property exposes instantaneous pool gauges plus cumulative
     acquisition contention counters. Wait time measures time blocked because
-    every pool slot was occupied; connection-factory latency and SQL execution
-    time are deliberately excluded.
+    all pool capacity is leased or reserved for connection creation. It is
+    separate from SQL execution time; waiters can include another thread's
+    connection-factory duration while that reservation is in progress.
     """
 
     def __init__(
