@@ -171,11 +171,6 @@ class HybridRetrievalTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "parallel"):
             self.rag.search_hybrid("database", parallel=1)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_hybrid_batch_matches_individual_searches(self):
         self.rag.add_document(Document("db", "A database stores records with SQL."))
         self.rag.add_document(Document("garden", "A garden contains flowers."))
@@ -238,3 +233,7 @@ if __name__ == "__main__":
             self.rag.search_hybrid_batch(["valid"], rrf_k=True)
         with self.assertRaisesRegex(ValueError, "weight"):
             self.rag.search_hybrid_batch(["valid"], lexical_weight=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
