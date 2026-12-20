@@ -1607,6 +1607,33 @@ class DBAPIStorageProvider:
                 "DELETE FROM selfmemo_replication_outbox WHERE id=%s AND revision=%s", (item_id, revision))
             return count == 1
 
+    def complete_replication_batch(
+        self, items: Sequence[tuple[int, int]],
+    ) -> int:
+        """Acknowledge a bounded set of matching outbox revisions in one transaction."""
+        if isinstance(items, (str, bytes)) or not isinstance(items, Sequence):
+            raise TypeError("items must be a sequence of (item_id, revision) pairs")
+        if not 1 <= len(items) <= 256:
+            raise ValueError("items must contain between 1 and 256 entries")
+        normalized = []
+        for item in items:
+            if (not isinstance(item, (tuple, list)) or len(item) != 2
+                    or any(isinstance(value, bool) or not isinstance(value, int) or value <= 0
+                           for value in item)):
+                raise ValueError("each item must contain positive integer item_id and revision values")
+            normalized.append((item[0], item[1]))
+        if len({item_id for item_id, _ in normalized}) != len(normalized):
+            raise ValueError("items must not contain duplicate item IDs")
+        values = ", ".join(["(%s, %s)"] * len(normalized))
+        params = tuple(value for item in normalized for value in item)
+        with self._transaction() as connection:
+            _, count = self._execute(
+                connection,
+                f"DELETE FROM selfmemo_replication_outbox WHERE (id, revision) IN ({values})",
+                params,
+            )
+            return count
+
     def fail_replication(self, item_id: int, revision: int, error: str) -> bool:
         with self._transaction() as connection:
             _, count = self._execute(connection,
@@ -1647,6 +1674,44 @@ class DBAPIStorageProvider:
                     (fencing_token, group))
             return True
 
+    def _prepare_replication_mutation(
+        self, document_id: str, operation: str, payload: dict[str, object],
+    ) -> tuple[str, str, Document | None, list[Chunk]]:
+        if not isinstance(document_id, str) or not document_id:
+            raise ValueError("document_id must be a non-empty string")
+        if not isinstance(operation, str) or operation not in {"upsert", "delete"}:
+            raise ValueError("operation must be 'upsert' or 'delete'")
+        if not isinstance(payload, dict):
+            raise TypeError("payload must be a dictionary")
+        if operation == "delete":
+            return document_id, operation, None, []
+        raw_doc = payload.get("document")
+        raw_chunks = payload.get("chunks")
+        if not isinstance(raw_doc, dict) or raw_doc.get("id") != document_id:
+            raise ValueError("upsert payload document ID does not match document_id")
+        if not isinstance(raw_chunks, list):
+            raise ValueError("upsert payload chunks must be a list")
+        document = Document(raw_doc["id"], raw_doc["text"], raw_doc.get("metadata", {}))
+        chunks = [Chunk(
+            raw["id"], raw["document_id"], raw["text"], raw["ordinal"],
+            raw.get("metadata", {}),
+        ) for raw in raw_chunks]
+        prepared = self._validate_chunks(document, chunks)
+        return document_id, operation, document, prepared
+
+    def _apply_prepared_replication_mutation(
+        self, connection: Any,
+        mutation: tuple[str, str, Document | None, list[Chunk]],
+    ) -> None:
+        document_id, operation, document, chunks = mutation
+        if operation == "delete":
+            self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
+            self._execute(connection, "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+        else:
+            if document is None:
+                raise RuntimeError("prepared upsert is missing its document")
+            self._write_document(connection, document, chunks)
+
     def apply_replication_fenced(
         self, replication_group: str, fencing_token: int, document_id: str,
         operation: str, payload: dict[str, object],
@@ -1656,14 +1721,10 @@ class DBAPIStorageProvider:
             raise ValueError("replication_group must be a non-empty string of at most 255 characters")
         if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
             raise ValueError("fencing_token must be a positive integer")
-        if not isinstance(document_id, str) or not document_id:
-            raise ValueError("document_id must be a non-empty string")
-        if not isinstance(operation, str) or operation not in {"upsert", "delete"}:
-            raise ValueError("operation must be 'upsert' or 'delete'")
-        if not isinstance(payload, dict):
-            raise TypeError("payload must be a dictionary")
+        mutation = self._prepare_replication_mutation(document_id, operation, payload)
+        group = replication_group.strip()
         with self._transaction() as connection:
-            current = self._lock_replication_fence(connection, replication_group.strip())
+            current = self._lock_replication_fence(connection, group)
             if fencing_token < current:
                 raise StaleReplicationTokenError(
                     f"stale fencing token {fencing_token}; replica has accepted token {current}"
@@ -1671,24 +1732,51 @@ class DBAPIStorageProvider:
             if fencing_token > current:
                 self._execute(connection,
                     "UPDATE selfmemo_replication_fences SET fencing_token=%s WHERE replication_group=%s",
-                    (fencing_token, replication_group.strip()))
-            if operation == "delete":
-                self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
-                self._execute(connection, "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
-            else:
-                raw_doc = payload.get("document")
-                raw_chunks = payload.get("chunks")
-                if not isinstance(raw_doc, dict) or raw_doc.get("id") != document_id:
-                    raise ValueError("upsert payload document ID does not match document_id")
-                if not isinstance(raw_chunks, list):
-                    raise ValueError("upsert payload chunks must be a list")
-                document = Document(raw_doc["id"], raw_doc["text"], raw_doc.get("metadata", {}))
-                chunks = [Chunk(
-                    raw["id"], raw["document_id"], raw["text"], raw["ordinal"],
-                    raw.get("metadata", {}),
-                ) for raw in raw_chunks]
-                prepared = self._validate_chunks(document, chunks)
-                self._write_document(connection, document, prepared)
+                    (fencing_token, group))
+            self._apply_prepared_replication_mutation(connection, mutation)
+            return True
+
+    def apply_replication_fenced_batch(
+        self, replication_group: str, fencing_token: int,
+        mutations: Sequence[tuple[str, str, dict[str, object]]],
+    ) -> bool:
+        """Atomically apply ordered replica mutations while locking the fence once.
+
+        The batch is all-or-nothing. Callers may safely replay it after an
+        ambiguous commit because each document upsert/delete is idempotent.
+        """
+        if not isinstance(replication_group, str) or not replication_group.strip() or len(replication_group) > 255:
+            raise ValueError("replication_group must be a non-empty string of at most 255 characters")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+        if isinstance(mutations, (str, bytes)) or not isinstance(mutations, Sequence):
+            raise TypeError("mutations must be a sequence")
+        if not 1 <= len(mutations) <= 256:
+            raise ValueError("mutations must contain between 1 and 256 entries")
+        prepared = []
+        seen_documents: set[str] = set()
+        for mutation in mutations:
+            if not isinstance(mutation, (tuple, list)) or len(mutation) != 3:
+                raise ValueError("each mutation must contain document_id, operation, and payload")
+            document_id, operation, payload = mutation
+            if document_id in seen_documents:
+                # Duplicate document mutations are valid and ordered; preserve them.
+                pass
+            seen_documents.add(document_id)
+            prepared.append(self._prepare_replication_mutation(document_id, operation, payload))
+        group = replication_group.strip()
+        with self._transaction() as connection:
+            current = self._lock_replication_fence(connection, group)
+            if fencing_token < current:
+                raise StaleReplicationTokenError(
+                    f"stale fencing token {fencing_token}; replica has accepted token {current}"
+                )
+            if fencing_token > current:
+                self._execute(connection,
+                    "UPDATE selfmemo_replication_fences SET fencing_token=%s WHERE replication_group=%s",
+                    (fencing_token, group))
+            for mutation in prepared:
+                self._apply_prepared_replication_mutation(connection, mutation)
             return True
 
     def _accept_bootstrap_fence(self, connection: Any, replication_group: str,
