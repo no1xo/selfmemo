@@ -69,6 +69,40 @@ jobs:
               assert result['external_write_invalidation_rebuild_ms'] > 0
           print(json.dumps(report, indent=2))
           PY
+      - name: Evaluate SQLite end-to-end float32 adaptive refinement
+        run: |
+          mkdir -p benchmark-results
+          python benchmarks/sqlite_float32_adaptive_refinement.py --counts 1000,5000,10000 --dimensions 384 --queries 12 --repeats 3 > benchmark-results/sqlite-float32-adaptive-refinement.json
+          cat benchmark-results/sqlite-float32-adaptive-refinement.json
+      - name: Validate SQLite adaptive refinement exactness and invalidation
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/sqlite-float32-adaptive-refinement.json").read_text())
+          assert report["benchmark"] == "sqlite-float32-adaptive-refinement-e2e"
+          assert report["synthetic"] is True
+          assert [item["vectors"] for item in report["results"]] == [1000, 5000, 10000]
+          for item in report["results"]:
+              assert item["exact_top_k_matches"] == item["exact_top_k_total"] == 12
+              assert item["external_write_invalidation_parity"] is True
+              assert item["all_queries_exact"] is True
+              assert item["adaptive_candidate_count_p50"] >= 10
+              assert item["adaptive_candidate_count_max"] <= item["vectors"]
+              assert item["adaptive_cache_array_bytes"] < item["exact_numpy_cache_array_bytes"]
+              assert item["adaptive_sqlite_end_to_end"]["p50_ms"] > 0
+              assert item["exact_numpy_cache_warm"]["p50_ms"] > 0
+              assert item["external_write_rebuild_ms"] > 0
+          assert report["adversarial_near_tie"]["exact_top_k_match"] is True
+          print("Validated SQLite end-to-end exact parity, external-write invalidation, and near-tie refinement.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-float32-adaptive-refinement-e2e-report
+          path: benchmark-results/sqlite-float32-adaptive-refinement.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Benchmark bounded SQLite snapshot probe
         run: |
           mkdir -p benchmark-results
