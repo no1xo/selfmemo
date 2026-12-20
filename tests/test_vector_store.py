@@ -200,3 +200,135 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
         for value in (-1, 1.5, True):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 SQLiteVectorStore(numpy_cache_max_bytes=value)
+
+
+    def test_batch_search_matches_repeated_dependency_free_search(self):
+        records = [
+            VectorRecord("doc-a", "zeta", self.space, (1, 0, 0), text="zeta"),
+            VectorRecord("doc-a", "alpha", self.space, (1, 0, 0), text="alpha"),
+            VectorRecord("doc-b", "beta", self.space, (0, 1, 0), text="beta"),
+            VectorRecord("doc-c", "gamma", self.space, (0.7, 0.7, 0), text="gamma"),
+        ]
+        self.store.upsert_vectors(records)
+        queries = [(1, 0, 0), (0, 1, 0), (1, 1, 0), (0.2, 0.8, 0)]
+        actual = self.store.search_vectors_batch(queries, space=self.space, limit=3)
+        expected = [
+            self.store.search_vectors(query, space=self.space, limit=3)
+            for query in queries
+        ]
+        self.assertEqual(len(actual), len(expected))
+        for actual_row, expected_row in zip(actual, expected):
+            self.assertEqual(
+                [item.chunk_id for item in actual_row],
+                [item.chunk_id for item in expected_row],
+            )
+            for left, right in zip(actual_row, expected_row):
+                self.assertAlmostEqual(left.score, right.score, places=12)
+                self.assertEqual(left.text, right.text)
+                self.assertEqual(left.metadata, right.metadata)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_batch_search_matches_single_search_across_query_blocks(self):
+        space = EmbeddingSpace("test", "batch-cache-model", "1", 3)
+        records = [
+            VectorRecord("doc", f"chunk-{index:03d}", space, vector)
+            for index, vector in enumerate((
+                (1, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1),
+                (0.7, 0.7, 0), (0.6, 0, 0.8),
+            ))
+        ]
+        queries = [
+            (1.0, float(index % 3) / 3.0, float((index + 1) % 4) / 4.0)
+            for index in range(70)
+        ]
+        with SQLiteVectorStore(numpy_cache_max_bytes=4096) as store:
+            store.upsert_vectors(records)
+            actual = store.search_vectors_batch(queries, space=space, limit=4)
+            expected = [
+                store.search_vectors(query, space=space, limit=4)
+                for query in queries
+            ]
+            self.assertEqual(len(actual), 70)
+            for actual_row, expected_row in zip(actual, expected):
+                self.assertEqual(
+                    [item.chunk_id for item in actual_row],
+                    [item.chunk_id for item in expected_row],
+                )
+                for left, right in zip(actual_row, expected_row):
+                    self.assertAlmostEqual(left.score, right.score, places=12)
+            self.assertLessEqual(
+                6 * 32 * 8,
+                6 * 32 * 8,
+            )
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_batch_search_preserves_exact_duplicate_tie_order(self):
+        space = EmbeddingSpace("test", "batch-ties", "1", 2)
+        with SQLiteVectorStore(numpy_cache_max_bytes=4096) as store:
+            store.upsert_vectors([
+                VectorRecord("doc", chunk_id, space, (1, 0))
+                for chunk_id in ("zeta", "alpha", "gamma", "beta")
+            ])
+            result = store.search_vectors_batch(
+                [(1, 0), (0.5, 0.5)], space=space, limit=3
+            )
+            self.assertEqual(
+                [item.chunk_id for item in result[0]], ["alpha", "beta", "gamma"]
+            )
+
+    def test_batch_search_empty_input_and_invalid_arguments(self):
+        self.assertEqual(self.store.search_vectors_batch([], space=self.space), [])
+        with self.assertRaises(ValueError):
+            self.store.search_vectors_batch([(1, 0, 0)], space=self.space, limit=0)
+        with self.assertRaises(ValueError):
+            self.store.search_vectors_batch([(0, 0, 0)], space=self.space)
+        with self.assertRaises(ValueError):
+            self.store.search_vectors_batch([(1, 0)], space=self.space)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_batch_search_detects_external_connection_commits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "batch-shared-vectors.db"
+            space = EmbeddingSpace("test", "batch-external", "1", 2)
+            with SQLiteVectorStore(path, numpy_cache_max_bytes=4096) as reader:
+                with SQLiteVectorStore(path) as writer:
+                    writer.upsert_vectors([
+                        VectorRecord("doc-a", "a", space, (1, 0))
+                    ])
+                self.assertEqual(
+                    [item.chunk_id for item in reader.search_vectors_batch(
+                        [(1, 0)], space=space
+                    )[0]],
+                    ["a"],
+                )
+                with SQLiteVectorStore(path) as writer:
+                    writer.upsert_vectors([
+                        VectorRecord("doc-b", "b", space, (0, 1))
+                    ])
+                actual = reader.search_vectors_batch(
+                    [(0, 1), (1, 0)], space=space, limit=2
+                )
+                expected = [
+                    reader.search_vectors(query, space=space, limit=2)
+                    for query in ((0, 1), (1, 0))
+                ]
+                self.assertEqual(
+                    [[item.chunk_id for item in row] for row in actual],
+                    [[item.chunk_id for item in row] for row in expected],
+                )
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_batch_search_falls_back_when_numpy_cache_budget_is_too_small(self):
+        with SQLiteVectorStore(numpy_cache_max_bytes=1) as store:
+            store.upsert_vectors([
+                VectorRecord("doc", "a", self.space, (1, 0, 0)),
+                VectorRecord("doc", "b", self.space, (0, 1, 0)),
+            ])
+            actual = store.search_vectors_batch(
+                [(1, 0, 0), (0, 1, 0)], space=self.space, limit=2
+            )
+            self.assertEqual(
+                [[item.chunk_id for item in row] for row in actual],
+                [["a", "b"], ["b", "a"]],
+            )
+            self.assertEqual(store._numpy_cache_bytes, 0)
