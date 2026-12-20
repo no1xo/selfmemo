@@ -186,3 +186,13 @@ connections execute no SQL. It cannot identify an optimal production pool
 size or predict PostgreSQL/MySQL/MariaDB throughput. Production sizing must
 use the same workload against the target database while collecting database
 connection counts, query latency, lock waits, CPU, and pool wait telemetry.
+
+## Phase 1.33 — bounded parallel SQL replica reconciliation
+
+The replication worker previously processed replica target groups sequentially. Phase 1.33 adds opt-in `parallel_targets=True` with a bounded `max_target_workers` setting (1–32). Target groups are independent because each has its own durable primary-side lease and replica-side fencing group. Within each target, journal events remain strictly sequential: no parallel writes are issued to one replica, preserving per-target event order and revision-checked acknowledgement behavior.
+
+Parallel mode requires the primary provider and every selected replica provider to support concurrent calls. It is disabled by default for compatibility with custom or thread-affine providers. The worker pool is scoped to one reconciliation invocation and its size is capped by the number of target groups.
+
+The synthetic benchmark `benchmarks/sql_replication_fanout.py` exercises the real `SQLReplicationEngine` orchestration with thread-safe deterministic providers. It varies target count and injects per-apply latency, then verifies that all expected outbox operations were applied and acknowledged. CI compares sequential and parallel elapsed time for 1, 2, 4, and 8 targets. These results are not a real SQL/network performance forecast; they isolate target-level fan-out behavior. With one target there is no fan-out gain. Actual benefit depends on target count, provider concurrency safety, SQL pool headroom, and replica-side latency.
+
+Correctness guardrails: target-level leases and fencing remain unchanged; operations within one target are never reordered; outbox acknowledgements remain revision-checked; the default execution path remains sequential.

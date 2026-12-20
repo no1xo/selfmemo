@@ -7,6 +7,7 @@ Delivery remains at-least-once and cross-database transactions are not claimed.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import hashlib
 import json
@@ -189,42 +190,60 @@ class SQLReplicationEngine:
             message += f"; failed to persist retry state: {type(persist_exc).__name__}: {persist_exc}"
         failures.append(SQLReplicationFailure(item_id, target_id, message))
 
-    def reconcile_pending(self, *, limit: int = 100) -> SQLReplicationReport:
+    def reconcile_pending(
+        self, *, limit: int = 100, parallel_targets: bool = False,
+        max_target_workers: int = 4,
+    ) -> SQLReplicationReport:
+        """Replay pending intents, optionally processing independent replicas concurrently.
+
+        Parallel mode is opt-in. It requires the primary and all selected replica
+        providers to be safe for concurrent calls. Events for each individual
+        replica remain strictly sequential to preserve that target's journal
+        order; only distinct replica targets execute concurrently.
+        """
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
+        if not isinstance(parallel_targets, bool):
+            raise TypeError("parallel_targets must be a bool")
+        if (isinstance(max_target_workers, bool) or not isinstance(max_target_workers, int)
+                or not 1 <= max_target_workers <= 32):
+            raise ValueError("max_target_workers must be an integer from 1 to 32")
         pending = self.primary.pending_replication(limit=limit)
         by_target: dict[str, list[dict[str, object]]] = {}
         for item in pending:
             by_target.setdefault(str(item["target_backend_id"]), []).append(item)
 
-        replicated = failed = superseded = lease_skipped = 0
-        failures: list[SQLReplicationFailure] = []
         # Every invocation gets a distinct owner, including concurrent calls
-        # made by the same engine instance.
+        # made by the same engine instance. Each target has an independent lease.
         coordinator = SQLLeaseCoordinator(
             self.primary, owner_id=(self.worker_id[:190] + "-" + uuid4().hex)
         )
-        for target_id, items in by_target.items():
+
+        def reconcile_target(
+            target_id: str, items: list[dict[str, object]],
+        ) -> tuple[int, int, int, int, list[SQLReplicationFailure]]:
+            replicated = failed = superseded = lease_skipped = 0
+            failures: list[SQLReplicationFailure] = []
             try:
                 target = self.registry.require("sql", target_id)
                 if target.descriptor.role != "replica":
                     raise ValueError("outbox target is no longer registered as a replica")
                 active_bootstrap = getattr(self.primary, "claimed_replication_bootstrap_run", None)
                 if callable(active_bootstrap) and active_bootstrap(target_id) is not None:
-                    lease_skipped += len(items)
-                    continue
+                    return 0, 0, 0, len(items), failures
                 lease = coordinator.acquire(
                     self._lease_name(target_id), ttl_seconds=self.lease_ttl_seconds
                 )
                 if lease is None:
-                    lease_skipped += len(items)
-                    continue
+                    return 0, 0, 0, len(items), failures
                 try:
                     group = self._replication_group(target_id)
                     if not target.provider.advance_replication_fence(group, lease.fencing_token):
                         raise RuntimeError(
                             "replica has already accepted a higher fencing token; refusing stale worker"
                         )
+                    # Preserve strict per-target order. Parallelism is only across
+                    # independent replica databases, never within this sequence.
                     for index, item in enumerate(items):
                         if not coordinator.renew(
                             lease, ttl_seconds=self.lease_ttl_seconds
@@ -249,9 +268,7 @@ class SQLReplicationEngine:
                             failed += 1
                             self._record_failure(item, exc, failures)
                 finally:
-                    # Lease expiry is the recovery path if the release call
-                    # itself fails; do not reclassify already-committed replica
-                    # writes as failed deliveries.
+                    # Lease expiry is the recovery path if release itself fails.
                     try:
                         coordinator.release(lease)
                     except Exception:
@@ -260,7 +277,23 @@ class SQLReplicationEngine:
                 for item in items:
                     failed += 1
                     self._record_failure(item, exc, failures)
+            return replicated, failed, superseded, lease_skipped, failures
 
+        target_items = list(by_target.items())
+        if parallel_targets and len(target_items) > 1:
+            worker_count = min(max_target_workers, len(target_items))
+            with ThreadPoolExecutor(max_workers=worker_count) as executor:
+                results = list(executor.map(
+                    lambda pair: reconcile_target(pair[0], pair[1]), target_items
+                ))
+        else:
+            results = [reconcile_target(target_id, items) for target_id, items in target_items]
+
+        replicated = sum(result[0] for result in results)
+        failed = sum(result[1] for result in results)
+        superseded = sum(result[2] for result in results)
+        lease_skipped = sum(result[3] for result in results)
+        failures = [failure for result in results for failure in result[4]]
         return SQLReplicationReport(
             len(pending), replicated, failed, superseded, tuple(failures), lease_skipped
         )

@@ -977,3 +977,19 @@ measured interval. The reconciler claims and processes bounded pages controlled 
 of a specific embedding model or remote vector database, and tracemalloc does
 not include native allocations or total process RSS. Each document remains an
 atomic vector-store upsert.
+
+## Phase 1.33 — bounded parallel SQL replica reconciliation
+
+`SQLReplicationEngine.reconcile_pending()` can opt into parallel processing of independent replica targets:
+
+```python
+report = worker.reconcile_pending(
+    limit=1000,
+    parallel_targets=True,
+    max_target_workers=4,
+)
+```
+
+Parallel mode is disabled by default. It requires the primary provider and selected replica providers to be safe for concurrent calls. Work for one replica remains strictly sequential, preserving that target's outbox order, lease ownership, fencing token, and revision-checked acknowledgements. Only different replica targets run concurrently. The worker count is explicitly bounded (1–32) and capped by the number of targets in the current page. A single-replica deployment receives no parallel fan-out benefit.
+
+`benchmarks/sql_replication_fanout.py` compares sequential and parallel reconciliation using deterministic synthetic providers and injected per-apply latency. CI validates full outbox drainage and compares elapsed time across 1, 2, 4, and 8 targets. This measures orchestration behavior, not actual SQL server or network throughput; production gains depend on replica count, provider concurrency safety, pool capacity, and real apply latency.
