@@ -949,7 +949,7 @@ Vary `--batch-size`, `--chunks-per-document`, `--chunk-bytes`,
 payload-density, and adapter-latency effects. The JSON report includes document
 and vector throughput, embedding/upsert call counts, reconciliation outcomes,
 and Python-traced peak allocation. Outbox population is excluded from the
-measured interval. The benchmark is synthetic: it does not predict performance
+measured interval. The reconciler claims and processes bounded pages of at most `batch_size` documents rather than loading the entire `limit` into memory. If a page records a failure or superseded acknowledgement, the invocation stops after finishing that page; a later invocation retries the remaining intents without immediately reclaiming the failed page. A single document's chunks remain indivisible. The benchmark is synthetic: it does not predict performance
 of a specific embedding model or remote vector database, and tracemalloc does
 not include native allocations or total process RSS. Each document remains an
 atomic vector-store upsert.
