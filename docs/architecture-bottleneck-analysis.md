@@ -1,0 +1,61 @@
+# Architecture bottleneck analysis
+
+This document records code-backed bottleneck candidates and the order in which
+they should be measured. A structural cost is not automatically a production
+bottleneck; workload measurements are required before changing defaults.
+
+## Confirmed from implementation
+
+| Area | Current behavior | Scaling risk | Evidence / response |
+|---|---|---|---|
+| PostgreSQL replication journal | Every primary mutation updates one clock row inside the same transaction as the mutation and journal append. | The clock row serializes writers; work after the clock update extends lock retention until commit. | Phase 1.25/1.26 contention benchmark. Keep commit-order correctness; do not move journal writes after commit. |
+| Hybrid retrieval | Lexical search completes before semantic embedding and vector search begin. | Query latency is approximately lexical time plus embedding/vector time rather than their maximum. | Phase 1.27 adds opt-in two-branch concurrency for thread-safe adapters. Sequential remains the default. |
+| SQLite vector store | Reads every vector in the selected embedding space, JSON-decodes each vector, computes cosine similarity in Python, then sorts all candidates. | O(N*d + N log N) query work and allocation; suitable for small/local corpora, not large-scale ANN. | README already states the scale boundary. Use an ANN VectorStore adapter for large corpora; benchmark corpus-size crossover before adding complexity to core. |
+| Vector outbox reconciliation | Reads a bounded page, then embeds and upserts each document serially. | Repeated model invocation overhead and low accelerator utilization can dominate backlog drain. | Candidate for a bounded batch embed stage; preserve document-level replacement, per-item revision acknowledgement, and delete ordering. Not optimized yet. |
+| SQL replication reconciliation | Applies items serially per target and renews the lease before each item. | Per-item round trips can limit replica catch-up throughput. | Measure target apply latency, lease renewal overhead, batch size, and lag before introducing batch apply semantics. |
+| SQL connection pool | Bounded pool; default maximum size is five connections. | Pool acquisition wait can become the bottleneck before the database itself. | Expose acquisition wait/timeout telemetry and tune per workload; do not increase pool size without DB capacity measurements. |
+
+## Phase 1.27 change
+
+`RAGEngine.search_hybrid(..., parallel=True)` runs the lexical branch and the
+semantic branch concurrently using a query-scoped executor with exactly two
+workers. The semantic branch includes embedding generation followed by vector
+search. The default remains sequential.
+
+The opt-in contract requires all participating providers to support concurrent
+calls. A SQLite DB-API connection created on the caller thread is not safe to
+use from a worker thread; therefore callers must not enable parallel mode for
+thread-affine adapters unless those adapters provide their own safe connection
+management.
+
+## Measurement priorities
+
+1. **Retrieval latency decomposition:** record lexical, embedding, vector, and
+   fusion p50/p95/p99 separately at fixed corpus sizes and candidate limits.
+   Compare sequential and parallel modes with identical data and relevance
+   output. Include CPU-bound local embedding and I/O-bound remote adapters as
+   separate workload classes.
+2. **Vector index crossover:** compare SQLite exact scan with ANN adapters at
+   increasing vector counts, dimensions, and recall@k. Include build time,
+   memory, update/delete cost, and query p95; do not compare latency without
+   recall parity.
+3. **Outbox drain throughput:** vary pending documents, chunks per document,
+   embedding batch size, provider latency, and vector-store latency. Track
+   backlog age, successful items/sec, retries, and peak memory.
+4. **Replication catch-up:** vary event payload size, target latency, batch
+   size, and concurrent primary writes. Track replication lag and bootstrap
+   interference; retain fencing and idempotent replay.
+5. **SQL pool saturation:** measure connection acquisition wait separately
+   from query execution and lock wait. Correlate pool size with DB CPU, active
+   sessions, and lock contention.
+
+## Optimization guardrails
+
+- Preserve primary mutation plus journal append atomicity and committed
+  sequence order.
+- Preserve at-least-once/idempotent delivery and revision-checked acknowledgments.
+- Keep bounded memory and explicit batch limits.
+- Never compare raw lexical and vector scores; retain rank-based RRF unless a
+  calibrated scoring model is evaluated against relevance judgments.
+- Require paired benchmark runs and correctness tests before changing defaults.
+- Do not infer production capacity from shared GitHub runner measurements.

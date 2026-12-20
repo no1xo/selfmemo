@@ -1,8 +1,8 @@
 """Built-in RAG orchestration over pluggable lexical and semantic stores."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
-
 import math
 from collections.abc import Callable, Sequence
 from numbers import Real
@@ -586,12 +586,21 @@ class RAGEngine:
         semantic_weight: float = 1.0,
         rrf_k: int = 60,
         weight_resolver: Callable[[str], tuple[float, float]] | None = None,
+        parallel: bool = False,
     ) -> list[SearchResult]:
         """Combine lexical FTS and vector rankings using weighted RRF.
 
-        An optional resolver can select (lexical_weight, semantic_weight) per query.
-        Applications own and evaluate that query-dependent policy.
+        An optional resolver can select (lexical_weight, semantic_weight) per
+        query; applications own and evaluate that query-dependent policy.
+
+        Set parallel=True only when the lexical store, embedding provider, and
+        vector store are safe for concurrent calls. The lexical branch and the
+        embedding-plus-vector branch then execute concurrently. Sequential
+        execution remains the default for thread-affine adapters such as a
+        SQLite connection created on another thread.
         """
+        if not isinstance(parallel, bool):
+            raise TypeError("parallel must be a boolean")
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
@@ -618,8 +627,23 @@ class RAGEngine:
         if self.embedding_provider is None or self.vector_store is None:
             raise RuntimeError("hybrid search requires an embedding provider and vector store")
 
-        lexical = self.store.search(query, limit=candidate_limit)
-        semantic = self.search_semantic(query, limit=candidate_limit)
+        if parallel:
+            # The two retrieval branches are independent. Keep the executor
+            # query-scoped and bounded: one worker per branch, no global pool.
+            with ThreadPoolExecutor(
+                max_workers=2, thread_name_prefix="selfmemo-hybrid"
+            ) as executor:
+                lexical_future = executor.submit(
+                    self.store.search, query, limit=candidate_limit
+                )
+                semantic_future = executor.submit(
+                    self.search_semantic, query, limit=candidate_limit
+                )
+                lexical = lexical_future.result()
+                semantic = semantic_future.result()
+        else:
+            lexical = self.store.search(query, limit=candidate_limit)
+            semantic = self.search_semantic(query, limit=candidate_limit)
         return self._rrf_fuse(
             lexical, semantic, limit=limit,
             lexical_weight=float(lexical_weight),
