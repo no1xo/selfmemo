@@ -93,6 +93,55 @@ class SQLiteVectorStore:
             "text": row["text"],
         } for row in rows]
 
+    def _clear_numpy_cache(self) -> None:
+        self._numpy_cache.clear()
+        self._numpy_cache_bytes = 0
+
+    def _load_numpy_cache(self, space: EmbeddingSpace, data_version: int):
+        """Build a bounded immutable exact-search snapshot for one embedding space."""
+        import numpy as np
+
+        key = (space.provider, space.model, space.version, space.dimensions)
+        cached = self._numpy_cache.get(key)
+        if cached is not None and cached[0] == data_version:
+            self._numpy_cache.move_to_end(key)
+            return cached[1], cached[2], cached[3]
+
+        count, max_id_length = self._connection.execute("""
+            SELECT COUNT(*), COALESCE(MAX(LENGTH(chunk_id)), 0) FROM vectors
+            WHERE provider=? AND model=? AND version=? AND dimensions=?
+        """, key).fetchone()
+        if count == 0:
+            return None
+        estimated_bytes = (
+            int(count) * space.dimensions * 8
+            + int(count) * 8
+            + int(count) * int(max_id_length) * 4
+        )
+        if estimated_bytes > self.numpy_cache_max_bytes:
+            return None
+
+        matrix = np.empty((count, space.dimensions), dtype=np.float64)
+        chunk_ids = np.empty((count,), dtype=f"<U{max(1, int(max_id_length))}")
+        rows = self._connection.execute("""
+            SELECT chunk_id, vector_json FROM vectors
+            WHERE provider=? AND model=? AND version=? AND dimensions=?
+        """, key)
+        for index, row in enumerate(rows):
+            matrix[index, :] = json.loads(row["vector_json"])
+            chunk_ids[index] = row["chunk_id"]
+        norms = np.linalg.norm(matrix, axis=1)
+        actual_bytes = int(matrix.nbytes + norms.nbytes + chunk_ids.nbytes)
+        if actual_bytes > self.numpy_cache_max_bytes:
+            return None
+
+        while self._numpy_cache and self._numpy_cache_bytes + actual_bytes > self.numpy_cache_max_bytes:
+            _, evicted = self._numpy_cache.popitem(last=False)
+            self._numpy_cache_bytes -= evicted[4]
+        self._numpy_cache[key] = (data_version, matrix, norms, chunk_ids, actual_bytes)
+        self._numpy_cache_bytes += actual_bytes
+        return matrix, norms, chunk_ids
+
     def search_vectors(self, query_vector: Sequence[float], *, space: EmbeddingSpace,
                        limit: int = 5) -> list[SearchResult]:
         if limit <= 0: raise ValueError("limit must be positive")
