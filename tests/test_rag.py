@@ -171,3 +171,97 @@ class LocalFirstRAGTests(unittest.TestCase):
             rag.search_semantic("valid query")
 
 
+
+
+class SemanticBatchSearchTests(unittest.TestCase):
+    def setUp(self):
+        self.store = SQLiteStore()
+        self.vectors = SQLiteVectorStore()
+        self.rag = RAGEngine(
+            self.store, embedding_provider=FakeEmbeddingProvider(),
+            vector_store=self.vectors,
+        )
+
+    def tearDown(self):
+        self.vectors.close()
+        self.store.close()
+
+    def test_semantic_batch_search_matches_individual_searches(self):
+        self.rag.add_document(Document("db", "A database stores structured records."))
+        self.rag.add_document(Document("garden", "A garden contains flowers."))
+        queries = ["database", "garden", "database records"]
+        actual = self.rag.search_semantic_batch(queries, limit=2)
+        expected = [self.rag.search_semantic(query, limit=2) for query in queries]
+        self.assertEqual(len(actual), len(expected))
+        for actual_row, expected_row in zip(actual, expected):
+            self.assertEqual(
+                [item.chunk_id for item in actual_row],
+                [item.chunk_id for item in expected_row],
+            )
+            for left, right in zip(actual_row, expected_row):
+                self.assertAlmostEqual(left.score, right.score, places=12)
+                self.assertEqual(left.metadata, right.metadata)
+
+    def test_semantic_batch_uses_one_embedding_and_vector_batch_call(self):
+        class CountingEmbedding:
+            space = EmbeddingSpace("test", "counting", "1", 2)
+            def __init__(self):
+                self.calls = []
+            def embed(self, texts):
+                self.calls.append(list(texts))
+                return [(1.0, 0.0) for _ in texts]
+
+        class BatchVectorStore:
+            def __init__(self):
+                self.batch_calls = []
+            def upsert_vectors(self, records):
+                pass
+            def search_vectors(self, query_vector, *, space, limit=5):
+                raise AssertionError("single-query path should not be used")
+            def search_vectors_batch(self, query_vectors, *, space, limit=5):
+                self.batch_calls.append((list(query_vectors), space, limit))
+                return [[] for _ in query_vectors]
+            def delete_document(self, document_id, *, space=None):
+                return 0
+
+        embedding = CountingEmbedding()
+        vector_store = BatchVectorStore()
+        rag = RAGEngine(self.store, embedding_provider=embedding, vector_store=vector_store)
+        self.assertEqual(rag.search_semantic_batch(["one", "two"], limit=3), [[], []])
+        self.assertEqual(embedding.calls, [["one", "two"]])
+        self.assertEqual(len(vector_store.batch_calls), 1)
+        self.assertEqual(vector_store.batch_calls[0][2], 3)
+
+    def test_semantic_batch_falls_back_for_legacy_vector_stores(self):
+        class LegacyVectorStore:
+            def __init__(self):
+                self.queries = []
+            def upsert_vectors(self, records):
+                pass
+            def search_vectors(self, query_vector, *, space, limit=5):
+                self.queries.append(tuple(query_vector))
+                return []
+            def delete_document(self, document_id, *, space=None):
+                return 0
+
+        legacy = LegacyVectorStore()
+        rag = RAGEngine(self.store, embedding_provider=FakeEmbeddingProvider(), vector_store=legacy)
+        self.assertEqual(rag.search_semantic_batch(["database", "garden"]), [[], []])
+        self.assertEqual(legacy.queries, [(1.0, 0.0), (0.0, 1.0)])
+
+    def test_semantic_batch_validates_inputs_and_provider_output(self):
+        with self.assertRaisesRegex(ValueError, "limit"):
+            self.rag.search_semantic_batch(["valid"], limit=True)
+        with self.assertRaisesRegex(TypeError, "sequence"):
+            self.rag.search_semantic_batch("not a sequence")
+        with self.assertRaisesRegex(ValueError, "index 1"):
+            self.rag.search_semantic_batch(["valid", "  "])
+        self.assertEqual(self.rag.search_semantic_batch([]), [])
+
+        class WrongCountEmbedding:
+            space = EmbeddingSpace("test", "wrong-count", "1", 2)
+            def embed(self, texts):
+                return [(1.0, 0.0)]
+        rag = RAGEngine(self.store, embedding_provider=WrongCountEmbedding(), vector_store=self.vectors)
+        with self.assertRaisesRegex(ValueError, "unexpected number"):
+            rag.search_semantic_batch(["one", "two"])
