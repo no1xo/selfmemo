@@ -115,6 +115,12 @@ def _validate_clock_mode(dialect: str, clock_mode: str) -> None:
         raise ValueError("postgresql-update-returning is supported only for PostgreSQL")
 
 
+def _validate_transaction_hold_ms(value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise ValueError("transaction_hold_ms must be finite and non-negative")
+    return float(value)
+
+
 def _record_replication_change_postgresql_returning(
     provider, connection, document_id: str, operation: str,
     payload: dict[str, object],
@@ -167,6 +173,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
 
     levels = parse_worker_levels(args.workers)
     _validate_clock_mode(args.dialect, args.clock_mode)
+    args.transaction_hold_ms = _validate_transaction_hold_ms(args.transaction_hold_ms)
     if (args.iterations <= 0 or args.warmup < 0 or args.payload_bytes <= 0
             or args.chunks < 0 or args.transaction_hold_ms < 0):
         raise ValueError("iterations/payload_bytes must be positive; warmup/chunks/transaction_hold_ms must be non-negative")
