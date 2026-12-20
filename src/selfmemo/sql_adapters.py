@@ -434,6 +434,29 @@ class DBAPIStorageProvider:
             "fencing_token": int(row["fencing_token"]),
         }
 
+    def prune_replication_journal(self, *, through_sequence: int | None = None) -> int:
+        """Prune only journal rows no active bootstrap can still need."""
+        if through_sequence is not None and (
+            isinstance(through_sequence, bool) or not isinstance(through_sequence, int)
+            or through_sequence < 0
+        ):
+            raise ValueError("through_sequence must be a non-negative integer or None")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1 FOR UPDATE")
+            if not rows:
+                raise RuntimeError("replication journal clock row is missing")
+            requested = int(rows[0]["sequence_value"]) if through_sequence is None else through_sequence
+            active, _ = self._execute(connection,
+                "SELECT MIN(journal_cursor) AS safe_sequence "
+                "FROM selfmemo_replication_bootstrap_runs WHERE status='active'")
+            safe = active[0]["safe_sequence"]
+            if safe is not None:
+                requested = min(requested, int(safe))
+            _, deleted = self._execute(connection,
+                "DELETE FROM selfmemo_replication_journal WHERE sequence_value<=%s", (requested,))
+            return max(0, deleted)
+
     def create_replication_bootstrap_run(self, run_id: str,
                                          target_backend_id: str) -> dict[str, object]:
         """Create one durable bootstrap run and atomically capture its journal watermark."""
