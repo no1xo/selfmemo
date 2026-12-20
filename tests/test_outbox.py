@@ -152,6 +152,44 @@ class OutboxTests(unittest.TestCase):
                     self.assertEqual(second.vector_sync_status()["pending"], 0)
                 vectors.close()
 
+    def test_concurrent_sqlite_workers_claim_disjoint_rows(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "concurrent-claims.db"
+            with SQLiteStore(path) as seed:
+                embedding = FlakyEmbedding(failures=40)
+                vectors = SQLiteVectorStore()
+                rag = RAGEngine(seed, embedding_provider=embedding, vector_store=vectors)
+                for index in range(40):
+                    rag.add_document(Document(f"concurrent-{index:02d}", "pending vector intent"))
+                self.assertEqual(seed.vector_sync_status()["pending"], 40)
+
+            workers = 8
+            barrier = Barrier(workers)
+
+            def claim(worker_index):
+                with SQLiteStore(path) as store:
+                    barrier.wait(timeout=5)
+                    return store.claim_vector_sync(
+                        worker_id=f"parallel-worker-{worker_index}",
+                        limit=5,
+                        lease_seconds=60,
+                    )
+
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                claimed_pages = list(executor.map(claim, range(workers)))
+
+            claimed_ids = [item["id"] for page in claimed_pages for item in page]
+            self.assertEqual([len(page) for page in claimed_pages], [5] * workers)
+            self.assertEqual(len(claimed_ids), 40)
+            self.assertEqual(len(set(claimed_ids)), 40)
+            self.assertEqual(len({
+                item["claim_owner"] for page in claimed_pages for item in page
+            }), workers)
+            vectors.close()
+
     def test_repeated_claims_by_same_worker_return_only_new_rows(self):
         self.embedding.failures = 2
         self.rag.add_document(Document("same-worker-a", "first pending intent"))
