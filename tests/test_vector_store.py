@@ -1,4 +1,5 @@
 import importlib.util
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,6 +23,26 @@ class SQLiteVectorStoreTests(unittest.TestCase):
         self.assertGreater(results[0].score, results[1].score)
         self.assertEqual(results[0].source, "sqlite-vector")
         self.assertEqual(results[0].text, "alpha text")
+
+    def test_chunk_identity_is_scoped_to_document(self):
+        self.store.upsert_vectors([
+            VectorRecord("doc-b", "shared-chunk", self.space, (1, 0, 0), text="B"),
+            VectorRecord("doc-a", "shared-chunk", self.space, (1, 0, 0), text="A"),
+        ])
+        results = self.store.search_vectors((1, 0, 0), space=self.space, limit=2)
+        self.assertEqual(
+            [(item.document_id, item.chunk_id, item.text) for item in results],
+            [("doc-a", "shared-chunk", "A"), ("doc-b", "shared-chunk", "B")],
+        )
+        self.assertEqual(self.store.delete_document("doc-a"), 1)
+        remaining = self.store.search_vectors((1, 0, 0), space=self.space)
+        self.assertEqual([(item.document_id, item.text) for item in remaining], [("doc-b", "B")])
+
+    def test_upsert_rejects_duplicate_document_chunk_identity(self):
+        record = VectorRecord("doc-a", "same", self.space, (1, 0, 0))
+        with self.assertRaisesRegex(ValueError, "duplicate document/chunk identities"):
+            self.store.upsert_vectors([record, record])
+        self.assertEqual(self.store.search_vectors((1, 0, 0), space=self.space), [])
 
     def test_top_k_is_exact_and_ties_use_chunk_id_order(self):
         tied = [
@@ -72,6 +93,46 @@ class SQLiteVectorStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError): VectorRecord("d", "c", self.space, (1, float("nan"), 0))
         with self.assertRaises(ValueError): self.store.search_vectors((1, 0), space=self.space)
 
+class VectorSchemaMigrationTests(unittest.TestCase):
+    def test_legacy_chunk_primary_key_migrates_without_data_loss(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy-vectors.db"
+            space = EmbeddingSpace("provider", "model", "v1", 2)
+            connection = sqlite3.connect(path)
+            connection.execute("""
+                CREATE TABLE vectors (
+                    document_id TEXT NOT NULL, chunk_id TEXT NOT NULL,
+                    provider TEXT NOT NULL, model TEXT NOT NULL, version TEXT NOT NULL,
+                    dimensions INTEGER NOT NULL, vector_json TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY (chunk_id, provider, model, version, dimensions)
+                )
+            """)
+            connection.execute("""
+                CREATE INDEX idx_vectors_space
+                ON vectors(provider, model, version, dimensions)
+            """)
+            connection.execute("""
+                CREATE INDEX idx_vectors_document ON vectors(document_id)
+            """)
+            connection.execute(
+                "INSERT INTO vectors VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("doc-a", "shared", "provider", "model", "v1", 2,
+                 "[1.0, 0.0]", "{}", "legacy"),
+            )
+            connection.commit()
+            connection.close()
+
+            with SQLiteVectorStore(path) as migrated:
+                migrated.upsert_vectors([
+                    VectorRecord("doc-b", "shared", space, (0, 1), text="new")
+                ])
+                results = migrated.search_vectors((1, 0), space=space, limit=2)
+                self.assertEqual(
+                    [(item.document_id, item.chunk_id, item.text) for item in results],
+                    [("doc-a", "shared", "legacy"), ("doc-b", "shared", "new")],
+                )
+
 class VectorPersistenceTests(unittest.TestCase):
     def test_persistence_across_connections(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -93,6 +154,21 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
         space = EmbeddingSpace("test", "empty-cache", "1", 2)
         with SQLiteVectorStore(numpy_cache_max_bytes=4096) as store:
             self.assertEqual(store.search_vectors((1, 0), space=space), [])
+            self.assertEqual(store._numpy_cache_bytes, 0)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_cache_falls_back_for_duplicate_chunk_ids_across_documents(self):
+        space = EmbeddingSpace("test", "duplicate-cache", "1", 2)
+        with SQLiteVectorStore(numpy_cache_max_bytes=4096) as store:
+            store.upsert_vectors([
+                VectorRecord("doc-b", "shared", space, (1, 0), text="B"),
+                VectorRecord("doc-a", "shared", space, (1, 0), text="A"),
+            ])
+            results = store.search_vectors((1, 0), space=space, limit=2)
+            self.assertEqual(
+                [(item.document_id, item.text) for item in results],
+                [("doc-a", "A"), ("doc-b", "B")],
+            )
             self.assertEqual(store._numpy_cache_bytes, 0)
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
