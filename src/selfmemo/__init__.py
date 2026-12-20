@@ -12,7 +12,7 @@ from .llama_cpp import LlamaCppGenerationProvider
 from .memory import MemoryEngine
 from .memory_store import SQLiteMemoryStore
 from .models import Chunk, ConsistencyReport, Document, EmbeddingMigrationReport, EmbeddingSpace, MemoryRecall, MemoryRecord, SearchResult, VectorRecord
-from .ports import EmbeddingProvider, VectorStore, VectorStoreInspection
+from .ports import BatchVectorStore, EmbeddingProvider, VectorStore, VectorStoreInspection
 from .processing import DocumentProcessRequest, DocumentProcessor, OCRProvider, OCRRequest
 from .pipeline import MediaPipeline, MediaPipelineRequest
 from .providers import ProviderCapability, ProviderDescriptor, ProviderRegistration, ProviderRegistry
@@ -46,6 +46,6 @@ __all__ = [
     "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry", "Provenance", "ReplicaSyncError", "ReplicatedVectorStore",
     "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore",
     "SQLBackendRouter", "SQLLease", "SQLLeaseCoordinator", "SQLQueryFailure", "SQLReplicationBootstrapReport", "SQLReplicationEngine", "SQLReplicationFailure", "SQLReplicationReport", "SQLReplicationTargetStatus", "StaleReplicationTokenError", "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
-    "VectorBackendRouter", "VectorRecord", "VectorStore", "VectorStoreInspection",
+    "VectorBackendRouter", "VectorRecord", "BatchVectorStore", "VectorStore", "VectorStoreInspection",
 ]
 __version__ = "0.11.0"
