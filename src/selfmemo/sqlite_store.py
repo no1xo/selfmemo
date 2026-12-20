@@ -198,16 +198,20 @@ class SQLiteStore:
         workers whose leases have been replaced. It cannot fence side effects
         inside a vector backend that does not support conditional writes.
         """
-        if not isinstance(worker_id, str) or not worker_id.strip():
-            raise ValueError("worker_id must be a non-empty string")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 255:
+            raise ValueError("worker_id must be a non-empty string of at most 255 characters")
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
+        try:
+            lease_duration = float(lease_seconds)
+        except (OverflowError, TypeError, ValueError):
+            lease_duration = math.inf
         if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float))
-                or not math.isfinite(lease_seconds) or lease_seconds <= 0):
+                or not math.isfinite(lease_duration) or lease_duration <= 0):
             raise ValueError("lease_seconds must be a positive finite number")
 
         where = "(claim_owner IS NULL OR claim_until <= julianday('now'))"
-        parameters: list[object] = [worker_id, float(lease_seconds)]
+        parameters: list[object] = [worker_id, lease_duration]
         if space is not None:
             where += " AND provider=? AND model=? AND version=? AND dimensions=?"
             parameters.extend((space.provider, space.model, space.version, space.dimensions))
@@ -245,10 +249,14 @@ class SQLiteStore:
         self, item_id: int, revision: int, *, worker_id: str,
         fencing_token: int, lease_seconds: float = 300.0,
     ) -> bool:
-        if not isinstance(worker_id, str) or not worker_id.strip():
-            raise ValueError("worker_id must be a non-empty string")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 255:
+            raise ValueError("worker_id must be a non-empty string of at most 255 characters")
+        try:
+            lease_duration = float(lease_seconds)
+        except (OverflowError, TypeError, ValueError):
+            lease_duration = math.inf
         if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float))
-                or not math.isfinite(lease_seconds) or lease_seconds <= 0):
+                or not math.isfinite(lease_duration) or lease_duration <= 0):
             raise ValueError("lease_seconds must be a positive finite number")
         with self._connection:
             cursor = self._connection.execute("""
@@ -256,7 +264,7 @@ class SQLiteStore:
                 SET claim_until=julianday('now') + (? / 86400.0)
                 WHERE id=? AND revision=? AND claim_owner=? AND claim_token=?
                   AND claim_until > julianday('now')
-            """, (float(lease_seconds), item_id, revision, worker_id, fencing_token))
+            """, (lease_duration, item_id, revision, worker_id, fencing_token))
             return cursor.rowcount == 1
 
     def release_claimed_vector_sync(
