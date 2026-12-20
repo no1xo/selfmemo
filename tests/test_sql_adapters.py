@@ -296,7 +296,7 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(self.store.finish_replication_bootstrap_run(
             "run-1", 2, consistent=True))
         self.assertEqual(self.store.get_replication_bootstrap_run("run-1")["status"], "complete")
-        with self.assertRaisesRegex(RuntimeError, "already complete"):
+        with self.assertRaisesRegex(RuntimeError, "inactive"):
             self.store.stage_bootstrap_document_page(
                 "run-1", [base], "bootstrap-base", complete=True)
         next_run = self.store.create_replication_bootstrap_run("run-2", "replica-1")
