@@ -23,6 +23,7 @@
 - Long-running SQL replication, lease/fencing and repair/replay stress.
 - Multi-backend failure/recovery and throughput soak tests.
 - Production-shaped workload benchmarks using representative corpus distributions and query batch sizes.
+- Real FastEmbed CPU model download and embedding integration test.
 
 ## Release validation order
 1. Run focused CI and correctness tests for the final code state.
