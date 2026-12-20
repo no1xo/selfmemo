@@ -189,9 +189,14 @@ class SQLReplicationEngine:
             message += f"; failed to persist retry state: {type(persist_exc).__name__}: {persist_exc}"
         failures.append(SQLReplicationFailure(item_id, target_id, message))
 
-    def reconcile_pending(self, *, limit: int = 100) -> SQLReplicationReport:
+    def reconcile_pending(
+        self, *, limit: int = 100, batch_size: int = 1,
+    ) -> SQLReplicationReport:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
+        if (isinstance(batch_size, bool) or not isinstance(batch_size, int)
+                or not 1 <= batch_size <= 10_000):
+            raise ValueError("batch_size must be an integer from 1 to 10000")
         pending = self.primary.pending_replication(limit=limit)
         by_target: dict[str, list[dict[str, object]]] = {}
         for item in pending:
@@ -225,29 +230,68 @@ class SQLReplicationEngine:
                         raise RuntimeError(
                             "replica has already accepted a higher fencing token; refusing stale worker"
                         )
-                    for index, item in enumerate(items):
-                        if not coordinator.renew(
-                            lease, ttl_seconds=self.lease_ttl_seconds
-                        ):
-                            lease_skipped += len(items) - index
-                            break
-                        try:
-                            operation = str(item["operation"])
-                            applied = target.provider.apply_replication_fenced(
-                                group, lease.fencing_token, str(item["document_id"]),
-                                operation, item["payload"],
-                            )
-                            if applied is not True:
-                                raise RuntimeError("replica did not confirm the fenced mutation")
-                            if self.primary.complete_replication(
-                                int(item["id"]), int(item["revision"])
+                    batch_apply = getattr(target.provider, "apply_replication_fenced_batch", None)
+                    if batch_size > 1 and callable(batch_apply):
+                        for offset in range(0, len(items), batch_size):
+                            batch = items[offset:offset + batch_size]
+                            if not coordinator.renew(
+                                lease, ttl_seconds=self.lease_ttl_seconds
                             ):
-                                replicated += 1
-                            else:
-                                superseded += 1
-                        except Exception as exc:
-                            failed += 1
-                            self._record_failure(item, exc, failures)
+                                lease_skipped += len(items) - offset
+                                break
+                            try:
+                                mutations = [
+                                    (str(item["document_id"]), str(item["operation"]), item["payload"])
+                                    for item in batch
+                                ]
+                                applied = batch_apply(group, lease.fencing_token, mutations)
+                                if applied is not True:
+                                    raise RuntimeError("replica did not confirm the fenced mutation batch")
+                            except Exception as exc:
+                                # The replica batch is transactional: a failed
+                                # call applies none of its members. Keep every
+                                # matching primary intent for at-least-once retry.
+                                for item in batch:
+                                    failed += 1
+                                    self._record_failure(item, exc, failures)
+                                continue
+                            for item in batch:
+                                try:
+                                    if self.primary.complete_replication(
+                                        int(item["id"]), int(item["revision"])
+                                    ):
+                                        replicated += 1
+                                    else:
+                                        superseded += 1
+                                except Exception as exc:
+                                    failed += 1
+                                    self._record_failure(item, exc, failures)
+                    else:
+                        # Compatibility path for custom replica providers that
+                        # implement only the original single-item contract.
+                        for index, item in enumerate(items):
+                            if not coordinator.renew(
+                                lease, ttl_seconds=self.lease_ttl_seconds
+                            ):
+                                lease_skipped += len(items) - index
+                                break
+                            try:
+                                operation = str(item["operation"])
+                                applied = target.provider.apply_replication_fenced(
+                                    group, lease.fencing_token, str(item["document_id"]),
+                                    operation, item["payload"],
+                                )
+                                if applied is not True:
+                                    raise RuntimeError("replica did not confirm the fenced mutation")
+                                if self.primary.complete_replication(
+                                    int(item["id"]), int(item["revision"])
+                                ):
+                                    replicated += 1
+                                else:
+                                    superseded += 1
+                            except Exception as exc:
+                                failed += 1
+                                self._record_failure(item, exc, failures)
                 finally:
                     # Lease expiry is the recovery path if the release call
                     # itself fails; do not reclassify already-committed replica
