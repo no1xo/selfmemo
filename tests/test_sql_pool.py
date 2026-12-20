@@ -49,7 +49,15 @@ class PoolTests(unittest.TestCase):
     def test_wait_metrics_record_successful_capacity_wait(self):
         pool = DBAPIConnectionPool(lambda: FakeConnection(), max_size=1, acquire_timeout=1)
         entered = threading.Event()
+        waiting = threading.Event()
         acquired = threading.Event()
+        original_wait = pool._condition.wait
+
+        def observed_wait(timeout=None):
+            waiting.set()
+            return original_wait(timeout)
+
+        pool._condition.wait = observed_wait
 
         def waiter():
             entered.set()
@@ -60,7 +68,7 @@ class PoolTests(unittest.TestCase):
             thread = threading.Thread(target=waiter)
             thread.start()
             self.assertTrue(entered.wait(1))
-            time.sleep(0.03)
+            self.assertTrue(waiting.wait(1))
         thread.join(1)
         self.assertFalse(thread.is_alive())
         self.assertTrue(acquired.is_set())
