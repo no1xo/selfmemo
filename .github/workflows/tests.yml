@@ -111,6 +111,38 @@ jobs:
           path: benchmark-results/numpy-prenormalized-cosine.json
           if-no-files-found: error
           retention-days: 14
+      - name: Evaluate float32 exact-search precision and throughput
+        run: |
+          python benchmarks/numpy_float32_exact_search.py --counts 1000,10000,50000 --dimensions 384 --queries 20 --k 10 --repeats 5 > benchmark-results/numpy-float32-exact-search.json
+          cat benchmark-results/numpy-float32-exact-search.json
+      - name: Validate float32 exact-search report
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/numpy-float32-exact-search.json").read_text())
+          assert report["benchmark"] == "numpy-float32-exact-search-evaluation"
+          assert report["synthetic"] is True
+          assert [item["vectors"] for item in report["results"]] == [1000, 10000, 50000]
+          for item in report["results"]:
+              assert item["dimensions"] == 384
+              assert item["exact_top_k_total"] == 20
+              assert item["float64_matrix_and_norm_bytes"] > item["float32_matrix_and_norm_bytes"]
+              assert item["float32_scoring"]["p50_ms"] > 0
+              assert item["float64_exact_scoring"]["p50_ms"] > 0
+              assert item["max_absolute_score_error"] < 1e-5
+          stress = report["near_tie_stress"]
+          assert stress["float64_distinct_scores"] > stress["float32_distinct_scores"]
+          assert stress["exact_top_k_match"] is False
+          print("Validated float32 precision/latency report and adversarial near-tie sensitivity.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-float32-exact-search-report
+          path: benchmark-results/numpy-float32-exact-search.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
