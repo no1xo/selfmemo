@@ -196,7 +196,7 @@ jobs:
         run: |
           mkdir -p benchmark-results
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            python benchmarks/numpy_batch_topk_vectorization.py --counts 1000 --dimensions 384 --queries 8 --repeats 2 --k 10 > benchmark-results/numpy-batch-topk-vectorization.json
+            python benchmarks/numpy_batch_topk_vectorization.py --counts 1000 --dimensions 384 --queries 8 --repeats 5 --k 10 > benchmark-results/numpy-batch-topk-vectorization.json
           else
             python benchmarks/numpy_batch_topk_vectorization.py --counts 1000,5000,10000 --dimensions 384 --queries 32 --repeats 7 --k 10 > benchmark-results/numpy-batch-topk-vectorization.json
           fi
