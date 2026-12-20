@@ -46,7 +46,7 @@ class SQLJournalBenchmarkUnitTests(unittest.TestCase):
     def test_journal_statement_classification_normalizes_whitespace(self):
         self.assertEqual(
             _journal_statement_kind(
-                "  update\\n selfmemo_replication_clock SET sequence_value=1"
+                "  update\n selfmemo_replication_clock SET sequence_value=1"
             ),
             "clock_update",
         )
