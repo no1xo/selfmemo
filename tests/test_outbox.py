@@ -133,16 +133,22 @@ class OutboxTests(unittest.TestCase):
                 rag.add_document(Document("claimed-doc", "claim this durable intent"))
                 with SQLiteStore(path) as second:
                     old = first.claim_vector_sync(
-                        worker_id="worker-old", limit=1, lease_seconds=0.05
+                        worker_id="worker-old", limit=1, lease_seconds=30.0
                     )
                     self.assertEqual(len(old), 1)
                     self.assertEqual(second.claim_vector_sync(
-                        worker_id="worker-new", limit=1, lease_seconds=1.0
+                        worker_id="worker-new", limit=1, lease_seconds=30.0
                     ), [])
 
-                    time.sleep(0.12)
+                    # Expire the lease deterministically through SQLite's own
+                    # clock instead of relying on a sub-100ms wall-clock sleep.
+                    with second._connection:
+                        second._connection.execute(
+                            "UPDATE vector_sync_outbox SET claim_until=julianday('now') - 1 WHERE id=?",
+                            (old[0]["id"],),
+                        )
                     replacement = second.claim_vector_sync(
-                        worker_id="worker-new", limit=1, lease_seconds=1.0
+                        worker_id="worker-new", limit=1, lease_seconds=30.0
                     )
                     self.assertEqual(len(replacement), 1)
                     self.assertGreater(replacement[0]["claim_token"], old[0]["claim_token"])

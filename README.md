@@ -993,3 +993,22 @@ report = worker.reconcile_pending(
 Parallel mode is disabled by default. It requires the primary provider and selected replica providers to be safe for concurrent calls. Work for one replica remains strictly sequential, preserving that target's outbox order, lease ownership, fencing token, and revision-checked acknowledgements. Only different replica targets run concurrently. The worker count is explicitly bounded (1–32) and capped by the number of targets in the current page. A single-replica deployment receives no parallel fan-out benefit.
 
 `benchmarks/sql_replication_fanout.py` compares sequential and parallel reconciliation using deterministic synthetic providers and injected per-apply latency. CI validates full outbox drainage and compares elapsed time across 1, 2, 4, and 8 targets. This measures orchestration behavior, not actual SQL server or network throughput; production gains depend on replica count, provider concurrency safety, pool capacity, and real apply latency.
+
+## Phase 1.34 — bounded transactional SQL replication batching
+
+`SQLReplicationEngine.reconcile_pending()` supports opt-in batching within each replica target:
+
+```python
+report = worker.reconcile_pending(
+    limit=1000,
+    batch_size=16,
+    parallel_targets=True,
+    max_target_workers=4,
+)
+```
+
+`batch_size` defaults to 1 and is bounded to 1–256. DB-API SQL providers apply each target batch in one transaction while locking/checking the replica fencing row once; the supplied mutations are applied in their original order. The primary acknowledges matching `(outbox_id, revision)` pairs in one transaction. Delivery remains at-least-once: if a batch commit outcome is ambiguous, replay is idempotent.
+
+A failed atomic batch falls back to sequential per-item application so a poison event does not block valid neighboring events. Providers that implement neither batch method retain sequential behavior; exposing only one half of the batch contract is rejected. Custom batch providers must guarantee all-or-nothing apply semantics and preserve input order. Batch mode is opt-in; the default remains the single-item path.
+
+`benchmarks/sql_replication_batching.py` measures live PostgreSQL-primary to MySQL/MariaDB-replica reconciliation for batch sizes 1, 4, 16, and 64. Document/outbox creation is excluded from the timed interval; fencing, replica apply, and primary acknowledgements are included. CI validates complete drainage and reports throughput rather than enforcing a synthetic speedup threshold. Results depend on the real database versions, hardware, network, pool capacity, payload size, and replica workload.

@@ -145,6 +145,28 @@ jobs:
         run: |
           python benchmarks/sql_replication_journal.py --dialect mariadb --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 > benchmark-results/mariadb.json
           cat benchmark-results/mariadb.json
+      - name: Benchmark SQL replication batching on MySQL
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: postgres
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+          SELFMEMO_BENCHMARK_REPLICA_USER: selfmemo
+          SELFMEMO_BENCHMARK_REPLICA_PASSWORD: selfmemo-test-password
+          SELFMEMO_BENCHMARK_REPLICA_PORT: "3306"
+        run: |
+          python benchmarks/sql_replication_batching.py --replica-dialect mysql --documents 128 --chunks-per-document 2 --payload-bytes 512 --batch-sizes 1,4,16,64 --pool-size 8 > benchmark-results/replication-batching-mysql.json
+          cat benchmark-results/replication-batching-mysql.json
+      - name: Benchmark SQL replication batching on MariaDB
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: postgres
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+          SELFMEMO_BENCHMARK_REPLICA_USER: selfmemo
+          SELFMEMO_BENCHMARK_REPLICA_PASSWORD: selfmemo-test-password
+          SELFMEMO_BENCHMARK_REPLICA_PORT: "3307"
+        run: |
+          python benchmarks/sql_replication_batching.py --replica-dialect mariadb --documents 128 --chunks-per-document 2 --payload-bytes 512 --batch-sizes 1,4,16,64 --pool-size 8 > benchmark-results/replication-batching-mariadb.json
+          cat benchmark-results/replication-batching-mariadb.json
       - name: Validate SQL benchmark reports
         run: |
           python - <<'PY'
@@ -158,6 +180,25 @@ jobs:
               "journal_header_insert",
               "journal_chunk_insert",
           }
+
+          for dialect in ("mysql", "mariadb"):
+              path = Path("benchmark-results") / f"replication-batching-{dialect}.json"
+              report = json.loads(path.read_text(encoding="utf-8"))
+              assert report["primary_dialect"] == "postgresql", path
+              assert report["replica_dialect"] == dialect, path
+              assert [item["batch_size"] for item in report["results"]] == [1, 4, 16, 64], path
+              for result in report["results"]:
+                  assert result["documents"] == 128, (path, result)
+                  assert result["replication_operations"] == result["replicated"] == 128, (path, result)
+                  assert result["failed"] == result["superseded"] == result["lease_skipped"] == 0, (path, result)
+                  assert result["pending_after"] == 0, (path, result)
+                  assert result["elapsed_seconds"] > 0, (path, result)
+                  assert result["documents_per_second"] > 0, (path, result)
+              print(f"Validated {dialect} batching: " + ", ".join(
+                  f"batch={item['batch_size']}:{item['documents_per_second']} docs/sec"
+                  for item in report["results"]
+              ))
+
           reports = (
               ("postgresql", "default", 0.0, "postgresql.json"),
               ("postgresql", "postgresql-update-returning", 0.0, "postgresql-update-returning.json"),

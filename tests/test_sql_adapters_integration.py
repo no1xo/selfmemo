@@ -355,7 +355,8 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                     target_backend_ids=("replica-mysql-parallel", "replica-mariadb-parallel"),
                 )
             report = engine.reconcile_pending(
-                limit=len(document_ids) * 2, parallel_targets=True, max_target_workers=2,
+                limit=len(document_ids) * 2, parallel_targets=True,
+                max_target_workers=2, batch_size=8,
             )
             self.assertEqual(
                 (report.scanned, report.replicated, report.failed, report.lease_skipped),
@@ -373,6 +374,60 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             primary.close()
             mysql.close()
             mariadb.close()
+
+
+    def test_sql_replication_batch_is_atomic_on_mysql_and_mariadb(self):
+        stores = (
+            ("mysql", MySQLStore.connect_mysql(
+                host="127.0.0.1", port=3306, database="selfmemo_test",
+                user="selfmemo", password="selfmemo-test-password", timeout_seconds=10,
+            )),
+            ("mariadb", MariaDBStore.connect_mysql(
+                host="127.0.0.1", port=3307, database="selfmemo_test",
+                user="selfmemo", password="selfmemo-test-password", timeout_seconds=10,
+                dialect="mariadb",
+            )),
+        )
+        try:
+            for dialect, store in stores:
+                suffix = uuid.uuid4().hex
+                existing_id = f"batch-existing-{suffix}"
+                first_id = f"batch-first-{suffix}"
+                second_id = f"batch-second-{suffix}"
+                collision_chunk_id = f"batch-collision-{suffix}"
+                store.upsert_document(
+                    Document(existing_id, "pre-existing document"),
+                    [Chunk(collision_chunk_id, existing_id, "existing chunk", 0)],
+                )
+                group = f"batch-atomic-{dialect}-{suffix}"
+                self.assertTrue(store.advance_replication_fence(group, 1))
+
+                first_payload = {
+                    "document": {"id": first_id, "text": "first batch document", "metadata": {}},
+                    "chunks": [{
+                        "id": first_id + "-chunk", "document_id": first_id,
+                        "text": "first chunk", "ordinal": 0, "metadata": {},
+                    }],
+                }
+                second_payload = {
+                    "document": {"id": second_id, "text": "second batch document", "metadata": {}},
+                    "chunks": [{
+                        "id": collision_chunk_id, "document_id": second_id,
+                        "text": "colliding chunk", "ordinal": 0, "metadata": {},
+                    }],
+                }
+                with self.assertRaises(Exception):
+                    store.apply_replication_fenced_batch(group, 1, [
+                        (first_id, "upsert", first_payload),
+                        (second_id, "upsert", second_payload),
+                    ])
+                self.assertIsNone(store.get_document(first_id))
+                self.assertIsNone(store.get_document(second_id))
+                self.assertEqual(store.get_document(existing_id).text, "pre-existing document")
+                store.delete_document(existing_id)
+        finally:
+            for _, store in stores:
+                store.close()
 
     def test_durable_sql_replication_and_native_fulltext(self):
         primary = PostgreSQLStore.connect_postgresql(
