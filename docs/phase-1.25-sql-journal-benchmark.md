@@ -57,3 +57,57 @@ bootstrap retention state. Use a disposable database/schema only.
 This phase does not alter the replication protocol, journal schema, transaction
 isolation, or sequence-allocation algorithm. It does not claim a throughput
 target or infer production capacity from a shared CI runner.
+
+
+## Observed statement-level CI run
+
+A statement-instrumented run on 2026-12-20 (commit
+`a346a5333ccaef19ae0182e5497eccc3c8c67626`) completed all five worker
+levels for PostgreSQL, MySQL, and MariaDB. Each level measured 200 successful
+writes after 20 warmup writes, with a 256-byte document payload and one chunk.
+The report validator confirmed 200 samples for each of the four instrumented
+journal statements at every level, with no write errors.
+
+The clock-row UPDATE timing (milliseconds) was:
+
+| Dialect | Workers | p50 | p95 |
+|---|---:|---:|---:|
+| PostgreSQL | 1 | 0.139 | 0.180 |
+| PostgreSQL | 2 | 0.245 | 6.151 |
+| PostgreSQL | 4 | 3.976 | 18.124 |
+| PostgreSQL | 8 | 11.465 | 46.622 |
+| PostgreSQL | 16 | 27.322 | 232.492 |
+| MySQL | 1 | 0.197 | 0.237 |
+| MySQL | 2 | 0.210 | 0.293 |
+| MySQL | 4 | 0.193 | 0.227 |
+| MySQL | 8 | 0.190 | 0.231 |
+| MySQL | 16 | 0.191 | 0.228 |
+| MariaDB | 1 | 0.177 | 0.208 |
+| MariaDB | 2 | 0.207 | 0.260 |
+| MariaDB | 4 | 0.197 | 0.254 |
+| MariaDB | 8 | 0.185 | 0.243 |
+| MariaDB | 16 | 0.181 | 0.227 |
+
+At PostgreSQL 16 workers, the journal header and chunk INSERT p50 values
+remained approximately 0.50 ms each, while clock UPDATE p50 reached 27.32 ms
+and p95 reached 232.49 ms. This isolates clock-row lock waiting as the
+dominant observed concurrency penalty in this run, rather than slow journal
+INSERT execution. MySQL and MariaDB did not show the same clock UPDATE
+latency escalation.
+
+These are one-run shared-CI observations, not production benchmarks. The
+instrumentation adds timing overhead, and throughput varied between runs;
+do not compare absolute writes/second across separate CI executions. The
+statement-level shape is a diagnostic signal that requires repeat runs on
+controlled hardware before making a production design decision.
+
+## Design decision gate
+
+Do not replace the clock with a non-transactional sequence or auto-increment:
+allocation order can differ from transaction commit order. The next
+investigation should compare PostgreSQL-only candidate implementations in
+the benchmark harness, without changing the production adapter, and verify
+the existing ordering invariant under a deliberately delayed first writer,
+concurrent second writer, rollback, and crash/retry scenarios. A candidate
+must reduce measured lock/round-trip cost without allowing a later committed
+journal event to overtake an earlier transaction.
