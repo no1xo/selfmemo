@@ -1051,6 +1051,10 @@ class DBAPIStorageProvider:
         if not consistent:
             raise ValueError("cannot finish an inconsistent bootstrap run")
         with self._transaction() as connection:
+            clock, _ = self._execute(connection,
+                "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1 FOR UPDATE")
+            if not clock:
+                raise RuntimeError("replication journal clock row is missing")
             rows, _ = self._execute(connection,
                 "SELECT target_backend_id, start_sequence, journal_cursor, verification_watermark, "
                 "phase, documents_complete, chunks_complete, status, fencing_token "
@@ -1061,10 +1065,6 @@ class DBAPIStorageProvider:
             row = rows[0]
             if int(row["fencing_token"]) != fencing_token:
                 raise StaleReplicationTokenError("bootstrap worker no longer owns the persisted fencing token")
-            clock, _ = self._execute(connection,
-                "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1 FOR UPDATE")
-            if not clock:
-                raise RuntimeError("replication journal clock row is missing")
             if verified_watermark < int(row["start_sequence"]):
                 raise ValueError("verification watermark precedes the bootstrap baseline")
             if verified_watermark > int(clock[0]["sequence_value"]):
