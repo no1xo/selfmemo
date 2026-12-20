@@ -88,6 +88,64 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(stats["acquire_timeouts"], 0)
         pool.close()
 
+    def test_factory_failure_releases_reserved_capacity_and_wakes_waiter(self):
+        factory_started = threading.Event()
+        fail_factory = threading.Event()
+        waiting = threading.Event()
+        calls = 0
+        calls_lock = threading.Lock()
+
+        def factory():
+            nonlocal calls
+            with calls_lock:
+                calls += 1
+                call_number = calls
+            if call_number == 1:
+                factory_started.set()
+                self.assertTrue(fail_factory.wait(1))
+                raise RuntimeError("connect failed")
+            return FakeConnection()
+
+        pool = DBAPIConnectionPool(factory, max_size=1, acquire_timeout=1)
+        original_wait = pool._condition.wait
+
+        def observed_wait(timeout=None):
+            waiting.set()
+            return original_wait(timeout)
+
+        pool._condition.wait = observed_wait
+        first_errors = []
+        second_acquired = threading.Event()
+
+        def first_worker():
+            try:
+                with pool.connection():
+                    pass
+            except RuntimeError as exc:
+                first_errors.append(str(exc))
+
+        def second_worker():
+            with pool.connection():
+                second_acquired.set()
+
+        first = threading.Thread(target=first_worker)
+        first.start()
+        self.assertTrue(factory_started.wait(1))
+        second = threading.Thread(target=second_worker)
+        second.start()
+        self.assertTrue(waiting.wait(1))
+        fail_factory.set()
+        first.join(1)
+        second.join(1)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(first_errors, ["connect failed"])
+        self.assertTrue(second_acquired.is_set())
+        self.assertEqual(pool.stats["created"], 1)
+        self.assertEqual(pool.stats["leased"], 0)
+        self.assertEqual(pool.stats["idle"], 1)
+        pool.close()
+
     def test_exception_discards_connection(self):
         made = []
         def factory():
