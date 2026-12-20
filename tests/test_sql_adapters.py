@@ -351,6 +351,12 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertEqual(self.store.list_document_chunks(), [chunk])
         self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
             group, 5, run_id)["consistent"])
+        self.store.upsert_document(Document("target-doc", "out-of-band drift"), [])
+        drift = self.store.audit_replication_bootstrap_staging_fenced(group, 5, run_id)
+        self.assertFalse(drift["consistent"])
+        self.assertEqual(drift["mismatched_documents"], 1)
+        self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
+            group, 5, run_id, document.id))
 
         self.store.upsert_document(Document("target-orphan", "orphan"), [])
         cleanup = self.store.delete_replication_bootstrap_orphan_page_fenced(
