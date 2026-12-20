@@ -894,6 +894,8 @@ class DBAPIStorageProvider:
     def transition_replication_bootstrap_phase(
         self, run_id: str, expected_phase: str, next_phase: str,
     ) -> bool:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
         phases = ("baseline", "target-documents", "target-chunks", "target-finalize",
                   "target-orphans", "journal-replay", "verify")
         if expected_phase not in phases or next_phase not in phases:
@@ -928,6 +930,8 @@ class DBAPIStorageProvider:
     def advance_replication_bootstrap_replica_cursor(
         self, run_id: str, phase: str, expected_cursor: str | None, next_cursor: str,
     ) -> bool:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
         if not isinstance(next_cursor, str) or not next_cursor:
             raise ValueError("next_cursor must be a non-empty string")
         if expected_cursor is not None and (
@@ -953,6 +957,8 @@ class DBAPIStorageProvider:
     def set_replication_bootstrap_verification_watermark(
         self, run_id: str, watermark: int,
     ) -> bool:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
         if isinstance(watermark, bool) or not isinstance(watermark, int) or watermark < 0:
             raise ValueError("watermark must be a non-negative integer")
         with self._transaction() as connection:
