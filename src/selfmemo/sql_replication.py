@@ -519,8 +519,9 @@ class SQLReplicationEngine:
                 if audit.get("consistent") is not True:
                     raise RuntimeError(f"replica bootstrap consistency verification failed: {audit}")
                 watermark = int(run["verification_watermark"])
+                renew()
                 self.primary.finish_replication_bootstrap_run(
-                    run_id, watermark, consistent=True
+                    run_id, watermark, consistent=True, fencing_token=lease.fencing_token
                 )
                 run = self.primary.get_replication_bootstrap_run(run_id)
 
