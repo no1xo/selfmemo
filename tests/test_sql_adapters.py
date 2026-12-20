@@ -185,7 +185,7 @@ class SQLAdapterTests(unittest.TestCase):
             worker_id="sql-worker-b", limit=10, lease_seconds=30
         ), [])
         self.assertTrue(self.store.renew_vector_sync_claim(
-            item_id, revision, worker_id="sql-worker-a",
+            item_id, revision, worker_id=first[0]["claim_owner"],
             fencing_token=first[0]["claim_token"], lease_seconds=30,
         ))
         self.assertFalse(self.store.complete_claimed_vector_sync(
@@ -193,7 +193,7 @@ class SQLAdapterTests(unittest.TestCase):
             fencing_token=first[0]["claim_token"],
         ))
         self.assertTrue(self.store.release_claimed_vector_sync(
-            item_id, revision, worker_id="sql-worker-a",
+            item_id, revision, worker_id=first[0]["claim_owner"],
             fencing_token=first[0]["claim_token"],
         ))
         replacement = self.store.claim_vector_sync(
@@ -202,10 +202,24 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertEqual(len(replacement), 1)
         self.assertGreater(replacement[0]["claim_token"], first[0]["claim_token"])
         self.assertTrue(self.store.complete_claimed_vector_sync(
-            item_id, revision, worker_id="sql-worker-b",
+            item_id, revision, worker_id=replacement[0]["claim_owner"],
             fencing_token=replacement[0]["claim_token"],
         ))
         self.assertEqual(self.store.vector_sync_status()["pending"], 0)
+
+    def test_repeated_claims_by_same_worker_return_only_new_rows(self):
+        for suffix in ("a", "b"):
+            document = Document("sql-repeat-" + suffix, "durable vector intent")
+            chunks = [Chunk("sql-repeat-chunk-" + suffix, document.id, document.text, 0)]
+            self.store.upsert_document_with_outbox(
+                document, chunks, EmbeddingSpace("test", "model", "1", 2)
+            )
+        first = self.store.claim_vector_sync(worker_id="long-lived-sql-worker", limit=1)
+        second = self.store.claim_vector_sync(worker_id="long-lived-sql-worker", limit=1)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 1)
+        self.assertNotEqual(first[0]["id"], second[0]["id"])
+        self.assertNotEqual(first[0]["claim_owner"], second[0]["claim_owner"])
 
     def test_upsert_replaces_chunks_atomically(self):
         self.store.upsert_document(
