@@ -143,6 +143,37 @@ jobs:
           path: benchmark-results/numpy-float32-exact-search.json
           if-no-files-found: error
           retention-days: 14
+      - name: Evaluate error-bounded float32 adaptive refinement
+        run: |
+          python benchmarks/numpy_float32_adaptive_refinement.py --counts 1000,10000,50000 --dimensions 384 --queries 20 --k 10 --repeats 5 > benchmark-results/numpy-float32-adaptive-refinement.json
+          cat benchmark-results/numpy-float32-adaptive-refinement.json
+      - name: Validate adaptive refinement exactness
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/numpy-float32-adaptive-refinement.json").read_text())
+          assert report["benchmark"] == "numpy-float32-adaptive-refinement"
+          assert report["synthetic"] is True
+          assert [item["vectors"] for item in report["results"]] == [1000, 10000, 50000]
+          for item in report["results"]:
+              assert item["exact_top_k_matches"] == item["exact_top_k_total"] == 20
+              assert item["candidate_count_p50"] >= 10
+              assert item["candidate_count_max"] <= item["vectors"]
+              assert item["minimum_bound_margin"] >= 0
+              assert item["float32_adaptive_refine_query_p50_ms"] > 0
+              assert item["float64_exact_query_p50_ms"] > 0
+          assert report["adversarial"]["all_adaptive_exact"] is True
+          assert all(case["bound_covers_all_scores"] for case in report["adversarial"]["cases"])
+          print("Validated adaptive screening bounds, exact top-k parity, and adversarial cases.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-float32-adaptive-refinement-report
+          path: benchmark-results/numpy-float32-adaptive-refinement.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
