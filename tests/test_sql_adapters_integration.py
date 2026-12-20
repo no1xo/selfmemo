@@ -278,6 +278,8 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
         document = Document(doc_id, "transactional durable replication architecture")
         chunks = [Chunk(doc_id + "-chunk", doc_id,
                         "transactional durable replication architecture", 0)]
+        bootstrap_documents = []
+        concurrent_document = None
         try:
             queued = engine.upsert(document, chunks)
             self.assertEqual([item[0] for item in queued], ["replica-mysql"])
@@ -418,6 +420,12 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             primary.delete_document(doc_id)
             replica.delete_document(doc_id)
             replica.delete_document(orphan_id)
+            for bootstrap_document in bootstrap_documents:
+                primary.delete_document(bootstrap_document.id)
+                replica.delete_document(bootstrap_document.id)
+            if concurrent_document is not None:
+                primary.delete_document(concurrent_document.id)
+                replica.delete_document(concurrent_document.id)
             primary_peer.close()
             primary.close()
             replica.close()
