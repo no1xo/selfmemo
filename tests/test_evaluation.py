@@ -14,8 +14,12 @@ def hit(identifier):
 
 class EvaluationModelTests(unittest.TestCase):
     def test_rejects_invalid_query_and_dataset_records(self):
+        with self.assertRaises(TypeError):
+            EvaluationQuery(1, "query", ("doc",))
         with self.assertRaises(ValueError):
             EvaluationQuery("", "query", ("doc",))
+        with self.assertRaises(TypeError):
+            EvaluationQuery("q", "query", "doc")
         with self.assertRaises(ValueError):
             EvaluationQuery("q", "query", ("",))
         with self.assertRaises(ValueError):
