@@ -488,6 +488,28 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertIsNone(poison_replica.get_document("poison-doc"))
         self.assertIsNotNone(poison_replica.get_document("good-after"))
 
+
+    def test_batch_size_falls_back_for_legacy_providers_without_batch_methods(self):
+        primary = MemorySQL()
+        replica = MemorySQL()
+        primary.complete_replication_batch = None
+        replica.apply_replication_fenced_batch = None
+        registry = BackendRegistry()
+        registry.register(BackendDescriptor(
+            "legacy-primary", "sql", "postgresql", "remote", role="primary", priority=1,
+        ), primary)
+        registry.register(BackendDescriptor(
+            "legacy-replica", "sql", "mysql", "remote", role="replica", priority=2,
+        ), replica)
+        engine = SQLReplicationEngine(registry, worker_id="legacy-batch-fallback")
+        engine.upsert(Document("legacy-batch-doc", "sequential fallback"), [])
+
+        report = engine.reconcile_pending(batch_size=16)
+
+        self.assertEqual((report.replicated, report.failed), (1, 0))
+        self.assertEqual(primary.outbox, [])
+        self.assertEqual(replica.get_document("legacy-batch-doc").text, "sequential fallback")
+
     def test_batch_size_is_bounded_and_incomplete_batch_contract_is_rejected(self):
         for value in (True, 0, 257, 1.5):
             with self.subTest(value=value):
