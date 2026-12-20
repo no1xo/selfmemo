@@ -104,9 +104,11 @@ class ConsistencyAuditTests(unittest.TestCase):
     def test_audit_uses_document_and_chunk_composite_identity(self):
         document_a = Document("doc-a", "first document")
         document_b = Document("doc-b", "second document")
+        document_c = Document("doc-c", "third document")
         chunks = [
             Chunk("shared-chunk", "doc-a", "first chunk", 0),
             Chunk("shared-chunk", "doc-b", "second chunk", 0),
+            Chunk("shared-chunk", "doc-c", "third chunk", 0),
         ]
         # Exercise the provider-neutral audit contract with a corpus that
         # permits document-scoped chunk IDs (SQLiteStore itself enforces
@@ -124,16 +126,29 @@ class ConsistencyAuditTests(unittest.TestCase):
         ])
 
         report = self.rag.audit_vector_consistency(repair=True)
-        self.assertEqual(report.missing_vectors, ("shared-chunk",))
+        self.assertEqual(report.missing_vectors, ("shared-chunk", "shared-chunk"))
         self.assertEqual(report.orphan_vectors, ("shared-chunk",))
-        self.assertEqual(set(report.repaired_documents), {"doc-b", "orphan-doc"})
+        self.assertEqual(
+            report.missing_vector_identities,
+            (("doc-b", "shared-chunk"), ("doc-c", "shared-chunk")),
+        )
+        self.assertEqual(report.orphan_vector_identities, (("orphan-doc", "shared-chunk"),))
+        self.assertEqual(
+            set(report.repaired_documents), {"doc-b", "doc-c", "orphan-doc"}
+        )
         self.assertEqual(report.remaining_missing_vectors, ())
         self.assertEqual(report.remaining_orphan_vectors, ())
+        self.assertEqual(report.remaining_missing_vector_identities, ())
+        self.assertEqual(report.remaining_orphan_vector_identities, ())
         self.assertTrue(report.is_consistent)
         remaining = self.vectors.list_vectors(space=self.embedding.space)
         self.assertEqual(
             {(row["document_id"], row["chunk_id"]) for row in remaining},
-            {("doc-a", "shared-chunk"), ("doc-b", "shared-chunk")},
+            {
+                ("doc-a", "shared-chunk"),
+                ("doc-b", "shared-chunk"),
+                ("doc-c", "shared-chunk"),
+            },
         )
 
     def test_repair_replays_pending_outbox_before_audit(self):

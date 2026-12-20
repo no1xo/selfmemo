@@ -608,6 +608,10 @@ class RAGEngine:
             "chunks": chunks, "rows": rows, "missing": report_chunk_ids(missing),
             "orphan": report_chunk_ids(orphan), "stale": report_chunk_ids(stale),
             "corrupt": report_chunk_ids(corrupt),
+            "missing_identities": tuple(sorted(missing)),
+            "orphan_identities": tuple(sorted(orphan)),
+            "stale_identities": tuple(sorted(stale)),
+            "corrupt_identities": tuple(sorted(corrupt)),
             "affected_documents": tuple(sorted(affected_documents)),
             "documents_checked": len({chunk.document_id for chunk in chunks}),
         }
@@ -680,6 +684,14 @@ class RAGEngine:
             remaining_stale_vectors=final["stale"],
             remaining_corrupt_vectors=final["corrupt"],
             repair_requested=repair,
+            missing_vector_identities=initial["missing_identities"],
+            orphan_vector_identities=initial["orphan_identities"],
+            stale_vector_identities=initial["stale_identities"],
+            corrupt_vector_identities=initial["corrupt_identities"],
+            remaining_missing_vector_identities=final["missing_identities"],
+            remaining_orphan_vector_identities=final["orphan_identities"],
+            remaining_stale_vector_identities=final["stale_identities"],
+            remaining_corrupt_vector_identities=final["corrupt_identities"],
         )
 
     def vector_sync_status(self) -> dict[str, int]:

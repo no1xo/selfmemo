@@ -139,6 +139,16 @@ class ConsistencyReport:
     remaining_stale_vectors: tuple[str, ...] = ()
     remaining_corrupt_vectors: tuple[str, ...] = ()
     repair_requested: bool = False
+    # Unambiguous document-scoped identities; legacy chunk-ID fields above
+    # remain available for compatibility and may contain repeated IDs.
+    missing_vector_identities: tuple[tuple[str, str], ...] = ()
+    orphan_vector_identities: tuple[tuple[str, str], ...] = ()
+    stale_vector_identities: tuple[tuple[str, str], ...] = ()
+    corrupt_vector_identities: tuple[tuple[str, str], ...] = ()
+    remaining_missing_vector_identities: tuple[tuple[str, str], ...] = ()
+    remaining_orphan_vector_identities: tuple[tuple[str, str], ...] = ()
+    remaining_stale_vector_identities: tuple[tuple[str, str], ...] = ()
+    remaining_corrupt_vector_identities: tuple[tuple[str, str], ...] = ()
 
     @property
     def is_consistent(self) -> bool:

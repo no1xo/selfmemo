@@ -250,9 +250,18 @@ to avoid racing queued writes.
 audit = rag.audit_vector_consistency()  # read-only
 print(audit.is_consistent, audit.missing_vectors, audit.orphan_vectors)
 
+# Composite identities disambiguate reused chunk IDs across documents.
+print(audit.missing_vector_identities, audit.orphan_vector_identities)
+
 verified = rag.audit_vector_consistency(repair=True)
 print(verified.is_consistent, verified.repair_errors)
+print(verified.remaining_missing_vector_identities)
 ```
+
+The legacy `*_vectors` fields remain tuples of chunk IDs for compatibility;
+when IDs repeat across documents, those values may repeat. The corresponding
+`*_vector_identities` fields expose exact `(document_id, chunk_id)` pairs,
+including the `remaining_*` fields after repair.
 
 The audit compares the document and vector stores independently; it does not
 assume they share a database or transaction. The SQLite implementations expose
