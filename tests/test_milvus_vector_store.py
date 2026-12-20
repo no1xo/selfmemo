@@ -97,6 +97,53 @@ class MilvusLiteTests(unittest.TestCase):
         finally:
             reopened.close()
 
+
+
+    def test_batch_search_matches_single_search_and_uses_one_request(self):
+        self.store.upsert_vectors([
+            self.record("doc-a", "chunk-a", (1.0, 0.0, 0.0), "alpha", {"lang": "tr"}),
+            self.record("doc-b", "chunk-b", (0.0, 1.0, 0.0), "beta", {"lang": "en"}),
+            self.record("doc-c", "chunk-c", (0.7, 0.7, 0.0), "gamma"),
+        ])
+        client = self.store.client
+        original = client.search
+        calls = []
+        def counted_search(*args, **kwargs):
+            calls.append(kwargs.get("data"))
+            return original(*args, **kwargs)
+        client.search = counted_search
+        queries = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.5, 0.5, 0.0)]
+        actual = self.store.search_vectors_batch(queries, space=self.space, limit=2)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls[0]), len(queries))
+        expected = [
+            self.store.search_vectors(query, space=self.space, limit=2)
+            for query in queries
+        ]
+        for actual_row, expected_row in zip(actual, expected):
+            self.assertEqual(
+                [item.chunk_id for item in actual_row],
+                [item.chunk_id for item in expected_row],
+            )
+            for left, right in zip(actual_row, expected_row):
+                self.assertAlmostEqual(left.score, right.score, places=6)
+                self.assertEqual(left.metadata, right.metadata)
+
+    def test_batch_search_empty_collection_and_validation(self):
+        self.assertEqual(
+            self.store.search_vectors_batch(
+                [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], space=self.space
+            ),
+            [[], []],
+        )
+        self.assertEqual(self.store.search_vectors_batch([], space=self.space), [])
+        with self.assertRaises(ValueError):
+            self.store.search_vectors_batch([(1.0, 0.0, 0.0)], space=self.space, limit=0)
+        with self.assertRaises(ValueError):
+            self.store.search_vectors_batch([(0.0, 0.0, 0.0)], space=self.space)
+        with self.assertRaises(ValueError):
+            self.store.search_vectors_batch([(1.0, 0.0)], space=self.space)
+
     def test_delete_without_space_is_scoped_to_adapter_prefix(self):
         other = EmbeddingSpace("test-provider", "model-b", "v1", 3)
         self.store.upsert_vectors([
