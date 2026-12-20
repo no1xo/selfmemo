@@ -365,9 +365,14 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertEqual([event["sequence"] for event in remaining], [2])
         self.assertTrue(self.store.fail_replication_bootstrap_run("retention-run"))
         self.assertEqual(self.store.active_replication_bootstrap_run("retention-target"), "retention-run")
-        self.assertTrue(self.store.release_failed_replication_bootstrap_claim("retention-run"))
-        self.assertIsNone(self.store.active_replication_bootstrap_run("retention-target"))
-        self.assertEqual(self.store.prune_replication_journal(through_sequence=2), 1)
+        replacement = self.store.create_replication_bootstrap_run(
+            "retention-replacement", "retention-target")
+        self.assertEqual(replacement["start_sequence"], 2)
+        self.assertEqual(
+            self.store.active_replication_bootstrap_run("retention-target"),
+            "retention-replacement",
+        )
+        self.assertEqual(self.store.prune_replication_journal(through_sequence=2), 2)
         self.assertEqual(self.store.read_replication_journal(after_sequence=0), [])
 
     def test_fenced_replica_bootstrap_staging_finalize_orphan_cleanup_and_replay(self):
