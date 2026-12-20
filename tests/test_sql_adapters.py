@@ -295,6 +295,22 @@ class SQLAdapterTests(unittest.TestCase):
             {"bootstrap-base-chunk", "bootstrap-new-chunk"},
         )
 
+        self.assertTrue(self.store.transition_replication_bootstrap_phase(
+            "run-1", "baseline", "target-documents"))
+        self.assertTrue(self.store.advance_replication_bootstrap_replica_cursor(
+            "run-1", "target-documents", None, "bootstrap-base"))
+        self.assertFalse(self.store.advance_replication_bootstrap_replica_cursor(
+            "run-1", "target-documents", None, "bootstrap-base"))
+        for current, following in (
+            ("target-documents", "target-chunks"),
+            ("target-chunks", "target-finalize"),
+            ("target-finalize", "target-orphans"),
+        ):
+            self.assertTrue(self.store.transition_replication_bootstrap_phase(
+                "run-1", current, following))
+        self.assertTrue(self.store.set_replication_bootstrap_verification_watermark("run-1", 2))
+        self.assertTrue(self.store.transition_replication_bootstrap_phase(
+            "run-1", "journal-replay", "verify"))
         self.assertTrue(self.store.finish_replication_bootstrap_run(
             "run-1", 2, consistent=True))
         self.assertEqual(self.store.get_replication_bootstrap_run("run-1")["status"], "complete")
