@@ -92,6 +92,31 @@ class OutboxTests(unittest.TestCase):
                 self.assertEqual(item["payload"]["chunks"][0]["text"], "persist this intent")
             vectors.close()
 
+    def test_existing_sqlite_outbox_schema_is_upgraded_for_claims(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "legacy-outbox.db"
+            connection = __import__("sqlite3").connect(path)
+            connection.execute("""
+                CREATE TABLE vector_sync_outbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    document_id TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+                    version TEXT NOT NULL, dimensions INTEGER NOT NULL,
+                    operation TEXT NOT NULL, payload_json TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 1, attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(document_id, provider, model, version, dimensions)
+                )
+            """)
+            connection.close()
+            with SQLiteStore(path) as upgraded:
+                columns = {row["name"] for row in upgraded._connection.execute(
+                    "PRAGMA table_info(vector_sync_outbox)")}
+                self.assertTrue({"claim_owner", "claim_until", "claim_token"}.issubset(columns))
+                indexes = {row["name"] for row in upgraded._connection.execute(
+                    "PRAGMA index_list(vector_sync_outbox)")}
+                self.assertIn("idx_vector_sync_outbox_claim", indexes)
+
     def test_claims_are_exclusive_and_expired_worker_is_fenced(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "claimed-outbox.db"
