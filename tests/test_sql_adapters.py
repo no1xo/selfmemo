@@ -378,6 +378,7 @@ class SQLAdapterTests(unittest.TestCase):
         drift = self.store.audit_replication_bootstrap_staging_fenced(group, 5, run_id)
         self.assertFalse(drift["consistent"])
         self.assertEqual(drift["mismatched_documents"], 1)
+        self.store.repair_replication_bootstrap_chunk_drift_fenced(group, 5, run_id)
         self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
             group, 5, run_id, document.id))
 
