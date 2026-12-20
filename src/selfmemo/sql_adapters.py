@@ -597,6 +597,7 @@ class DBAPIStorageProvider:
                 "start_sequence": watermark, "phase": "baseline", "status": "active",
                 "document_cursor": None, "chunk_cursor": None, "journal_cursor": watermark,
                 "replica_cursor": None, "verify_document_cursor": None,
+                "verification_watermark": None,
                 "documents_complete": False, "chunks_complete": False, "fencing_token": 0,
             }
 
@@ -607,7 +608,7 @@ class DBAPIStorageProvider:
             rows, _ = self._execute(connection,
                 "SELECT run_id, target_backend_id, start_sequence, phase, status, document_cursor, "
                 "chunk_cursor, journal_cursor, replica_cursor, verify_document_cursor, "
-                "documents_complete, chunks_complete, fencing_token "
+                "verification_watermark, documents_complete, chunks_complete, fencing_token "
                 "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s", (run_id.strip(),))
             return self._bootstrap_run_value(rows[0]) if rows else None
         return self._read(query)
@@ -890,6 +891,94 @@ class DBAPIStorageProvider:
                 (rows[0]["target_backend_id"], run_id.strip()))
             return True
 
+    def transition_replication_bootstrap_phase(
+        self, run_id: str, expected_phase: str, next_phase: str,
+    ) -> bool:
+        phases = ("baseline", "target-documents", "target-chunks", "target-finalize",
+                  "target-orphans", "journal-replay", "verify")
+        if expected_phase not in phases or next_phase not in phases:
+            raise ValueError("bootstrap phase is invalid")
+        if phases.index(next_phase) != phases.index(expected_phase) + 1:
+            raise ValueError("bootstrap phase transition must advance exactly one phase")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT phase, status, documents_complete, chunks_complete, "
+                "journal_cursor, verification_watermark "
+                "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
+                (run_id.strip(),))
+            if not rows or rows[0]["status"] != "active":
+                raise RuntimeError("bootstrap run is missing or inactive")
+            row = rows[0]
+            if row["phase"] != expected_phase:
+                return False
+            if expected_phase == "baseline" and (
+                not bool(row["documents_complete"]) or not bool(row["chunks_complete"])
+            ):
+                raise RuntimeError("baseline staging is incomplete")
+            if expected_phase == "journal-replay":
+                watermark = row["verification_watermark"]
+                if watermark is None or int(row["journal_cursor"]) < int(watermark):
+                    raise RuntimeError("journal replay has not reached the verification watermark")
+            self._execute(connection,
+                "UPDATE selfmemo_replication_bootstrap_runs SET phase=%s, replica_cursor=NULL, "
+                "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s",
+                (next_phase, run_id.strip()))
+            return True
+
+    def advance_replication_bootstrap_replica_cursor(
+        self, run_id: str, phase: str, expected_cursor: str | None, next_cursor: str,
+    ) -> bool:
+        if not isinstance(next_cursor, str) or not next_cursor:
+            raise ValueError("next_cursor must be a non-empty string")
+        if expected_cursor is not None and (
+            not isinstance(expected_cursor, str) or not expected_cursor
+            or next_cursor <= expected_cursor
+        ):
+            raise ValueError("next_cursor must advance the expected cursor")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT phase, status, replica_cursor FROM selfmemo_replication_bootstrap_runs "
+                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
+            if not rows or rows[0]["status"] != "active":
+                raise RuntimeError("bootstrap run is missing or inactive")
+            row = rows[0]
+            if row["phase"] != phase or row["replica_cursor"] != expected_cursor:
+                return False
+            self._execute(connection,
+                "UPDATE selfmemo_replication_bootstrap_runs SET replica_cursor=%s, "
+                "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s",
+                (next_cursor, run_id.strip()))
+            return True
+
+    def set_replication_bootstrap_verification_watermark(
+        self, run_id: str, watermark: int,
+    ) -> bool:
+        if isinstance(watermark, bool) or not isinstance(watermark, int) or watermark < 0:
+            raise ValueError("watermark must be a non-negative integer")
+        with self._transaction() as connection:
+            clock, _ = self._execute(connection,
+                "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1 FOR UPDATE")
+            if not clock:
+                raise RuntimeError("replication journal clock row is missing")
+            rows, _ = self._execute(connection,
+                "SELECT phase, status, start_sequence, journal_cursor "
+                "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
+                (run_id.strip(),))
+            if not rows or rows[0]["status"] != "active":
+                raise RuntimeError("bootstrap run is missing or inactive")
+            row = rows[0]
+            if row["phase"] != "target-orphans":
+                raise RuntimeError("bootstrap is not ready to capture its verification watermark")
+            if watermark < int(row["start_sequence"]) or watermark > int(clock[0]["sequence_value"]):
+                raise ValueError("verification watermark is outside the committed journal range")
+            if watermark < int(row["journal_cursor"]):
+                raise ValueError("verification watermark precedes the journal checkpoint")
+            self._execute(connection,
+                "UPDATE selfmemo_replication_bootstrap_runs SET verification_watermark=%s, "
+                "phase='journal-replay', updated_at=CURRENT_TIMESTAMP WHERE run_id=%s",
+                (watermark, run_id.strip()))
+            return True
+
     def finish_replication_bootstrap_run(self, run_id: str, verified_watermark: int,
                                          *, consistent: bool) -> bool:
         if not isinstance(run_id, str) or not run_id.strip():
@@ -902,7 +991,8 @@ class DBAPIStorageProvider:
             raise ValueError("cannot finish an inconsistent bootstrap run")
         with self._transaction() as connection:
             rows, _ = self._execute(connection,
-                "SELECT target_backend_id, start_sequence, journal_cursor, documents_complete, chunks_complete, status "
+                "SELECT target_backend_id, start_sequence, journal_cursor, verification_watermark, "
+                "phase, documents_complete, chunks_complete, status "
                 "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
                 (run_id.strip(),))
             if not rows or rows[0]["status"] != "active":
@@ -920,6 +1010,10 @@ class DBAPIStorageProvider:
                 raise RuntimeError("bootstrap baseline staging is incomplete")
             if int(row["journal_cursor"]) < verified_watermark:
                 raise RuntimeError("bootstrap journal has not reached the verification watermark")
+            if row["phase"] != "verify" or row["verification_watermark"] is None:
+                raise RuntimeError("bootstrap verification phase has not been reached")
+            if int(row["verification_watermark"]) != verified_watermark:
+                raise ValueError("verified watermark does not match the persisted run watermark")
             self._execute(connection,
                 "UPDATE selfmemo_replication_bootstrap_runs SET phase='complete', status='complete', "
                 "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s", (run_id.strip(),))
