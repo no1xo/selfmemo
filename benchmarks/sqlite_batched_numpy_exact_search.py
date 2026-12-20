@@ -49,13 +49,14 @@ def make_records(matrix: np.ndarray, space: EmbeddingSpace):
 
 def batch_search(
     store: SQLiteVectorStore,
-    queries: np.ndarray,
+    queries,
     *,
     space: EmbeddingSpace,
     limit: int,
 ) -> tuple[list[list[SearchResult]], int, int]:
     """Score a query batch with one matrix-matrix multiply and hydrate its ID union once."""
-    if queries.ndim != 2 or queries.shape[1] != space.dimensions or len(queries) == 0:
+    query_matrix = np.asarray(queries, dtype=np.float64)
+    if query_matrix.ndim != 2 or query_matrix.shape[1] != space.dimensions or len(query_matrix) == 0:
         raise ValueError("queries must be a non-empty 2D matrix matching the embedding dimensions")
     if limit <= 0:
         raise ValueError("limit must be positive")
@@ -86,7 +87,6 @@ def batch_search(
                     connection.rollback()
                     return [[] for _ in queries], 0, 0
 
-                query_matrix = np.asarray(queries, dtype=np.float64)
                 query_norms = np.linalg.norm(query_matrix, axis=1)
                 score_matrix = (matrix @ query_matrix.T) / (
                     norms[:, None] * query_norms[None, :]
@@ -179,12 +179,15 @@ def run_case(
             results = []
             for batch_size in batch_sizes:
                 query_batch = queries[:batch_size]
+                query_tuples = [
+                    tuple(float(v) for v in query) for query in query_batch
+                ]
                 expected = [
-                    store.search_vectors(tuple(float(v) for v in query), space=space, limit=limit)
-                    for query in query_batch
+                    store.search_vectors(query, space=space, limit=limit)
+                    for query in query_tuples
                 ]
                 actual, score_bytes, hydration_queries = batch_search(
-                    store, query_batch, space=space, limit=limit
+                    store, query_tuples, space=space, limit=limit
                 )
                 for expected_row, actual_row in zip(expected, actual):
                     assert [item.chunk_id for item in actual_row] == [
@@ -199,14 +202,12 @@ def run_case(
                 batch_samples: list[float] = []
                 for _ in range(repeats):
                     started = time.perf_counter()
-                    for query in query_batch:
-                        store.search_vectors(
-                            tuple(float(v) for v in query), space=space, limit=limit
-                        )
+                    for query in query_tuples:
+                        store.search_vectors(query, space=space, limit=limit)
                     repeated_samples.append(time.perf_counter() - started)
 
                     started = time.perf_counter()
-                    batch_search(store, query_batch, space=space, limit=limit)
+                    batch_search(store, query_tuples, space=space, limit=limit)
                     batch_samples.append(time.perf_counter() - started)
 
                 repeated = summary(repeated_samples)
@@ -236,17 +237,20 @@ def run_case(
             )
             with SQLiteVectorStore(database) as writer:
                 writer.upsert_vectors([extra])
+            external_queries = [
+                tuple(float(v) for v in query)
+                for query in queries[:min(4, max(batch_sizes))]
+            ]
             external_actual, _, _ = batch_search(
-                store, queries[:min(4, max(batch_sizes))], space=space, limit=limit
+                store, external_queries, space=space, limit=limit
             )
             external_expected = [
-                store.search_vectors(
-                    tuple(float(v) for v in query), space=space, limit=limit
-                )
-                for query in queries[:min(4, max(batch_sizes))]
+                store.search_vectors(query, space=space, limit=limit)
+                for query in external_queries
             ]
             external_parity = all(
                 [x.chunk_id for x in left] == [x.chunk_id for x in right]
+                and all(abs(a.score - b.score) <= 1e-12 for a, b in zip(left, right))
                 for left, right in zip(external_actual, external_expected)
             )
             return {
@@ -280,7 +284,9 @@ def adversarial_ties(dimensions: int, seed: int, limit: int) -> dict[str, object
         store = SQLiteVectorStore(database, numpy_cache_max_bytes=16 * 1024 * 1024)
         try:
             expected = store.search_vectors(tuple(query), space=space, limit=limit)
-            actual, _, _ = batch_search(store, query.reshape(1, -1), space=space, limit=limit)
+            actual, _, _ = batch_search(
+                store, [tuple(float(v) for v in query)], space=space, limit=limit
+            )
             expected_ids = [item.chunk_id for item in expected]
             actual_ids = [item.chunk_id for item in actual[0]]
             return {
