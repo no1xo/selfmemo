@@ -41,12 +41,10 @@ report = rag.add_document(document)
 if report.provider_errors:
     print(rag.vector_sync_status())  # pending work remains durable
 
-sync_report = rag.reconcile_pending(limit=100)
-print(sync_report)  # attempted / succeeded / failed / superseded
-
 # Optional: batch adjacent upserts (default 1 preserves single-item retries).
 # Deletion tombstones remain ordering barriers between upsert batches.
 sync_report = rag.reconcile_pending(limit=100, batch_size=16)
+print(sync_report)  # attempted / succeeded / failed / superseded
 ```
 
 The durable outbox is provided by `SQLiteStore`. Other `StorageProvider`
