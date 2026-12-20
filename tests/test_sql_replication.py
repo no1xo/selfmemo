@@ -360,5 +360,48 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertEqual(self.primary.outbox, [])
 
 
+    def test_parallel_reconciliation_runs_distinct_targets_concurrently_and_preserves_order(self):
+        second = MemorySQL()
+        self.registry.register(BackendDescriptor(
+            "replica-2", "sql", "mysql", "remote", role="replica", priority=3,
+        ), second)
+        barrier = threading.Barrier(2)
+        operation_order = {"replica": [], "replica-2": []}
+        for target_id, provider in (("replica", self.replica), ("replica-2", second)):
+            original_apply = provider.apply_replication_fenced
+
+            def synchronized_apply(group, token, document_id, operation, payload,
+                                   *, _target=target_id, _apply=original_apply):
+                if not operation_order[_target]:
+                    barrier.wait(timeout=3)
+                operation_order[_target].append(operation)
+                return _apply(group, token, document_id, operation, payload)
+
+            provider.apply_replication_fenced = synchronized_apply
+
+        document = Document("parallel-order", "version one")
+        self.engine.upsert(document, [], target_backend_ids=("replica", "replica-2"))
+        self.engine.delete("parallel-order", target_backend_ids=("replica", "replica-2"))
+        report = self.engine.reconcile_pending(
+            parallel_targets=True, max_target_workers=2,
+        )
+
+        self.assertEqual((report.scanned, report.replicated, report.failed), (4, 4, 0))
+        self.assertEqual(operation_order["replica"], ["upsert", "delete"])
+        self.assertEqual(operation_order["replica-2"], ["upsert", "delete"])
+        self.assertIsNone(self.replica.get_document("parallel-order"))
+        self.assertIsNone(second.get_document("parallel-order"))
+        self.assertEqual(self.primary.outbox, [])
+
+    def test_parallel_reconciliation_options_are_validated(self):
+        with self.assertRaisesRegex(TypeError, "parallel_targets"):
+            self.engine.reconcile_pending(parallel_targets=1)
+        for workers in (True, 0, 33, 1.5):
+            with self.subTest(workers=workers):
+                with self.assertRaisesRegex(ValueError, "max_target_workers"):
+                    self.engine.reconcile_pending(max_target_workers=workers)
+
+
+
 if __name__ == "__main__":
     unittest.main()
