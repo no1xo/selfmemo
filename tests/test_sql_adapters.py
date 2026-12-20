@@ -15,6 +15,10 @@ class SQLiteCursor:
             sql = ("SELECT name AS column_name FROM pragma_table_info("
                    "'selfmemo_vector_sync_outbox')")
             params = ()
+        elif "FROM pg_indexes" in sql or "FROM information_schema.statistics" in sql:
+            sql = ("SELECT name AS index_name FROM sqlite_master "
+                   "WHERE type='index' AND tbl_name='selfmemo_vector_sync_outbox'")
+            params = ()
         sql = sql.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
         sql = sql.replace(' COLLATE "C"', " COLLATE BINARY")
         sql = sql.replace("LONGTEXT", "TEXT").replace(" FOR UPDATE", "").replace("%s", "?")
