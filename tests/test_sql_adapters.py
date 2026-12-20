@@ -279,8 +279,10 @@ class SQLAdapterTests(unittest.TestCase):
         changed = Document("bootstrap-new", "new after baseline", {"version": 2})
         changed_chunk = Chunk("bootstrap-new-chunk", "bootstrap-new", "new chunk", 0)
         self.store.upsert_document(changed, [changed_chunk])
-        event = self.store.read_replication_journal(after_sequence=1, limit=1)[0]
+        event = self.store.read_replication_journal_headers(after_sequence=1, limit=1)[0]
         self.assertEqual(event["sequence"], 2)
+        journal_chunks = self.store.read_replication_journal_chunks_page(2, limit=1)
+        self.assertEqual([item.id for item in journal_chunks], ["bootstrap-new-chunk"])
         self.assertTrue(self.store.apply_bootstrap_journal_event("run-1", event))
         self.assertFalse(self.store.apply_bootstrap_journal_event("run-1", event))
         self.assertEqual(self.store.get_replication_bootstrap_run("run-1")["journal_cursor"], 2)
