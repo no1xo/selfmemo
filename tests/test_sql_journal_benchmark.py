@@ -6,6 +6,7 @@ from benchmarks.sql_replication_journal import (
     percentile,
     _validate_clock_mode,
     _record_replication_change_postgresql_returning,
+    _validate_transaction_hold_ms,
 )
 
 
@@ -28,6 +29,14 @@ class SQLJournalBenchmarkUnitTests(unittest.TestCase):
     def test_percentile_rejects_out_of_range_quantile(self):
         with self.assertRaises(ValueError):
             percentile([1], 1.1)
+
+    def test_transaction_hold_duration_validation(self):
+        self.assertEqual(_validate_transaction_hold_ms(2), 2.0)
+        self.assertEqual(_validate_transaction_hold_ms(0), 0.0)
+        for value in (-0.1, float("inf"), float("nan"), True):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    _validate_transaction_hold_ms(value)
 
     def test_clock_mode_is_postgresql_only(self):
         _validate_clock_mode("postgresql", "default")
