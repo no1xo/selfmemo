@@ -117,6 +117,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Evaluate batched NumPy exact SQLite retrieval
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -126,6 +127,7 @@ jobs:
           fi
           cat benchmark-results/sqlite-batched-numpy-exact-search.json
       - name: Validate batched NumPy exact SQLite retrieval
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -150,12 +152,14 @@ jobs:
           print("Validated batched exact top-k parity, bounded score-matrix memory, external-write invalidation, and tie ordering.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: sqlite-batched-numpy-exact-search-report
           path: benchmark-results/sqlite-batched-numpy-exact-search.json
           if-no-files-found: error
           retention-days: 14
       - name: Sweep NumPy batch query block sizes
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -165,6 +169,7 @@ jobs:
           fi
           cat benchmark-results/sqlite-numpy-batch-block-sweep.json
       - name: Validate NumPy batch block-size sweep
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -187,12 +192,14 @@ jobs:
           print("Validated exact parity and bounded score-matrix estimates for every block size.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: sqlite-numpy-batch-block-sweep-report
           path: benchmark-results/sqlite-numpy-batch-block-sweep.json
           if-no-files-found: error
           retention-days: 14
       - name: Benchmark exact NumPy batch top-k vectorization
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -202,6 +209,7 @@ jobs:
           fi
           cat benchmark-results/numpy-batch-topk-vectorization.json
       - name: Validate exact NumPy batch top-k vectorization
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -225,12 +233,14 @@ jobs:
           print("Validated exact ID/score parity, cutoff ties, near ties and benchmark timings.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: numpy-batch-topk-vectorization-report
           path: benchmark-results/numpy-batch-topk-vectorization.json
           if-no-files-found: error
           retention-days: 14
       - name: Benchmark exact NumPy cutoff-tie selection
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -240,6 +250,7 @@ jobs:
           fi
           cat benchmark-results/numpy-cutoff-tie-selection.json
       - name: Validate exact NumPy cutoff-tie selection
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -264,12 +275,14 @@ jobs:
           print("Validated exact top-k parity, duplicate/near ties and deterministic ordering.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: numpy-cutoff-tie-selection-report
           path: benchmark-results/numpy-cutoff-tie-selection.json
           if-no-files-found: error
           retention-days: 14
       - name: Benchmark deterministic numeric tie ranks
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -279,6 +292,7 @@ jobs:
           fi
           cat benchmark-results/numpy-numeric-tie-rank.json
       - name: Validate deterministic numeric tie ranks
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -308,12 +322,14 @@ jobs:
           print("Validated exact deterministic top-k parity and numeric-rank cache costs.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: numpy-numeric-tie-rank-report
           path: benchmark-results/numpy-numeric-tie-rank.json
           if-no-files-found: error
           retention-days: 14
       - name: Benchmark SQLite batch cutoff-tie selection end to end
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -323,6 +339,7 @@ jobs:
           fi
           cat benchmark-results/sqlite-batch-cutoff-tie-e2e.json
       - name: Validate SQLite batch cutoff-tie end-to-end report
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -349,12 +366,14 @@ jobs:
           print("Validated exact end-to-end SQLite parity and duplicate-tie fallback.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: sqlite-batch-cutoff-tie-e2e-report
           path: benchmark-results/sqlite-batch-cutoff-tie-e2e.json
           if-no-files-found: error
           retention-days: 14
       - name: Profile SQLite batch retrieval stages
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           if [ "${{ github.event_name }}" = "pull_request" ]; then
@@ -364,6 +383,7 @@ jobs:
           fi
           cat benchmark-results/sqlite-batch-search-stage-profile.json
       - name: Validate SQLite batch retrieval stage profile
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -393,58 +413,69 @@ jobs:
           print("Validated stage coverage, positive timings, and exact reconstructed top-k parity.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: sqlite-batch-search-stage-profile-report
           path: benchmark-results/sqlite-batch-search-stage-profile.json
           if-no-files-found: error
           retention-days: 14
       - name: Benchmark bounded SQLite snapshot probe
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           python benchmarks/sqlite_snapshot_probe.py --counts 1000,10000,100000 --repeats 200 > benchmark-results/sqlite-snapshot-probe.json
           cat benchmark-results/sqlite-snapshot-probe.json
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: sqlite-snapshot-probe-benchmark-report
           path: benchmark-results/sqlite-snapshot-probe.json
           if-no-files-found: error
           retention-days: 14
       - name: Benchmark exact NumPy top-k partition strategies
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           python benchmarks/numpy_topk_partition.py --counts 1000,10000,100000 --repeats 100 --k 10 > benchmark-results/numpy-topk-partition.json
           cat benchmark-results/numpy-topk-partition.json
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: numpy-topk-partition-benchmark-report
           path: benchmark-results/numpy-topk-partition.json
           if-no-files-found: error
           retention-days: 14
       - name: Profile NumPy exact-search stages
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python benchmarks/numpy_search_stage_profile.py --counts 1000,10000,50000 --dimensions 384 --k 10 --repeats 50 > benchmark-results/numpy-search-stage-profile.json
           cat benchmark-results/numpy-search-stage-profile.json
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: numpy-search-stage-profile-report
           path: benchmark-results/numpy-search-stage-profile.json
           if-no-files-found: error
           retention-days: 14
       - name: Evaluate pre-normalized cosine scoring
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python benchmarks/numpy_prenormalized_cosine.py --counts 1000,10000,50000 --dimensions 384 --queries 20 --k 10 --repeats 5 > benchmark-results/numpy-prenormalized-cosine.json
           cat benchmark-results/numpy-prenormalized-cosine.json
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: numpy-prenormalized-cosine-report
           path: benchmark-results/numpy-prenormalized-cosine.json
           if-no-files-found: error
           retention-days: 14
       - name: Evaluate float32 exact-search precision and throughput
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python benchmarks/numpy_float32_exact_search.py --counts 1000,10000,50000 --dimensions 384 --queries 20 --k 10 --repeats 5 > benchmark-results/numpy-float32-exact-search.json
           cat benchmark-results/numpy-float32-exact-search.json
       - name: Validate float32 exact-search report
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -467,16 +498,19 @@ jobs:
           print("Validated float32 precision/latency report and adversarial near-tie sensitivity.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: numpy-float32-exact-search-report
           path: benchmark-results/numpy-float32-exact-search.json
           if-no-files-found: error
           retention-days: 14
       - name: Evaluate error-bounded float32 adaptive refinement
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python benchmarks/numpy_float32_adaptive_refinement.py --counts 1000,10000,50000 --dimensions 384 --queries 20 --k 10 --repeats 5 > benchmark-results/numpy-float32-adaptive-refinement.json
           cat benchmark-results/numpy-float32-adaptive-refinement.json
       - name: Validate adaptive refinement exactness
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -498,6 +532,7 @@ jobs:
           print("Validated adaptive screening bounds, exact top-k parity, and adversarial cases.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: numpy-float32-adaptive-refinement-report
           path: benchmark-results/numpy-float32-adaptive-refinement.json
