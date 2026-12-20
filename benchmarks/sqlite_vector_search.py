@@ -8,6 +8,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import sqlite3
 import statistics
 import tempfile
 import time
@@ -49,6 +51,121 @@ def _latency_summary(latencies: list[float]) -> dict[str, float]:
         "mean_ms": round(statistics.fmean(latencies) * 1000, 4),
         "queries_per_second": round(len(latencies) / sum(latencies), 3) if sum(latencies) else 0.0,
     }
+
+
+def _numpy_top_k(matrix, norms, query, chunk_ids, neighbors, np):
+    query64 = np.asarray(query, dtype=np.float64)
+    scores = (matrix @ query64) / (norms * np.linalg.norm(query64))
+    partition = np.argpartition(-scores, neighbors - 1)[:neighbors]
+    cutoff_score = float(np.min(scores[partition]))
+    candidates = np.flatnonzero(scores >= cutoff_score)
+    ordered = candidates[np.lexsort((chunk_ids[candidates], -scores[candidates]))][:neighbors]
+    return [int(value) for value in chunk_ids[ordered]]
+
+
+def _benchmark_packed_and_vec1(vectors, queries, exact_ids, neighbors, np, vec1_extension):
+    vector_count, dimensions = vectors.shape
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.execute(
+            "CREATE TABLE packed_vectors (id INTEGER PRIMARY KEY, vector BLOB NOT NULL)"
+        )
+        started = time.perf_counter()
+        connection.executemany(
+            "INSERT INTO packed_vectors(id, vector) VALUES (?, ?)",
+            ((index, sqlite3.Binary(vector.tobytes())) for index, vector in enumerate(vectors)),
+        )
+        packed_insert_seconds = time.perf_counter() - started
+        page_count = connection.execute("PRAGMA page_count").fetchone()[0]
+        page_size = connection.execute("PRAGMA page_size").fetchone()[0]
+        packed_storage_bytes = int(page_count) * int(page_size)
+
+        started = time.perf_counter()
+        packed_rows = connection.execute(
+            "SELECT id, vector FROM packed_vectors ORDER BY id"
+        ).fetchall()
+        packed_matrix = np.vstack([
+            np.frombuffer(row[1], dtype=np.float32).astype(np.float64)
+            for row in packed_rows
+        ])
+        packed_ids = np.fromiter((row[0] for row in packed_rows), dtype=np.int64, count=vector_count)
+        packed_norms = np.linalg.norm(packed_matrix, axis=1)
+        packed_cache_build_seconds = time.perf_counter() - started
+
+        latencies = []
+        exact_matches = 0
+        for query_index, query in enumerate(queries):
+            started = time.perf_counter()
+            returned = _numpy_top_k(
+                packed_matrix, packed_norms, query, packed_ids, neighbors, np
+            )
+            latencies.append(time.perf_counter() - started)
+            exact_matches += returned == exact_ids[query_index]
+
+        packed_report = {
+            "insert_seconds": round(packed_insert_seconds, 6),
+            "cache_build_seconds": round(packed_cache_build_seconds, 6),
+            **_latency_summary(latencies),
+            "exact_top_k_matches": exact_matches,
+            "storage_bytes": packed_storage_bytes,
+            "matrix_and_norms_bytes": int(
+                packed_matrix.nbytes + packed_norms.nbytes + packed_ids.nbytes
+            ),
+            "estimated_raw_vector_bytes_float32": vector_count * dimensions * 4,
+        }
+    finally:
+        connection.close()
+
+    vec1_report = {"available": False, "reason": "no Vec1 extension path configured"}
+    if vec1_extension:
+        vec_connection = sqlite3.connect(":memory:")
+        try:
+            vec_connection.enable_load_extension(True)
+            try:
+                vec_connection.load_extension(vec1_extension)
+            finally:
+                vec_connection.enable_load_extension(False)
+            vec1_version = vec_connection.execute("SELECT vec1_info()").fetchone()[0]
+            vec_connection.execute("CREATE VIRTUAL TABLE vec1_vectors USING vec1(vector)")
+            started = time.perf_counter()
+            vec_connection.executemany(
+                "INSERT INTO vec1_vectors(rowid, vector) VALUES (?, ?)",
+                ((index, sqlite3.Binary(vector.tobytes())) for index, vector in enumerate(vectors)),
+            )
+            vec1_insert_seconds = time.perf_counter() - started
+            started = time.perf_counter()
+            vec_connection.execute(
+                "INSERT INTO vec1_vectors(cmd, arg) VALUES('rebuild', '{index:\"flat\", distance:\"cos\"}')"
+            )
+            vec1_rebuild_seconds = time.perf_counter() - started
+            vec1_latencies = []
+            vec1_exact_matches = 0
+            for query_index, query in enumerate(queries):
+                started = time.perf_counter()
+                rows = vec_connection.execute(
+                    "SELECT rowid, distance FROM vec1_vectors(?, ?)",
+                    (sqlite3.Binary(query.tobytes()), json.dumps({"K": neighbors})),
+                ).fetchall()
+                vec1_latencies.append(time.perf_counter() - started)
+                returned = [int(row[0]) for row in rows]
+                vec1_exact_matches += returned == exact_ids[query_index]
+            pages = vec_connection.execute("PRAGMA page_count").fetchone()[0]
+            page_size = vec_connection.execute("PRAGMA page_size").fetchone()[0]
+            vec1_report = {
+                "available": True,
+                "version": vec1_version,
+                "index_mode": "flat",
+                "distance": "cosine",
+                "insert_seconds": round(vec1_insert_seconds, 6),
+                "rebuild_seconds": round(vec1_rebuild_seconds, 6),
+                **_latency_summary(vec1_latencies),
+                "exact_top_k_matches": vec1_exact_matches,
+                "storage_bytes": int(pages) * int(page_size),
+            }
+        finally:
+            vec_connection.close()
+
+    return packed_report, vec1_report
 
 
 def _run_case(*, vector_count: int, dimensions: int, query_count: int,
@@ -130,6 +247,10 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
             len(set(returned_ids).intersection(exact_ids[query_index])) / neighbors
         )
 
+    packed_report, vec1_report = _benchmark_packed_and_vec1(
+        vectors, queries, exact_ids, neighbors, np, getattr(args, "vec1_extension", None)
+    )
+
     configurations = []
     for m, ef_construction in zip(m_values, ef_construction_values):
         index = hnswlib.Index(space="cosine", dim=dimensions)
@@ -209,6 +330,8 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
                 else None
             ),
         },
+        "sqlite_packed_blob_exact": packed_report,
+        "sqlite_vec1_flat_exact": vec1_report,
         "hnsw_configurations": configurations,
         "estimated_raw_vector_bytes_float32": vector_count * dimensions * 4,
     }
@@ -281,6 +404,11 @@ def main() -> int:
     parser.add_argument("--m-values", default="16,32")
     parser.add_argument("--ef-construction-values", default="200,400")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--vec1-extension",
+        default=os.environ.get("SELFMEMO_VEC1_EXTENSION"),
+        help="Optional path to a loadable SQLite Vec1 extension (or SELFMEMO_VEC1_EXTENSION).",
+    )
     args = parser.parse_args()
     try:
         report = run_benchmark(args)
