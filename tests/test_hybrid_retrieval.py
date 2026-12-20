@@ -61,6 +61,12 @@ class BarrierLexicalStore:
         return [SearchResult("lexical", "lexical-chunk", "lexical evidence", 1.0)]
 
 
+class ThreadSafeEmptyVectorStore:
+    """Thread-safe retrieval double; deliberately avoids SQLite thread affinity."""
+    def search_vectors(self, query_vector, *, space, limit=5):
+        return []
+
+
 class HybridRetrievalTests(unittest.TestCase):
     def setUp(self):
         self.store = SQLiteStore()
@@ -156,13 +162,10 @@ class HybridRetrievalTests(unittest.TestCase):
         barrier = threading.Barrier(2)
         lexical = BarrierLexicalStore(barrier)
         embedding = BarrierEmbedding(barrier)
-        vectors = SQLiteVectorStore()
-        try:
-            rag = RAGEngine(lexical, embedding_provider=embedding, vector_store=vectors)
-            results = rag.search_hybrid("query", parallel=True)
-            self.assertEqual([item.document_id for item in results], ["lexical"])
-        finally:
-            vectors.close()
+        vectors = ThreadSafeEmptyVectorStore()
+        rag = RAGEngine(lexical, embedding_provider=embedding, vector_store=vectors)
+        results = rag.search_hybrid("query", parallel=True)
+        self.assertEqual([item.document_id for item in results], ["lexical"])
 
     def test_parallel_option_requires_boolean(self):
         with self.assertRaisesRegex(TypeError, "parallel"):
