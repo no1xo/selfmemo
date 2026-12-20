@@ -532,7 +532,15 @@ jobs:
           python-version: "3.11"
       - name: Install package and optional ANN benchmark dependencies
         run: python -m pip install -e . numpy hnswlib
+      - name: Build official SQLite Vec1 extension for benchmark
+        run: |
+          git clone --depth 1 https://github.com/sqlite/sqlite.git sqlite-src
+          cd sqlite-src
+          ./configure
+          make vec1.so
       - name: Run exact SQLite versus HNSW scaling benchmark
+        env:
+          SELFMEMO_VEC1_EXTENSION: ${{ github.workspace }}/sqlite-src/vec1.so
         run: |
           mkdir -p benchmark-results
           python benchmarks/sqlite_vector_search.py --vector-counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 --ef-values 64,128,256,512,1024 --m-values 16,32 --ef-construction-values 200,400 > benchmark-results/sqlite-vector-search.json
@@ -565,6 +573,22 @@ jobs:
               assert numpy_exact["recall_at_k"] == 1.0
               assert numpy_exact["p50_ms"] > 0
               assert numpy_exact["p50_speedup_vs_sqlite"] > 0
+              packed = result["sqlite_packed_blob_exact"]
+              assert packed["insert_seconds"] > 0
+              assert packed["cache_build_seconds"] > 0
+              assert packed["exact_top_k_matches"] == 20
+              assert packed["storage_bytes"] > 0
+              assert packed["p50_ms"] > 0
+              vec1 = result["sqlite_vec1_flat_exact"]
+              assert vec1["available"] is True
+              assert vec1["version"]
+              assert vec1["index_mode"] == "flat"
+              assert vec1["distance"] == "cosine"
+              assert vec1["exact_top_k_matches"] == 20
+              assert vec1["insert_seconds"] > 0
+              assert vec1["rebuild_seconds"] > 0
+              assert vec1["storage_bytes"] > 0
+              assert vec1["p50_ms"] > 0
               assert (
                   numpy_exact["break_even_queries"] is None
                   or numpy_exact["break_even_queries"] >= 1
