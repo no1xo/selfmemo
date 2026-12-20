@@ -129,12 +129,15 @@ class RAGEngine:
 
     def reconcile_pending(
         self, *, limit: int = 100, space: EmbeddingSpace | None = None,
-        batch_size: int = 1, lease_seconds: float = 300.0,
+        batch_size: int = 1, claim_page_size: int = 32,
+        lease_seconds: float = 300.0,
     ) -> dict[str, int]:
         """Replay durable vector intents in bounded, ordered claim pages.
 
-        batch_size bounds both the number of outbox documents loaded per page
-        and the number of adjacent upserts embedded and sent in one vector call.
+        claim_page_size bounds the number of outbox documents loaded at once;
+        batch_size bounds the number of adjacent upserts embedded and sent in
+        one vector call. The effective page size is rounded up to a multiple
+        of batch_size so page boundaries do not create avoidable partial batches.
         Deletes are ordering barriers: an upsert page is flushed before each
         delete, and later upserts never overtake it. A page failure leaves its
         affected intents pending and stops this invocation from reclaiming them
@@ -153,6 +156,9 @@ class RAGEngine:
             raise ValueError("limit must be a positive integer")
         if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
             raise ValueError("batch_size must be a positive integer")
+        if (isinstance(claim_page_size, bool) or not isinstance(claim_page_size, int)
+                or claim_page_size <= 0):
+            raise ValueError("claim_page_size must be a positive integer")
         if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float))
                 or not math.isfinite(lease_seconds) or lease_seconds <= 0):
             raise ValueError("lease_seconds must be a positive finite number")
@@ -290,9 +296,13 @@ class RAGEngine:
             if batch:
                 apply_upsert_batch(batch)
 
+        page_size = max(
+            batch_size,
+            ((claim_page_size + batch_size - 1) // batch_size) * batch_size,
+        )
         remaining = limit
         while remaining:
-            page_limit = min(batch_size, remaining)
+            page_limit = min(page_size, remaining)
             items = (
                 claim(worker_id=worker_id, limit=page_limit,
                       lease_seconds=lease_seconds, space=space)
