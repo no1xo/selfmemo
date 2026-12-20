@@ -176,9 +176,9 @@ def profile_case(count: int, dimensions: int, query_count: int, repeats: int, se
             reconstructed = score_holder["selected"]
             parity = all(
                 [chunk_id for chunk_id, _ in reconstructed[i]]
-                == [item.chunk_id for item in expected[i][:block]]
+                == [item.chunk_id for item in expected[i]]
                 and all(abs(score - item.score) <= 1e-12
-                        for (_, score), item in zip(reconstructed[i], expected[i][:block]))
+                        for (_, score), item in zip(reconstructed[i], expected[i]))
                 for i in range(block)
             )
             assert parity
