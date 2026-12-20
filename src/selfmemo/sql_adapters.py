@@ -239,10 +239,32 @@ class DBAPIStorageProvider:
                     revision BIGINT NOT NULL DEFAULT 1,
                     attempts BIGINT NOT NULL DEFAULT 0,
                     last_error {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"},
+                    claim_owner VARCHAR(255),
+                    claim_until TIMESTAMP(6),
+                    claim_token BIGINT NOT NULL DEFAULT 0,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            if self.dialect == "postgresql":
+                column_rows, _ = self._execute(connection,
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema=current_schema() AND table_name=%s",
+                    ("selfmemo_vector_sync_outbox",))
+            else:
+                column_rows, _ = self._execute(connection,
+                    "SELECT COLUMN_NAME AS column_name FROM information_schema.columns "
+                    "WHERE table_schema=DATABASE() AND table_name=%s",
+                    ("selfmemo_vector_sync_outbox",))
+            existing_columns = {str(row["column_name"]).lower() for row in column_rows}
+            for name, declaration in (
+                ("claim_owner", "VARCHAR(255)"),
+                ("claim_until", "TIMESTAMP(6)"),
+                ("claim_token", "BIGINT NOT NULL DEFAULT 0"),
+            ):
+                if name not in existing_columns:
+                    self._execute(connection,
+                        f"ALTER TABLE selfmemo_vector_sync_outbox ADD COLUMN {name} {declaration}")
             self._execute(connection, """
                 CREATE TABLE IF NOT EXISTS selfmemo_active_embedding_space (
                     singleton INTEGER PRIMARY KEY,
@@ -1148,12 +1170,13 @@ class DBAPIStorageProvider:
                    "dimensions, operation, payload_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                    "ON CONFLICT(sync_key) DO UPDATE SET operation=EXCLUDED.operation, "
                    "payload_json=EXCLUDED.payload_json, revision=selfmemo_vector_sync_outbox.revision+1, "
-                   "attempts=0, last_error=NULL, updated_at=CURRENT_TIMESTAMP")
+                   "attempts=0, last_error=NULL, claim_owner=NULL, claim_until=NULL, updated_at=CURRENT_TIMESTAMP")
         else:
             sql = ("INSERT INTO selfmemo_vector_sync_outbox(sync_key, document_id, provider, model, version, "
                    "dimensions, operation, payload_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                    "ON DUPLICATE KEY UPDATE operation=VALUES(operation), payload_json=VALUES(payload_json), "
-                   "revision=revision+1, attempts=0, last_error=NULL, updated_at=CURRENT_TIMESTAMP")
+                   "revision=revision+1, attempts=0, last_error=NULL, claim_owner=NULL, claim_until=NULL, "
+                   "updated_at=CURRENT_TIMESTAMP")
         self._execute(connection, sql, values)
         rows, _ = self._execute(connection,
             "SELECT id, revision FROM selfmemo_vector_sync_outbox WHERE sync_key=%s", (key,))
@@ -1209,6 +1232,98 @@ class DBAPIStorageProvider:
                 "last_error": row["last_error"],
             } for row in rows]
         return self._read(query)
+
+    def claim_vector_sync(
+        self, *, worker_id: str, limit: int = 100, lease_seconds: float = 300.0,
+        space: EmbeddingSpace | None = None,
+    ) -> list[dict[str, object]]:
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be a non-empty string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        self._validate_timeout(lease_seconds)
+        with self._transaction() as connection:
+            sql = ("SELECT id FROM selfmemo_vector_sync_outbox "
+                   "WHERE (claim_owner IS NULL OR claim_until<=CURRENT_TIMESTAMP)")
+            params: list[Any] = []
+            if space is not None:
+                sql += " AND provider=%s AND model=%s AND version=%s AND dimensions=%s"
+                params.extend((space.provider, space.model, space.version, space.dimensions))
+            sql += " ORDER BY updated_at, id LIMIT %s FOR UPDATE"
+            params.append(limit)
+            selected, _ = self._execute(connection, sql, tuple(params))
+            claimed_ids = [int(row["id"]) for row in selected]
+            if self.dialect == "postgresql":
+                lease_expr = "CURRENT_TIMESTAMP + (%s * INTERVAL '1 second')"
+                lease_value: Any = float(lease_seconds)
+            else:
+                lease_expr = "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s MICROSECOND)"
+                lease_value = int(float(lease_seconds) * 1_000_000)
+            for item_id in claimed_ids:
+                self._execute(connection,
+                    "UPDATE selfmemo_vector_sync_outbox SET claim_owner=%s, "
+                    f"claim_until={lease_expr}, claim_token=claim_token+1 WHERE id=%s",
+                    (worker_id, lease_value, item_id))
+            if not claimed_ids:
+                return []
+            placeholders = ",".join(["%s"] * len(claimed_ids))
+            rows, _ = self._execute(connection,
+                "SELECT id, document_id, provider, model, version, dimensions, operation, "
+                "payload_json, revision, attempts, last_error, claim_token "
+                f"FROM selfmemo_vector_sync_outbox WHERE id IN ({placeholders}) AND claim_owner=%s "
+                "AND claim_until>CURRENT_TIMESTAMP ORDER BY updated_at, id",
+                (*claimed_ids, worker_id))
+            return [{
+                "id": int(row["id"]), "document_id": row["document_id"],
+                "space": EmbeddingSpace(row["provider"], row["model"], row["version"], int(row["dimensions"])),
+                "operation": row["operation"], "payload": json.loads(row["payload_json"]),
+                "revision": int(row["revision"]), "attempts": int(row["attempts"]),
+                "last_error": row["last_error"], "claim_token": int(row["claim_token"]),
+            } for row in rows]
+
+    def renew_vector_sync_claim(
+        self, item_id: int, revision: int, *, worker_id: str,
+        fencing_token: int, lease_seconds: float = 300.0,
+    ) -> bool:
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be a non-empty string")
+        self._validate_timeout(lease_seconds)
+        if self.dialect == "postgresql":
+            lease_expr = "CURRENT_TIMESTAMP + (%s * INTERVAL '1 second')"
+            lease_value: Any = float(lease_seconds)
+        else:
+            lease_expr = "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s MICROSECOND)"
+            lease_value = int(float(lease_seconds) * 1_000_000)
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_vector_sync_outbox SET claim_until=" + lease_expr +
+                " WHERE id=%s AND revision=%s AND claim_owner=%s AND claim_token=%s "
+                "AND claim_until>CURRENT_TIMESTAMP",
+                (lease_value, item_id, revision, worker_id, fencing_token))
+            return count == 1
+
+    def complete_claimed_vector_sync(
+        self, item_id: int, revision: int, *, worker_id: str, fencing_token: int,
+    ) -> bool:
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "DELETE FROM selfmemo_vector_sync_outbox WHERE id=%s AND revision=%s "
+                "AND claim_owner=%s AND claim_token=%s AND claim_until>CURRENT_TIMESTAMP",
+                (item_id, revision, worker_id, fencing_token))
+            return count == 1
+
+    def fail_claimed_vector_sync(
+        self, item_id: int, revision: int, error: str, *,
+        worker_id: str, fencing_token: int,
+    ) -> bool:
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_vector_sync_outbox SET attempts=attempts+1, last_error=%s, "
+                "updated_at=CURRENT_TIMESTAMP, claim_owner=NULL, claim_until=NULL "
+                "WHERE id=%s AND revision=%s AND claim_owner=%s AND claim_token=%s "
+                "AND claim_until>CURRENT_TIMESTAMP",
+                (str(error), item_id, revision, worker_id, fencing_token))
+            return count == 1
 
     def complete_vector_sync(self, item_id: int, revision: int) -> bool:
         with self._transaction() as connection:
