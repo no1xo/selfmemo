@@ -47,10 +47,12 @@ jobs:
       - name: Run SQLite vector store tests including NumPy cache
         run: python -m unittest discover -s tests -p 'test_vector_store.py' -v
       - name: Benchmark bounded NumPy exact cache
+        if: github.event_name != 'pull_request'
         run: |
           mkdir -p benchmark-results
           python benchmarks/sqlite_numpy_cache.py --counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 > benchmark-results/sqlite-numpy-cache.json
       - name: Validate NumPy cache benchmark
+        if: github.event_name != 'pull_request'
         run: |
           python - <<'PY'
           import json
@@ -68,6 +70,7 @@ jobs:
           print(json.dumps(report, indent=2))
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: sqlite-numpy-cache-benchmark-report
           path: benchmark-results/sqlite-numpy-cache.json
