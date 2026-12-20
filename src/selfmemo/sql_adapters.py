@@ -545,15 +545,20 @@ class DBAPIStorageProvider:
             raise ValueError("next_cursor must be a non-empty string or None")
         with self._transaction() as connection:
             rows, _ = self._execute(connection,
-                "SELECT status, document_cursor FROM selfmemo_replication_bootstrap_runs "
-                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
+                "SELECT status, document_cursor, documents_complete "
+                "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
+                (run_id.strip(),))
             if not rows or rows[0]["status"] != "active":
                 raise RuntimeError("bootstrap run is missing or inactive")
+            if bool(rows[0]["documents_complete"]):
+                raise RuntimeError("document baseline staging is already complete")
             current_cursor = rows[0]["document_cursor"]
             if page and current_cursor is not None and page[0].id <= current_cursor:
                 raise ValueError("document page does not advance the durable keyset cursor")
             if not page and next_cursor != current_cursor:
                 raise ValueError("an empty document page must preserve its current cursor")
+            if not page and not complete:
+                raise ValueError("an empty document page must mark baseline staging complete")
             for document in page:
                 if self.dialect == "postgresql":
                     sql = ("INSERT INTO selfmemo_replication_bootstrap_documents "
@@ -591,15 +596,20 @@ class DBAPIStorageProvider:
             raise ValueError("next_cursor must be a non-empty string or None")
         with self._transaction() as connection:
             rows, _ = self._execute(connection,
-                "SELECT status, chunk_cursor FROM selfmemo_replication_bootstrap_runs "
-                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
+                "SELECT status, chunk_cursor, chunks_complete "
+                "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
+                (run_id.strip(),))
             if not rows or rows[0]["status"] != "active":
                 raise RuntimeError("bootstrap run is missing or inactive")
+            if bool(rows[0]["chunks_complete"]):
+                raise RuntimeError("chunk baseline staging is already complete")
             current_cursor = rows[0]["chunk_cursor"]
             if page and current_cursor is not None and page[0].id <= current_cursor:
                 raise ValueError("chunk page does not advance the durable keyset cursor")
             if not page and next_cursor != current_cursor:
                 raise ValueError("an empty chunk page must preserve its current cursor")
+            if not page and not complete:
+                raise ValueError("an empty chunk page must mark baseline staging complete")
             for chunk in page:
                 if self.dialect == "postgresql":
                     sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
@@ -781,6 +791,14 @@ class DBAPIStorageProvider:
             if not rows or rows[0]["status"] != "active":
                 raise RuntimeError("bootstrap run is missing or inactive")
             row = rows[0]
+            clock, _ = self._execute(connection,
+                "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1 FOR UPDATE")
+            if not clock:
+                raise RuntimeError("replication journal clock row is missing")
+            if verified_watermark < int(row.get("start_sequence", 0)):
+                raise ValueError("verification watermark precedes the bootstrap baseline")
+            if verified_watermark > int(clock[0]["sequence_value"]):
+                raise ValueError("verification watermark exceeds the committed journal high-watermark")
             if not bool(row["documents_complete"]) or not bool(row["chunks_complete"]):
                 raise RuntimeError("bootstrap baseline staging is incomplete")
             if int(row["journal_cursor"]) < verified_watermark:
