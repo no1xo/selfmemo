@@ -75,6 +75,7 @@ class DBAPIConnectionPool:
                     return connection
                 if self._created < self.max_size:
                     self._record_acquire_wait(blocked_since)
+                    self._created += 1
                     create = True
                 else:
                     if blocked_since is None:
