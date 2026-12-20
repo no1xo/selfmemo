@@ -316,6 +316,7 @@ class DBAPIStorageProvider:
                     chunk_cursor VARCHAR(255),
                     journal_cursor BIGINT NOT NULL DEFAULT 0,
                     replica_cursor VARCHAR(255),
+                    verification_watermark BIGINT,
                     verify_document_cursor VARCHAR(255),
                     documents_complete INTEGER NOT NULL DEFAULT 0,
                     chunks_complete INTEGER NOT NULL DEFAULT 0,
@@ -529,6 +530,9 @@ class DBAPIStorageProvider:
             "chunk_cursor": row["chunk_cursor"], "journal_cursor": int(row["journal_cursor"]),
             "replica_cursor": row["replica_cursor"],
             "verify_document_cursor": row["verify_document_cursor"],
+            "verification_watermark": (
+                int(row["verification_watermark"]) if row["verification_watermark"] is not None else None
+            ),
             "documents_complete": bool(row["documents_complete"]),
             "chunks_complete": bool(row["chunks_complete"]),
             "fencing_token": int(row["fencing_token"]),
