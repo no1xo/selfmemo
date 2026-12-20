@@ -104,3 +104,21 @@ becomes eligible for another worker.
   calibrated scoring model is evaluated against relevance judgments.
 - Require paired benchmark runs and correctness tests before changing defaults.
 - Do not infer production capacity from shared GitHub runner measurements.
+
+
+## Phase 1.30 measurement harness
+
+`benchmarks/vector_outbox_drain.py` measures the real SQLite outbox claim and
+`RAGEngine.reconcile_pending` orchestration path with deterministic synthetic
+embedding and vector adapters. It varies document count, chunks per document,
+batch size, chunk payload size, and injected adapter latency. Reports include
+documents/sec, vectors/sec, embedding/upsert call counts, reconciliation
+outcomes, and Python-traced peak allocation. Corpus/outbox population is
+outside the timed interval.
+
+The benchmark deliberately does not claim to represent a specific remote
+vector database or model runtime. `tracemalloc` excludes native allocations
+and process RSS. The CI matrix compares batch sizes 1, 4, 16, and 64 with a
+fixed synthetic corpus. These results characterize orchestration overhead and
+batch call reduction; real provider/backend measurements remain necessary
+before changing production defaults.
