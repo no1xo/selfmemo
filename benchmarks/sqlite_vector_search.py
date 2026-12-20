@@ -68,12 +68,28 @@ def _benchmark_packed_and_vec1(vectors, queries, exact_ids, neighbors, np, vec1_
     connection = sqlite3.connect(":memory:")
     try:
         connection.execute(
-            "CREATE TABLE packed_vectors (id INTEGER PRIMARY KEY, vector BLOB NOT NULL)"
+            """CREATE TABLE packed_vectors (
+                id INTEGER PRIMARY KEY, document_id TEXT NOT NULL, chunk_id TEXT NOT NULL,
+                provider TEXT NOT NULL, model TEXT NOT NULL, version TEXT NOT NULL,
+                dimensions INTEGER NOT NULL, vector BLOB NOT NULL,
+                metadata_json TEXT NOT NULL, text TEXT NOT NULL
+            )"""
+        )
+        connection.execute(
+            "CREATE INDEX idx_packed_space ON packed_vectors(provider, model, version, dimensions)"
         )
         started = time.perf_counter()
         connection.executemany(
-            "INSERT INTO packed_vectors(id, vector) VALUES (?, ?)",
-            ((index, sqlite3.Binary(vector.tobytes())) for index, vector in enumerate(vectors)),
+            """INSERT INTO packed_vectors(
+                id, document_id, chunk_id, provider, model, version, dimensions,
+                vector, metadata_json, text
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                (index, f"doc-{index:08d}", f"chunk-{index:08d}", "benchmark",
+                 "sqlite-packed", "1", dimensions, sqlite3.Binary(vector.tobytes()), "{}",
+                 f"synthetic vector {index}")
+                for index, vector in enumerate(vectors)
+            ),
         )
         packed_insert_seconds = time.perf_counter() - started
         page_count = connection.execute("PRAGMA page_count").fetchone()[0]
