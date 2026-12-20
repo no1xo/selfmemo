@@ -152,6 +152,21 @@ class OutboxTests(unittest.TestCase):
                     self.assertEqual(second.vector_sync_status()["pending"], 0)
                 vectors.close()
 
+    def test_new_document_revision_invalidates_previous_claim(self):
+        self.embedding.failures = 1
+        self.rag.add_document(Document("revision-claim", "first revision"))
+        old = self.store.claim_vector_sync(worker_id="revision-worker", limit=1)[0]
+        self.embedding.failures = 1
+        self.rag.add_document(Document("revision-claim", "second revision"))
+
+        self.assertFalse(self.store.complete_claimed_vector_sync(
+            old["id"], old["revision"], worker_id="revision-worker",
+            fencing_token=old["claim_token"],
+        ))
+        current = self.store.claim_vector_sync(worker_id="replacement-worker", limit=1)[0]
+        self.assertEqual(current["revision"], old["revision"] + 1)
+        self.assertGreater(current["claim_token"], old["claim_token"])
+
     def test_claim_renewal_extends_lease(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "renewed-outbox.db"
