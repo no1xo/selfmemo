@@ -182,7 +182,7 @@ class SQLiteVectorStore:
                 if take == len(scores):
                     candidates = np.arange(len(scores))
                 else:
-                    partial = np.argpartition(-scores, take - 1)[:take]
+                    partial = np.argpartition(scores, len(scores) - take)[-take:]
                     cutoff = float(np.min(scores[partial]))
                     candidates = np.flatnonzero(scores >= cutoff)
                 ordered = candidates[np.lexsort((chunk_ids[candidates], -scores[candidates]))][:take]

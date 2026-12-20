@@ -361,3 +361,23 @@ runner contention vary. The benchmark uses synthetic rows and is not a
 production latency guarantee.
 
 No schema, dependency, cache budget, ranking, or ANN behavior changes.
+
+
+## Phase 1.40 — allocation-aware exact NumPy top-k partition
+
+The NumPy exact cache previously called `argpartition(-scores, k - 1)`, which
+materialized a full-length negated score array before selecting the largest
+scores. The partition now operates directly on ascending scores and takes the
+last k indices. The cutoff is still computed from those k candidates, every
+score tied at the cutoff is still included, and the final ordering remains
+score descending then `chunk_id` ascending.
+
+The benchmark `benchmarks/numpy_topk_partition.py` compares the previous
+negated-score partition with the direct ascending partition at 1k/10k/100k
+scores. It validates exact ordered top-k parity for random and tie-heavy score
+sets and reports p50/p95/p99 latency. CI does not enforce a timing threshold;
+the benchmark is evidence for allocation and latency behavior, not a
+production SLA.
+
+The change does not alter cosine scores, candidate recall, cache invalidation,
+snapshot validation, or result materialization.
