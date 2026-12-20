@@ -18,6 +18,7 @@ class SQLiteCursor:
         sql = sql.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
         sql = sql.replace(' COLLATE "C"', " COLLATE BINARY")
         sql = sql.replace("LONGTEXT", "TEXT").replace(" FOR UPDATE", "").replace("%s", "?")
+        sql = sql.replace("clock_timestamp()", "CURRENT_TIMESTAMP")
         sql = sql.replace(
             "CURRENT_TIMESTAMP + (? * INTERVAL '1 second')",
             "strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds')",
