@@ -794,13 +794,15 @@ class DBAPIStorageProvider:
                 raw_document, raw_chunks = payload.get("document"), payload.get("chunks")
                 if not isinstance(raw_document, dict) or raw_document.get("id") != document_id:
                     raise ValueError("journal upsert document ID does not match event")
-                if not isinstance(raw_chunks, list):
-                    raise ValueError("journal upsert chunks must be a list")
                 document = Document(raw_document["id"], raw_document["text"],
                                     raw_document.get("metadata", {}))
-                chunks = [Chunk(raw["id"], raw["document_id"], raw["text"], raw["ordinal"],
-                                raw.get("metadata", {})) for raw in raw_chunks]
-                prepared = self._validate_chunks(document, chunks)
+                prepared = None
+                if raw_chunks is not None:
+                    if not isinstance(raw_chunks, list):
+                        raise ValueError("journal upsert chunks must be a list")
+                    chunks = [Chunk(raw["id"], raw["document_id"], raw["text"], raw["ordinal"],
+                                    raw.get("metadata", {})) for raw in raw_chunks]
+                    prepared = self._validate_chunks(document, chunks)
                 if self.dialect == "postgresql":
                     doc_sql = ("INSERT INTO selfmemo_replication_bootstrap_documents "
                                "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
@@ -815,22 +817,30 @@ class DBAPIStorageProvider:
                 self._execute(connection,
                     "DELETE FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s AND document_id=%s",
                     (run_id.strip(), document_id))
-                for chunk in prepared:
-                    if self.dialect == "postgresql":
-                        chunk_sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
-                                     "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
-                                     "VALUES (%s, %s, %s, %s, %s, %s) "
-                                     "ON CONFLICT(run_id, chunk_id) DO UPDATE SET "
-                                     "document_id=EXCLUDED.document_id, text=EXCLUDED.text, "
-                                     "ordinal=EXCLUDED.ordinal, metadata_json=EXCLUDED.metadata_json")
-                    else:
-                        chunk_sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
-                                     "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
-                                     "VALUES (%s, %s, %s, %s, %s, %s) "
-                                     "ON DUPLICATE KEY UPDATE document_id=VALUES(document_id), "
-                                     "text=VALUES(text), ordinal=VALUES(ordinal), metadata_json=VALUES(metadata_json)")
-                    self._execute(connection, chunk_sql, (run_id.strip(), chunk.id, chunk.document_id,
-                        chunk.text, chunk.ordinal, json.dumps(chunk.metadata, ensure_ascii=False)))
+                if prepared is None:
+                    self._execute(connection,
+                        "INSERT INTO selfmemo_replication_bootstrap_chunks "
+                        "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
+                        "SELECT %s, chunk_id, document_id, text, ordinal, metadata_json "
+                        "FROM selfmemo_replication_journal_chunks WHERE sequence_value=%s",
+                        (run_id.strip(), sequence))
+                else:
+                    for chunk in prepared:
+                        if self.dialect == "postgresql":
+                            chunk_sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
+                                         "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
+                                         "VALUES (%s, %s, %s, %s, %s, %s) "
+                                         "ON CONFLICT(run_id, chunk_id) DO UPDATE SET "
+                                         "document_id=EXCLUDED.document_id, text=EXCLUDED.text, "
+                                         "ordinal=EXCLUDED.ordinal, metadata_json=EXCLUDED.metadata_json")
+                        else:
+                            chunk_sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
+                                         "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
+                                         "VALUES (%s, %s, %s, %s, %s, %s) "
+                                         "ON DUPLICATE KEY UPDATE document_id=VALUES(document_id), "
+                                         "text=VALUES(text), ordinal=VALUES(ordinal), metadata_json=VALUES(metadata_json)")
+                        self._execute(connection, chunk_sql, (run_id.strip(), chunk.id, chunk.document_id,
+                            chunk.text, chunk.ordinal, json.dumps(chunk.metadata, ensure_ascii=False)))
             self._execute(connection,
                 "UPDATE selfmemo_replication_bootstrap_runs SET journal_cursor=%s, "
                 "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s", (sequence, run_id.strip()))
