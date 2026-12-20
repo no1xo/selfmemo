@@ -70,20 +70,6 @@ class SQLiteVectorStore:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, prepared)
 
-    def list_vectors(self, *, space: EmbeddingSpace) -> list[dict[str, object]]:
-        """Inspect raw vector rows in one embedding space without decoding JSON payloads."""
-        rows = self._connection.execute("""
-            SELECT document_id, chunk_id, vector_json, metadata_json, text
-            FROM vectors
-            WHERE provider=? AND model=? AND version=? AND dimensions=?
-            ORDER BY document_id, chunk_id
-        """, (space.provider, space.model, space.version, space.dimensions)).fetchall()
-        return [{
-            "document_id": row["document_id"], "chunk_id": row["chunk_id"],
-            "vector_json": row["vector_json"], "metadata_json": row["metadata_json"],
-            "text": row["text"],
-        } for row in rows]
-
     def search_vectors(self, query_vector: Sequence[float], *, space: EmbeddingSpace,
                        limit: int = 5) -> list[SearchResult]:
         if limit <= 0: raise ValueError("limit must be positive")
