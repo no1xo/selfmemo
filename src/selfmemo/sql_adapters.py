@@ -265,6 +265,29 @@ class DBAPIStorageProvider:
                     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            # Transactional clock row serializes journal sequence allocation with commit order.
+            self._execute(connection, """
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_clock (
+                    singleton INTEGER PRIMARY KEY,
+                    sequence_value BIGINT NOT NULL
+                )
+            """)
+            if self.dialect == "postgresql":
+                self._execute(connection,
+                    "INSERT INTO selfmemo_replication_clock(singleton, sequence_value) "
+                    "VALUES (1, 0) ON CONFLICT(singleton) DO NOTHING")
+            else:
+                self._execute(connection,
+                    "INSERT IGNORE INTO selfmemo_replication_clock(singleton, sequence_value) VALUES (1, 0)")
+            self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_journal (
+                    sequence_value BIGINT PRIMARY KEY,
+                    document_id VARCHAR(255) NOT NULL,
+                    operation VARCHAR(16) NOT NULL,
+                    payload_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
             if self.enable_native_fts:
                 if self.dialect == "postgresql":
                     self._execute(connection, """
@@ -298,10 +321,64 @@ class DBAPIStorageProvider:
                 (chunk.id, chunk.document_id, chunk.text, chunk.ordinal,
                  json.dumps(chunk.metadata, ensure_ascii=False)))
 
+    def _record_replication_change(self, connection: Any, document_id: str,
+                                   operation: str, payload: dict[str, object]) -> int:
+        """Append an immutable primary mutation with commit-ordered sequence allocation."""
+        if operation not in {"upsert", "delete"}:
+            raise ValueError("journal operation must be 'upsert' or 'delete'")
+        # UPDATE obtains an exclusive row lock held until commit on PostgreSQL,
+        # InnoDB/MySQL and MariaDB. The next writer cannot allocate until this
+        # transaction commits, so visible sequence order follows commit order.
+        self._execute(connection,
+            "UPDATE selfmemo_replication_clock SET sequence_value=sequence_value+1 WHERE singleton=1")
+        rows, _ = self._execute(connection,
+            "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1 FOR UPDATE")
+        if not rows:
+            raise RuntimeError("replication journal clock row is missing")
+        sequence = int(rows[0]["sequence_value"])
+        self._execute(connection,
+            "INSERT INTO selfmemo_replication_journal(sequence_value, document_id, operation, payload_json) "
+            "VALUES (%s, %s, %s, %s)",
+            (sequence, document_id, operation, json.dumps(payload, ensure_ascii=False)))
+        return sequence
+
+    def replication_journal_high_watermark(self) -> int:
+        """Return the committed primary journal high-watermark."""
+        def query(connection: Any) -> int:
+            rows, _ = self._execute(connection,
+                "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1")
+            if not rows:
+                raise RuntimeError("replication journal clock row is missing")
+            return int(rows[0]["sequence_value"])
+        return self._read(query)
+
+    def read_replication_journal(self, *, after_sequence: int = 0,
+                                 limit: int = 100) -> list[dict[str, object]]:
+        """Read a bounded journal page using an ascending sequence keyset."""
+        if isinstance(after_sequence, bool) or not isinstance(after_sequence, int) or after_sequence < 0:
+            raise ValueError("after_sequence must be a non-negative integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        def query(connection: Any) -> list[dict[str, object]]:
+            rows, _ = self._execute(connection,
+                "SELECT sequence_value, document_id, operation, payload_json "
+                "FROM selfmemo_replication_journal WHERE sequence_value>%s "
+                "ORDER BY sequence_value LIMIT %s", (after_sequence, limit))
+            return [{"sequence": int(row["sequence_value"]), "document_id": row["document_id"],
+                     "operation": row["operation"], "payload": json.loads(row["payload_json"])}
+                    for row in rows]
+        return self._read(query)
+
     def upsert_document(self, document: Document, chunks: Sequence[Chunk]) -> None:
         prepared = self._validate_chunks(document, chunks)
+        payload = {"document": {"id": document.id, "text": document.text,
+                                "metadata": document.metadata},
+                   "chunks": [{"id": item.id, "document_id": item.document_id,
+                               "text": item.text, "ordinal": item.ordinal,
+                               "metadata": item.metadata} for item in prepared]}
         with self._transaction() as connection:
             self._write_document(connection, document, prepared)
+            self._record_replication_change(connection, document.id, "upsert", payload)
 
     @staticmethod
     def _validate_chunks(document: Document, chunks: Sequence[Chunk]) -> list[Chunk]:
@@ -353,8 +430,12 @@ class DBAPIStorageProvider:
              "ordinal": chunk.ordinal, "metadata": chunk.metadata}
             for chunk in prepared
         ]}
+        replication_payload = {"document": {"id": document.id, "text": document.text,
+                                             "metadata": document.metadata},
+                               "chunks": payload["chunks"]}
         with self._transaction() as connection:
             self._write_document(connection, document, prepared)
+            self._record_replication_change(connection, document.id, "upsert", replication_payload)
             return self._enqueue_vector_sync(connection, "upsert", document.id, space, payload)
 
     def delete_document_with_outbox(
@@ -363,6 +444,7 @@ class DBAPIStorageProvider:
         with self._transaction() as connection:
             self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
             _, count = self._execute(connection, "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+            self._record_replication_change(connection, document_id, "delete", {})
             item_id, revision = self._enqueue_vector_sync(connection, "delete", document_id, space, {})
             return count > 0, item_id, revision
 
@@ -473,6 +555,7 @@ class DBAPIStorageProvider:
             self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
             _, count = self._execute(connection,
                 "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+            self._record_replication_change(connection, document_id, "delete", {})
             return count > 0
 
     def search(self, query: str, *, limit: int = 5) -> list[SearchResult]:
@@ -539,6 +622,7 @@ class DBAPIStorageProvider:
         }
         with self._transaction() as connection:
             self._write_document(connection, document, prepared)
+            self._record_replication_change(connection, document.id, "upsert", payload)
             return [(target, *self._enqueue_replication(connection, target, document.id, "upsert", payload))
                     for target in targets]
 
@@ -553,6 +637,7 @@ class DBAPIStorageProvider:
         with self._transaction() as connection:
             self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
             _, count = self._execute(connection, "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+            self._record_replication_change(connection, document_id, "delete", {})
             pending = [(target, *self._enqueue_replication(connection, target, document_id, "delete", {}))
                        for target in targets]
             return count > 0, pending
