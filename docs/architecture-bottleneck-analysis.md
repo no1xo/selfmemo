@@ -336,3 +336,28 @@ dependencies, introduce ANN semantics, or change the SQLite schema. Further
 work should evaluate representative embedding distributions, larger corpus
 sizes, process RSS, cache rebuild under concurrent writes, and read/write
 contention before considering a different default.
+
+
+## Phase 1.39 — bounded SQLite snapshot existence probe
+
+The opt-in NumPy cache warm-search path previously issued `SELECT COUNT(*)`
+for the active embedding space solely to establish a SQLite read snapshot
+before comparing `PRAGMA data_version`. Counting every matching index entry
+was unnecessary: the caller only needs to perform a read against the target
+table so that the transaction's snapshot is established.
+
+The probe now uses `SELECT 1 ... LIMIT 1`. It preserves the before/after
+`data_version` validation and the same read transaction used to load or
+query the cached matrix and materialize top-k rows. For a non-empty space the
+probe stops at the first matching index entry; for an empty space it returns
+no row and the existing dependency-free fallback remains unchanged.
+
+The benchmark `benchmarks/sqlite_snapshot_probe.py` compares the previous
+count query with the bounded existence probe on the production-equivalent
+embedding-space index. It verifies equivalent empty/non-empty semantics,
+records both query plans, and reports p50/p95/p99 latency. It deliberately
+does not enforce a timing threshold because SQLite runtime, cache state, and
+runner contention vary. The benchmark uses synthetic rows and is not a
+production latency guarantee.
+
+No schema, dependency, cache budget, ranking, or ANN behavior changes.

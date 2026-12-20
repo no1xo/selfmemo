@@ -154,9 +154,12 @@ class SQLiteVectorStore:
             self._connection.execute("BEGIN")
             try:
                 before = int(self._connection.execute("PRAGMA data_version").fetchone()[0])
+                # A bounded existence probe establishes the SQLite read snapshot
+                # without scanning every matching index entry as COUNT(*) does.
                 self._connection.execute("""
-                    SELECT COUNT(*) FROM vectors
+                    SELECT 1 FROM vectors
                     WHERE provider=? AND model=? AND version=? AND dimensions=?
+                    LIMIT 1
                 """, key).fetchone()
                 after = int(self._connection.execute("PRAGMA data_version").fetchone()[0])
                 if before != after:

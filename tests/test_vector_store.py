@@ -77,6 +77,13 @@ if __name__ == "__main__": unittest.main()
 
 class SQLiteNumpyCacheTests(unittest.TestCase):
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_cache_snapshot_probe_handles_empty_embedding_space(self):
+        space = EmbeddingSpace("test", "empty-cache", "1", 2)
+        with SQLiteVectorStore(numpy_cache_max_bytes=4096) as store:
+            self.assertEqual(store.search_vectors((1, 0), space=space), [])
+            self.assertEqual(store._numpy_cache_bytes, 0)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
     def test_numpy_cache_matches_exact_search_and_preserves_tie_order(self):
         space = EmbeddingSpace("test", "cache-model", "1", 3)
         records = [
