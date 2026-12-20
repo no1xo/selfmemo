@@ -48,9 +48,12 @@ class HybridStore:
             remote_results = self.remote.search(query, limit=limit)
         except Exception:
             return local_results
-        merged = {item.chunk_id: item for item in local_results}
+        merged = {
+            (item.document_id, item.chunk_id): item for item in local_results
+        }
         for item in remote_results:
-            current = merged.get(item.chunk_id)
+            identity = (item.document_id, item.chunk_id)
+            current = merged.get(identity)
             if current is None or item.score > current.score:
-                merged[item.chunk_id] = item
+                merged[identity] = item
         return order_search_results(list(merged.values()))[:limit]

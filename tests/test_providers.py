@@ -93,6 +93,32 @@ class HybridStoreTests(unittest.TestCase):
              (0.8, "chunk-z", "doc-z")],
         )
 
+    def test_hybrid_search_keeps_same_chunk_id_from_distinct_documents(self):
+        class ResultStore:
+            def __init__(self, results):
+                self.results = results
+
+            def search(self, query, *, limit=5):
+                return list(self.results[:limit])
+
+        local = ResultStore([
+            SearchResult("doc-a", "shared-chunk", "A local", 0.8),
+            SearchResult("doc-c", "other-chunk", "C", 0.7),
+        ])
+        remote = ResultStore([
+            SearchResult("doc-b", "shared-chunk", "B remote", 0.9),
+            SearchResult("doc-a", "shared-chunk", "A remote", 0.85),
+        ])
+        results = HybridStore(local, remote).search("query", limit=3)
+        self.assertEqual(
+            [(item.document_id, item.chunk_id, item.text, item.score) for item in results],
+            [
+                ("doc-b", "shared-chunk", "B remote", 0.9),
+                ("doc-a", "shared-chunk", "A remote", 0.85),
+                ("doc-c", "other-chunk", "C", 0.7),
+            ],
+        )
+
     def test_remote_delete_failure_is_reported(self):
         document = Document("doc-1", "deletion test")
         self.local.upsert_document(document, chunk_document(document))
