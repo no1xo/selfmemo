@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+from uuid import uuid4
 from pathlib import Path
 from typing import Sequence
 
@@ -210,8 +211,11 @@ class SQLiteStore:
                 or not math.isfinite(lease_duration) or lease_duration <= 0):
             raise ValueError("lease_seconds must be a positive finite number")
 
+        # A unique owner per claim call lets long-lived workers claim
+        # multiple batches without receiving earlier active rows again.
+        claim_owner = f"{worker_id[:220]}:{uuid4().hex}"
         where = "(claim_owner IS NULL OR claim_until <= julianday('now'))"
-        parameters: list[object] = [worker_id, lease_duration]
+        parameters: list[object] = [claim_owner, lease_duration]
         if space is not None:
             where += " AND provider=? AND model=? AND version=? AND dimensions=?"
             parameters.extend((space.provider, space.model, space.version, space.dimensions))
@@ -236,13 +240,14 @@ class SQLiteStore:
                 WHERE claim_owner=? AND claim_until > julianday('now')
                 ORDER BY updated_at, id
                 LIMIT ?
-            """, (worker_id, limit)).fetchall()
+            """, (claim_owner, limit)).fetchall()
             return [{
                 "id": int(row["id"]), "document_id": row["document_id"],
                 "space": EmbeddingSpace(row["provider"], row["model"], row["version"], row["dimensions"]),
                 "operation": row["operation"], "payload": json.loads(row["payload_json"]),
                 "revision": int(row["revision"]), "attempts": int(row["attempts"]),
                 "last_error": row["last_error"], "claim_token": int(row["claim_token"]),
+                "claim_owner": claim_owner,
             } for row in rows]
 
     def renew_vector_sync_claim(
