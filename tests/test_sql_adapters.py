@@ -180,6 +180,41 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(self.store.complete_vector_sync(item_id, newer_revision))
         self.assertEqual(self.store.vector_sync_status(), {"pending": 0, "attempts": 0})
 
+    def test_replication_journal_is_immutable_ordered_and_covers_document_mutations(self):
+        first = Document("journal-a", "first state", {"version": 1})
+        first_chunks = [Chunk("journal-a-1", "journal-a", "first state", 0)]
+        self.store.upsert_document(first, first_chunks)
+        initial = self.store.replication_journal_high_watermark()
+        self.assertEqual(initial, 1)
+
+        revised = Document("journal-a", "revised state", {"version": 2})
+        revised_chunks = [Chunk("journal-a-2", "journal-a", "revised state", 0)]
+        self.store.upsert_document_with_replication_outbox(
+            revised, revised_chunks, ["replica-a"])
+        self.assertEqual(self.store.replication_journal_high_watermark(), 2)
+
+        self.assertTrue(self.store.delete_document("journal-a"))
+        self.assertEqual(self.store.replication_journal_high_watermark(), 3)
+        page = self.store.read_replication_journal(after_sequence=0, limit=2)
+        self.assertEqual([item["sequence"] for item in page], [1, 2])
+        self.assertEqual(page[0]["operation"], "upsert")
+        self.assertEqual(page[0]["payload"]["chunks"][0]["id"], "journal-a-1")
+        self.assertEqual(page[1]["payload"]["document"]["metadata"], {"version": 2})
+        tail = self.store.read_replication_journal(after_sequence=2, limit=10)
+        self.assertEqual([(item["sequence"], item["operation"]) for item in tail],
+                         [(3, "delete")])
+        self.assertEqual(self.store.read_replication_journal(after_sequence=3), [])
+
+    def test_replication_journal_validation(self):
+        with self.assertRaises(ValueError):
+            self.store.read_replication_journal(after_sequence=-1)
+        with self.assertRaises(ValueError):
+            self.store.read_replication_journal(limit=0)
+        with self.assertRaises(ValueError):
+            self.store.read_replication_journal(limit=10001)
+        with self.assertRaises(ValueError):
+            self.store.read_replication_journal(after_sequence=True)
+
     def test_delete_tombstone_and_active_embedding_space(self):
         space = EmbeddingSpace("test", "model", "v2", 3)
         self.store.upsert_document(
