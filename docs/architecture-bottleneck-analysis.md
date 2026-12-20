@@ -290,3 +290,49 @@ References:
   https://www.sqlite.org/vec1doc.html
 - SQLite Vec1 binary vector format and query interface:
   https://www.sqlite.org/vec1ref.html
+
+
+## Phase 1.38 — bounded, opt-in NumPy exact-search cache
+
+The Phase 1.37 synthetic benchmark found that cached NumPy exact search
+substantially reduced query latency relative to repeatedly decoding JSON and
+computing cosine in Python. Vec1 exact-flat was more compact on disk in that
+benchmark but did not beat the NumPy cache's warm-query latency. Neither
+result alone justifies a default runtime dependency or ANN migration.
+
+The SQLite adapter now accepts `numpy_cache_max_bytes` (default `0`).
+A positive value enables a lazy per-embedding-space float64 matrix cache and
+requires the optional `vector-numpy` extra. The cache:
+- Retains only matrix, norm, and fixed-width chunk-ID NumPy arrays.
+- Enforces one aggregate byte budget across embedding spaces with LRU eviction.
+- Keeps exact cosine scoring and deterministic score-descending,
+  chunk-ID-ascending top-k ordering.
+- Loads document IDs, text, and metadata only for the selected top-k rows.
+- Invalidates after successful local upserts/deletes.
+- Checks SQLite `PRAGMA data_version` around read-snapshot establishment so
+  commits from other connections invalidate cached snapshots. Search and
+  selected-row materialization occur in one SQLite read transaction.
+- Falls back to the original dependency-free exact scan when a space exceeds
+  the configured cache budget. The default zero budget leaves the old path
+  unchanged.
+
+The budget accounts for retained NumPy array bytes, not Python interpreter,
+SQLite page-cache, or temporary allocator overhead. A float64 matrix uses
+approximately 8 bytes per vector dimension, plus norms and chunk IDs. Operators
+must choose a budget appropriate to their process memory limit. This cache is
+per adapter instance and is not shared across processes; external commits are
+detected independently by each instance. The SQLite connection remains
+thread-affine under Python's default sqlite3 behavior.
+
+CI tests exact top-k parity, tie ordering, local mutation invalidation,
+external-connection invalidation, and memory-budget fallback. The benchmark
+reports cold first-query cost, warm p50/p95/p99, baseline JSON exact latency,
+post-external-write rebuild cost, and retained cache bytes for 1k/5k/10k
+synthetic vectors at 384 dimensions. These results must be interpreted as
+synthetic workload evidence, not a production SLA.
+
+This phase does not change the default backend behavior, add NumPy to core
+dependencies, introduce ANN semantics, or change the SQLite schema. Further
+work should evaluate representative embedding distributions, larger corpus
+sizes, process RSS, cache rebuild under concurrent writes, and read/write
+contention before considering a different default.
