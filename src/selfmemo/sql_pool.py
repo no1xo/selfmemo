@@ -66,6 +66,7 @@ class DBAPIConnectionPool:
             create = False
             with self._condition:
                 if self._closed:
+                    self._record_acquire_wait(blocked_since)
                     raise RuntimeError("connection pool is closed")
                 if self._idle:
                     self._record_acquire_wait(blocked_since)
