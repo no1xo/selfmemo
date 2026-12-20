@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from pathlib import Path
 from typing import Sequence
@@ -54,11 +55,26 @@ class SQLiteStore:
                     revision INTEGER NOT NULL DEFAULT 1,
                     attempts INTEGER NOT NULL DEFAULT 0,
                     last_error TEXT,
+                    claim_owner TEXT,
+                    claim_until REAL,
+                    claim_token INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(document_id, provider, model, version, dimensions)
                 )
             """)
+            columns = {row["name"] for row in self._connection.execute(
+                "PRAGMA table_info(vector_sync_outbox)"
+            ).fetchall()}
+            for name, declaration in (
+                ("claim_owner", "TEXT"),
+                ("claim_until", "REAL"),
+                ("claim_token", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if name not in columns:
+                    self._connection.execute(
+                        f"ALTER TABLE vector_sync_outbox ADD COLUMN {name} {declaration}"
+                    )
             self._connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_vector_sync_outbox_pending
                 ON vector_sync_outbox(updated_at, id)
@@ -112,6 +128,8 @@ class SQLiteStore:
                 revision=vector_sync_outbox.revision + 1,
                 attempts=0,
                 last_error=NULL,
+                claim_owner=NULL,
+                claim_until=NULL,
                 updated_at=CURRENT_TIMESTAMP
         """, (document_id, space.provider, space.model, space.version,
               space.dimensions, operation, encoded))
@@ -165,6 +183,102 @@ class SQLiteStore:
             "revision": int(row["revision"]), "attempts": int(row["attempts"]),
             "last_error": row["last_error"],
         } for row in rows]
+
+    def claim_vector_sync(
+        self, *, worker_id: str, limit: int = 100, lease_seconds: float = 300.0,
+        space: EmbeddingSpace | None = None,
+    ) -> list[dict[str, object]]:
+        """Atomically claim eligible outbox rows using SQLite's database clock.
+
+        The monotonically increasing claim_token fences acknowledgements from
+        workers whose leases have been replaced. It cannot fence side effects
+        inside a vector backend that does not support conditional writes.
+        """
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be a non-empty string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float))
+                or not math.isfinite(lease_seconds) or lease_seconds <= 0):
+            raise ValueError("lease_seconds must be a positive finite number")
+
+        where = "(claim_owner IS NULL OR claim_until <= julianday('now'))"
+        parameters: list[object] = [worker_id, float(lease_seconds)]
+        if space is not None:
+            where += " AND provider=? AND model=? AND version=? AND dimensions=?"
+            parameters.extend((space.provider, space.model, space.version, space.dimensions))
+        parameters.append(limit)
+        with self._connection:
+            self._connection.execute(f"""
+                UPDATE vector_sync_outbox
+                SET claim_owner=?,
+                    claim_until=julianday('now') + (? / 86400.0),
+                    claim_token=claim_token + 1
+                WHERE id IN (
+                    SELECT id FROM vector_sync_outbox
+                    WHERE {where}
+                    ORDER BY updated_at, id
+                    LIMIT ?
+                )
+            """, tuple(parameters))
+            rows = self._connection.execute("""
+                SELECT id, document_id, provider, model, version, dimensions,
+                       operation, payload_json, revision, attempts, last_error, claim_token
+                FROM vector_sync_outbox
+                WHERE claim_owner=? AND claim_until > julianday('now')
+                ORDER BY updated_at, id
+                LIMIT ?
+            """, (worker_id, limit)).fetchall()
+            return [{
+                "id": int(row["id"]), "document_id": row["document_id"],
+                "space": EmbeddingSpace(row["provider"], row["model"], row["version"], row["dimensions"]),
+                "operation": row["operation"], "payload": json.loads(row["payload_json"]),
+                "revision": int(row["revision"]), "attempts": int(row["attempts"]),
+                "last_error": row["last_error"], "claim_token": int(row["claim_token"]),
+            } for row in rows]
+
+    def renew_vector_sync_claim(
+        self, item_id: int, revision: int, *, worker_id: str,
+        fencing_token: int, lease_seconds: float = 300.0,
+    ) -> bool:
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must be a non-empty string")
+        if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float))
+                or not math.isfinite(lease_seconds) or lease_seconds <= 0):
+            raise ValueError("lease_seconds must be a positive finite number")
+        with self._connection:
+            cursor = self._connection.execute("""
+                UPDATE vector_sync_outbox
+                SET claim_until=julianday('now') + (? / 86400.0)
+                WHERE id=? AND revision=? AND claim_owner=? AND claim_token=?
+                  AND claim_until > julianday('now')
+            """, (float(lease_seconds), item_id, revision, worker_id, fencing_token))
+            return cursor.rowcount == 1
+
+    def complete_claimed_vector_sync(
+        self, item_id: int, revision: int, *, worker_id: str, fencing_token: int,
+    ) -> bool:
+        with self._connection:
+            cursor = self._connection.execute("""
+                DELETE FROM vector_sync_outbox
+                WHERE id=? AND revision=? AND claim_owner=? AND claim_token=?
+                  AND claim_until > julianday('now')
+            """, (item_id, revision, worker_id, fencing_token))
+            return cursor.rowcount == 1
+
+    def fail_claimed_vector_sync(
+        self, item_id: int, revision: int, error: str, *,
+        worker_id: str, fencing_token: int,
+    ) -> bool:
+        with self._connection:
+            cursor = self._connection.execute("""
+                UPDATE vector_sync_outbox
+                SET attempts=attempts+1, last_error=?, updated_at=CURRENT_TIMESTAMP,
+                    claim_owner=NULL, claim_until=NULL
+                WHERE id=? AND revision=? AND claim_owner=? AND claim_token=?
+                  AND claim_until > julianday('now')
+            """, (str(error), item_id, revision, worker_id, fencing_token))
+            return cursor.rowcount == 1
 
     def complete_vector_sync(self, item_id: int, revision: int) -> bool:
         """Acknowledge only the exact outbox revision that was processed."""
