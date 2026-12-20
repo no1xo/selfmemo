@@ -37,6 +37,32 @@ jobs:
         run: python -m pip install -e ".[vector-numpy]"
       - name: Run SQLite vector store tests including NumPy cache
         run: python -m unittest discover -s tests -p 'test_vector_store.py' -v
+      - name: Benchmark bounded NumPy exact cache
+        run: |
+          mkdir -p benchmark-results
+          python benchmarks/sqlite_numpy_cache.py --counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 > benchmark-results/sqlite-numpy-cache.json
+      - name: Validate NumPy cache benchmark
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path('benchmark-results/sqlite-numpy-cache.json').read_text())
+          assert len(report['results']) == 3
+          for result in report['results']:
+              assert result['exact_top_k_matches'] == 20
+              assert result['external_write_invalidation_parity'] is True
+              assert 0 < result['cache_bytes'] <= result['cache_budget_bytes']
+              assert result['baseline_sqlite_json']['p50_ms'] > 0
+              assert result['numpy_cache_warm_queries']['p50_ms'] > 0
+              assert result['cache_first_query_ms'] > 0
+              assert result['external_write_invalidation_rebuild_ms'] > 0
+          print(json.dumps(report, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-numpy-cache-benchmark-report
+          path: benchmark-results/sqlite-numpy-cache.json
+          if-no-files-found: error
 
   sql-driver-license-audit:
     runs-on: ubuntu-latest
