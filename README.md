@@ -482,8 +482,9 @@ ambiguous commit outcome.
 For pooled connections, `pool_stats` includes cumulative
 `acquire_wait_count`, `acquire_wait_seconds_total`,
 `acquire_wait_seconds_max`, and `acquire_timeouts`, in addition to current
-pool gauges. Wait duration measures time blocked while pool capacity is
-unavailable; it excludes connection-factory latency, SQL execution, and
+pool gauges. Wait duration measures time blocked while pool capacity is unavailable,
+including time waiting behind another thread's in-progress connection
+creation. It does not separately measure factory duration, SQL execution, or
 database lock waits. Counters are process-local and cumulative for the pool
 lifetime.
 
