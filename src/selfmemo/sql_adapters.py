@@ -1011,24 +1011,28 @@ class DBAPIStorageProvider:
             return True
 
     def finish_replication_bootstrap_run(self, run_id: str, verified_watermark: int,
-                                         *, consistent: bool) -> bool:
+                                         *, consistent: bool, fencing_token: int) -> bool:
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("run_id must be a non-empty string")
         if isinstance(verified_watermark, bool) or not isinstance(verified_watermark, int) or verified_watermark < 0:
             raise ValueError("verified_watermark must be a non-negative integer")
         if type(consistent) is not bool:
             raise TypeError("consistent must be a boolean")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
         if not consistent:
             raise ValueError("cannot finish an inconsistent bootstrap run")
         with self._transaction() as connection:
             rows, _ = self._execute(connection,
                 "SELECT target_backend_id, start_sequence, journal_cursor, verification_watermark, "
-                "phase, documents_complete, chunks_complete, status "
+                "phase, documents_complete, chunks_complete, status, fencing_token "
                 "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
                 (run_id.strip(),))
             if not rows or rows[0]["status"] != "active":
                 raise RuntimeError("bootstrap run is missing or inactive")
             row = rows[0]
+            if int(row["fencing_token"]) != fencing_token:
+                raise StaleReplicationTokenError("bootstrap worker no longer owns the persisted fencing token")
             clock, _ = self._execute(connection,
                 "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1 FOR UPDATE")
             if not clock:
