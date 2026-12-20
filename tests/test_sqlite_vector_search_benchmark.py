@@ -17,10 +17,21 @@ class SQLiteVectorSearchBenchmarkTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse_int_list(value, name="vector_counts", minimum=100, maximum=100000)
 
+
+    def test_rejects_mismatched_hnsw_configuration_lists(self):
+        args = Namespace(
+            vector_counts="100,1000", dimensions=128, queries=10,
+            k=5, ef_values="64,128", m_values="16,32",
+            ef_construction_values="200", seed=42,
+        )
+        with self.assertRaisesRegex(ValueError, "same number of entries"):
+            run_benchmark(args)
+
     def test_rejects_invalid_benchmark_dimensions_before_optional_imports(self):
         args = Namespace(
             vector_counts="100,1000", dimensions=1, queries=10,
-            k=5, ef_values="32,64", seed=42,
+            k=5, ef_values="64,128", m_values="16,32",
+            ef_construction_values="200,400", seed=42,
         )
         with self.assertRaisesRegex(ValueError, "dimensions"):
             run_benchmark(args)
