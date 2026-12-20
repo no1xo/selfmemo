@@ -256,6 +256,68 @@ class LanceDBVectorStore:
             ))
         return results
 
+    def search_vectors_batch(
+        self,
+        query_vectors: Sequence[Sequence[float]],
+        *,
+        space: EmbeddingSpace,
+        limit: int = 5,
+    ) -> list[list[SearchResult]]:
+        """Search multiple query vectors through LanceDB's native batch API."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if not isinstance(space, EmbeddingSpace):
+            raise TypeError("space must be an EmbeddingSpace")
+        if isinstance(query_vectors, (str, bytes)):
+            raise TypeError("query_vectors must be a sequence of vectors")
+        vectors = [
+            self._validate_vector(vector, space.dimensions)
+            for vector in query_vectors
+        ]
+        if not vectors:
+            return []
+        if len(vectors) == 1:
+            return [self.search_vectors(vectors[0], space=space, limit=limit)]
+
+        with self._lock:
+            table = self._open_table(space)
+            if table is None:
+                return [[] for _ in vectors]
+            rows = (
+                table.search([list(vector) for vector in vectors], vector_column_name="vector")
+                .distance_type("cosine")
+                .limit(limit)
+                .to_list()
+            )
+
+        grouped: list[list[dict[str, object]]] = [[] for _ in vectors]
+        for row in rows:
+            query_index = row.get("query_index")
+            if isinstance(query_index, bool) or not isinstance(query_index, int):
+                raise RuntimeError("LanceDB batch search returned a missing or invalid query_index")
+            if query_index < 0 or query_index >= len(vectors):
+                raise RuntimeError("LanceDB batch search returned an out-of-range query_index")
+            grouped[query_index].append(row)
+
+        output: list[list[SearchResult]] = []
+        for query_rows in grouped:
+            query_rows.sort(key=lambda row: float(row["_distance"]))
+            results = []
+            for row in query_rows:
+                distance = float(row["_distance"])
+                if not math.isfinite(distance):
+                    continue
+                results.append(SearchResult(
+                    document_id=str(row["document_id"]),
+                    chunk_id=str(row["chunk_id"]),
+                    text=str(row.get("text", "")),
+                    score=1.0 - distance,
+                    metadata=json.loads(row.get("metadata_json") or "{}"),
+                    source="lancedb-vector",
+                ))
+            output.append(results)
+        return output
+
     def delete_document(
         self, document_id: str, *, space: EmbeddingSpace | None = None,
     ) -> int:
