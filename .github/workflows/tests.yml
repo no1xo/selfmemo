@@ -269,6 +269,47 @@ jobs:
           path: benchmark-results/numpy-cutoff-tie-selection.json
           if-no-files-found: error
           retention-days: 14
+      - name: Benchmark SQLite batch cutoff-tie selection end to end
+        run: |
+          mkdir -p benchmark-results
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python benchmarks/sqlite_batch_cutoff_tie_e2e.py --counts 1000 --dimensions 384 --queries 8 --repeats 3 --k 10 > benchmark-results/sqlite-batch-cutoff-tie-e2e.json
+          else
+            python benchmarks/sqlite_batch_cutoff_tie_e2e.py --counts 1000,5000,10000 --dimensions 384 --queries 32 --repeats 9 --k 10 > benchmark-results/sqlite-batch-cutoff-tie-e2e.json
+          fi
+          cat benchmark-results/sqlite-batch-cutoff-tie-e2e.json
+      - name: Validate SQLite batch cutoff-tie end-to-end report
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/sqlite-batch-cutoff-tie-e2e.json").read_text())
+          assert report["benchmark"] == "sqlite-batch-cutoff-tie-e2e"
+          assert report["synthetic"] is True
+          assert report["duplicate_tie_validation"] == {
+              "exact_ids_and_scores_match": True,
+              "duplicate_cutoff_forced_fallback": True,
+              "deterministic_chunk_id_order": True,
+          }
+          expected = [1000] if "${{ github.event_name }}" == "pull_request" else [1000, 5000, 10000]
+          expected_repeats = 3 if "${{ github.event_name }}" == "pull_request" else 9
+          assert [item["vectors"] for item in report["results"]] == expected
+          for item in report["results"]:
+              assert item["exact_ids_and_scores_match"] is True
+              assert item["candidate_fast_path_queries"] == item["queries"] * expected_repeats
+              assert item["candidate_tie_fallback_queries"] == 0
+              assert item["baseline_production_path"]["p50_ms"] > 0
+              assert item["candidate_count_first_path"]["p50_ms"] > 0
+              assert item["end_to_end_speedup_p50"] > 0
+          print("Validated exact end-to-end SQLite parity and duplicate-tie fallback.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-batch-cutoff-tie-e2e-report
+          path: benchmark-results/sqlite-batch-cutoff-tie-e2e.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Profile SQLite batch retrieval stages
         run: |
           mkdir -p benchmark-results
