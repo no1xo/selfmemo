@@ -221,7 +221,8 @@ class SQLiteVectorStore:
 
     def search_vectors(self, query_vector: Sequence[float], *, space: EmbeddingSpace,
                        limit: int = 5) -> list[SearchResult]:
-        if limit <= 0: raise ValueError("limit must be positive")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
         query = _validated_vector(query_vector, space.dimensions)
         if self.numpy_cache_max_bytes:
             try:
@@ -434,8 +435,8 @@ class SQLiteVectorStore:
         dependency-free exact path. Result ordering matches search_vectors:
         cosine score descending, then chunk_id ascending.
         """
-        if limit <= 0:
-            raise ValueError("limit must be positive")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
         raw_queries = list(query_vectors)
         if not raw_queries:
             return []
