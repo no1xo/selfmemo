@@ -5,10 +5,11 @@ from .models import SearchResult
 
 
 def order_search_results(results: list[SearchResult]) -> list[SearchResult]:
-    """Order candidates by descending similarity, then ascending chunk ID.
+    """Order returned candidates by score, chunk ID, then document ID.
 
-    This stabilizes ties among candidates returned by a vector backend. It does
-    not change which candidates the backend selected at a top-k cutoff.
+    This stabilizes ordering among candidates returned by a vector backend. It
+    cannot change candidate membership when a backend resolves an equal-score
+    tie at its own top-k cutoff.
     """
     return sorted(
         results,
