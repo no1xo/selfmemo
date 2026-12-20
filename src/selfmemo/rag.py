@@ -171,7 +171,7 @@ class RAGEngine:
             renewed: list[dict[str, object]] = []
             for item in batch:
                 if renew(
-                    item["id"], item["revision"], worker_id=worker_id,
+                    item["id"], item["revision"], worker_id=item["claim_owner"],
                     fencing_token=item["claim_token"], lease_seconds=lease_seconds,
                 ):
                     renewed.append(item)
@@ -180,7 +180,7 @@ class RAGEngine:
                 # just because one member was reclaimed by another worker.
                 for item in renewed:
                     release_claimed(
-                        item["id"], item["revision"], worker_id=worker_id,
+                        item["id"], item["revision"], worker_id=item["claim_owner"],
                         fencing_token=item["claim_token"],
                     )
                 return False
@@ -189,7 +189,7 @@ class RAGEngine:
         def acknowledge(item: dict[str, object]) -> None:
             if claimed:
                 acknowledged = complete_claimed(
-                    item["id"], item["revision"], worker_id=worker_id,
+                    item["id"], item["revision"], worker_id=item["claim_owner"],
                     fencing_token=item["claim_token"],
                 )
             else:
@@ -204,7 +204,7 @@ class RAGEngine:
             for item in batch:
                 if claimed:
                     failed = fail_claimed(
-                        item["id"], item["revision"], message, worker_id=worker_id,
+                        item["id"], item["revision"], message, worker_id=item["claim_owner"],
                         fencing_token=item["claim_token"],
                     )
                 else:
