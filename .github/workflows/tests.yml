@@ -17,6 +17,7 @@ permissions:
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +36,7 @@ jobs:
 
   sqlite-numpy-cache:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -547,6 +549,7 @@ jobs:
 
   sql-driver-license-audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -563,6 +566,7 @@ jobs:
 
   sql-live-integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17
@@ -778,6 +782,7 @@ jobs:
 
   fastembed-real-model:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -799,6 +804,7 @@ jobs:
 
   qdrant-live-integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       qdrant:
         image: qdrant/qdrant:v1.20.4
@@ -840,6 +846,7 @@ jobs:
 
   lancedb-local-integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -858,6 +865,7 @@ jobs:
 
   milvus-lite-integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -876,6 +884,7 @@ jobs:
 
   weaviate-live-integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       weaviate:
         image: cr.weaviate.io/semitechnologies/weaviate:1.41.3
@@ -927,6 +936,7 @@ jobs:
   vector-outbox-drain-benchmark:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -976,6 +986,7 @@ jobs:
   sql-pool-contention-benchmark:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -1028,6 +1039,7 @@ jobs:
   sql-replication-fanout-benchmark:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -1079,6 +1091,7 @@ jobs:
   sqlite-vector-search-benchmark:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -1184,6 +1197,7 @@ jobs:
   sqlite-topk-heap-benchmark:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
