@@ -957,7 +957,7 @@ class DBAPIStorageProvider:
             self._execute(connection,
                 "UPDATE selfmemo_replication_bootstrap_runs SET phase='failed', status='failed', "
                 "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s", (run_id.strip(),))
-            # Keep the target claim until an operator explicitly releases it;
+            # Keep the target claim until a replacement bootstrap run takes it over;
             # ordinary outbox workers must not mutate a partially bootstrapped replica.
             return True
 
