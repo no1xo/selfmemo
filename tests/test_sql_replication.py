@@ -255,6 +255,29 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertEqual(report.replicated, 1)
         self.assertIsNone(self.replica.get_document("doc-1"))
 
+    def test_replica_audit_rejects_duplicate_document_scoped_chunk_identities(self):
+        document = Document("duplicate-chunks", "same document")
+        chunk = Chunk("reused-id", document.id, "same chunk", 0)
+
+        self.primary.upsert_document(document, [chunk, chunk])
+        with self.assertRaisesRegex(ValueError, "duplicate chunk identity"):
+            self.engine.audit_replica_consistency()
+
+        self.primary.upsert_document(document, [chunk])
+        self.replica.upsert_document(document, [chunk, chunk])
+        with self.assertRaisesRegex(ValueError, "duplicate chunk identity"):
+            self.engine.audit_replica_consistency()
+
+    def test_replica_audit_allows_same_chunk_id_in_different_documents(self):
+        for document_id in ("document-a", "document-b"):
+            document = Document(document_id, f"content for {document_id}")
+            chunk = Chunk("shared-chunk-id", document_id, f"chunk for {document_id}", 0)
+            self.primary.upsert_document(document, [chunk])
+            self.replica.upsert_document(document, [chunk])
+
+        report = self.engine.audit_replica_consistency()
+        self.assertTrue(report.consistent)
+
     def test_replica_audit_dry_run_detects_missing_orphan_and_mismatched_documents(self):
         self.primary.upsert_document(
             Document("missing", "primary-only"),
