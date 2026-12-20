@@ -60,28 +60,39 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertEqual((pending[0]["id"], pending[0]["revision"]), (item_id, revision))
             old_worker_id = "vector-worker-old-" + uuid.uuid4().hex
             new_worker_id = "vector-worker-new-" + uuid.uuid4().hex
-            old_claim = store.claim_vector_sync(
-                worker_id=old_worker_id, limit=10, lease_seconds=30, space=space)
-            self.assertEqual(len(old_claim), 1)
-            self.assertEqual(old_claim[0]["id"], item_id)
-            self.assertEqual(peer.claim_vector_sync(
-                worker_id=new_worker_id, limit=10, lease_seconds=30, space=space), [])
-            self.assertTrue(store.renew_vector_sync_claim(
-                item_id, revision, worker_id=old_worker_id,
-                fencing_token=old_claim[0]["claim_token"], lease_seconds=30))
-            self.assertFalse(peer.complete_claimed_vector_sync(
-                item_id, revision, worker_id=new_worker_id,
-                fencing_token=old_claim[0]["claim_token"]))
-            self.assertTrue(store.fail_claimed_vector_sync(
-                item_id, revision, "transient vector failure", worker_id=old_worker_id,
-                fencing_token=old_claim[0]["claim_token"]))
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                concurrent_claims = list(executor.map(
+                    lambda args: args[0].claim_vector_sync(
+                        worker_id=args[1], limit=10, lease_seconds=30, space=space),
+                    ((store, old_worker_id), (peer, new_worker_id)),
+                ))
+            winners = [(provider, worker_id, rows[0])
+                       for (provider, worker_id), rows in zip(
+                           ((store, old_worker_id), (peer, new_worker_id)), concurrent_claims)
+                       if rows]
+            self.assertEqual(len(winners), 1)
+            winner_store, winner_id, old_claim = winners[0]
+            loser_store = peer if winner_store is store else store
+            loser_id = new_worker_id if winner_id == old_worker_id else old_worker_id
+            self.assertEqual(old_claim["id"], item_id)
+            self.assertEqual(loser_store.claim_vector_sync(
+                worker_id=loser_id, limit=10, lease_seconds=30, space=space), [])
+            self.assertTrue(winner_store.renew_vector_sync_claim(
+                item_id, revision, worker_id=winner_id,
+                fencing_token=old_claim["claim_token"], lease_seconds=30))
+            self.assertFalse(loser_store.complete_claimed_vector_sync(
+                item_id, revision, worker_id=loser_id,
+                fencing_token=old_claim["claim_token"]))
+            self.assertTrue(winner_store.fail_claimed_vector_sync(
+                item_id, revision, "transient vector failure", worker_id=winner_id,
+                fencing_token=old_claim["claim_token"]))
             self.assertEqual(store.vector_sync_status()["attempts"], 1)
-            retry_claim = peer.claim_vector_sync(
-                worker_id=new_worker_id, limit=10, lease_seconds=30, space=space)
+            retry_claim = loser_store.claim_vector_sync(
+                worker_id=loser_id, limit=10, lease_seconds=30, space=space)
             self.assertEqual(len(retry_claim), 1)
-            self.assertGreater(retry_claim[0]["claim_token"], old_claim[0]["claim_token"])
-            self.assertTrue(peer.complete_claimed_vector_sync(
-                item_id, revision, worker_id=new_worker_id,
+            self.assertGreater(retry_claim[0]["claim_token"], old_claim["claim_token"])
+            self.assertTrue(loser_store.complete_claimed_vector_sync(
+                item_id, revision, worker_id=loser_id,
                 fencing_token=retry_claim[0]["claim_token"]))
             self.assertEqual(store.vector_sync_status()["pending"], 0)
 
