@@ -4,6 +4,8 @@ from benchmarks.sql_replication_journal import (
     _journal_statement_kind,
     parse_worker_levels,
     percentile,
+    _validate_clock_mode,
+    _record_replication_change_postgresql_returning,
 )
 
 
@@ -26,6 +28,49 @@ class SQLJournalBenchmarkUnitTests(unittest.TestCase):
     def test_percentile_rejects_out_of_range_quantile(self):
         with self.assertRaises(ValueError):
             percentile([1], 1.1)
+
+    def test_clock_mode_is_postgresql_only(self):
+        _validate_clock_mode("postgresql", "default")
+        _validate_clock_mode("postgresql", "postgresql-update-returning")
+        for dialect in ("mysql", "mariadb"):
+            with self.subTest(dialect=dialect):
+                with self.assertRaises(ValueError):
+                    _validate_clock_mode(dialect, "postgresql-update-returning")
+        with self.assertRaises(ValueError):
+            _validate_clock_mode("postgresql", "unknown")
+
+    def test_postgresql_update_returning_records_event_without_select(self):
+        class FakeProvider:
+            def __init__(self):
+                self.statements = []
+
+            def _execute(self, connection, sql, params=()):
+                self.statements.append((sql, params))
+                if sql.startswith("UPDATE selfmemo_replication_clock"):
+                    return ([{"sequence_value": 42}], 1)
+                return ([], 1)
+
+        provider = FakeProvider()
+        payload = {
+            "document": {"id": "doc-42"},
+            "chunks": [{
+                "id": "chunk-42", "document_id": "doc-42", "text": "payload",
+                "ordinal": 0, "metadata": {},
+            }],
+        }
+        sequence = _record_replication_change_postgresql_returning(
+            provider, object(), "doc-42", "upsert", payload
+        )
+        self.assertEqual(sequence, 42)
+        self.assertEqual(len(provider.statements), 3)
+        self.assertIn("RETURNING sequence_value", provider.statements[0][0])
+        self.assertTrue(provider.statements[1][0].startswith(
+            "INSERT INTO selfmemo_replication_journal("
+        ))
+        self.assertTrue(provider.statements[2][0].startswith(
+            "INSERT INTO selfmemo_replication_journal_chunks "
+        ))
+        self.assertFalse(any("SELECT" in sql for sql, _ in provider.statements))
 
     def test_journal_statement_classification(self):
         cases = {
