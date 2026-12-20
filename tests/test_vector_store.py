@@ -333,3 +333,86 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
                 [["a", "b"], ["b", "a"]],
             )
             self.assertEqual(store._numpy_cache_bytes, 0)
+
+    def test_batch_search_hydrates_more_than_sqlite_parameter_limit(self):
+        space = EmbeddingSpace("test", "batch-large-hydration", "1", 2)
+        records = [
+            VectorRecord("doc", f"chunk-{index:04d}", space, (1, 0))
+            for index in range(905)
+        ]
+        with SQLiteVectorStore(numpy_cache_max_bytes=0) as store:
+            store.upsert_vectors(records)
+            actual = store.search_vectors_batch(
+                [(1, 0), (0.5, 0.5)], space=space, limit=905
+            )
+        self.assertEqual([len(row) for row in actual], [905, 905])
+        self.assertEqual(
+            [item.chunk_id for item in actual[0]],
+            [f"chunk-{index:04d}" for index in range(905)],
+        )
+
+    def test_batch_search_python_fallback_keeps_metadata_in_one_wal_snapshot(self):
+        self._assert_batch_snapshot_survives_external_commit(numpy_enabled=False)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_batch_search_numpy_path_keeps_metadata_in_one_wal_snapshot(self):
+        self._assert_batch_snapshot_survives_external_commit(numpy_enabled=True)
+
+    def _assert_batch_snapshot_survives_external_commit(self, *, numpy_enabled):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "batch-snapshot.db"
+            with sqlite3.connect(path) as connection:
+                connection.execute("PRAGMA journal_mode=WAL")
+            space = EmbeddingSpace("test", f"batch-snapshot-{numpy_enabled}", "1", 2)
+            budget = 4096 if numpy_enabled else 0
+            with SQLiteVectorStore(path, numpy_cache_max_bytes=budget) as reader:
+                with SQLiteVectorStore(path) as writer:
+                    writer.upsert_vectors([VectorRecord(
+                        "doc", "stable-chunk", space, (1, 0),
+                        metadata={"revision": "old"}, text="old payload",
+                    )])
+
+                committed = []
+
+                def commit_between_rank_and_hydration(statement):
+                    normalized = statement.lstrip().upper()
+                    is_hydration = (
+                        normalized.startswith("SELECT DOCUMENT_ID, CHUNK_ID, METADATA_JSON, TEXT")
+                        if numpy_enabled
+                        else normalized.startswith("SELECT DOCUMENT_ID, CHUNK_ID, VECTOR_JSON, METADATA_JSON, TEXT")
+                    )
+                    if is_hydration and not committed:
+                        with SQLiteVectorStore(path) as writer:
+                            writer.upsert_vectors([VectorRecord(
+                                "doc", "stable-chunk", space, (0, 1),
+                                metadata={"revision": "new"}, text="new payload",
+                            )])
+                        committed.append(True)
+
+                reader._connection.set_trace_callback(commit_between_rank_and_hydration)
+                try:
+                    results = reader.search_vectors_batch(
+                        [(1, 0), (0, 1)], space=space, limit=1
+                    )
+                finally:
+                    reader._connection.set_trace_callback(None)
+
+                self.assertEqual(committed, [True])
+                self.assertEqual(
+                    [[item.text for item in row] for row in results],
+                    [["old payload"], ["old payload"]],
+                )
+                self.assertEqual(
+                    [[item.metadata["revision"] for item in row] for row in results],
+                    [["old"], ["old"]],
+                )
+
+                # The next call must observe the external commit and its new vector.
+                refreshed = reader.search_vectors_batch(
+                    [(0, 1)], space=space, limit=1
+                )
+                self.assertEqual(refreshed[0][0].text, "new payload")
+                self.assertEqual(refreshed[0][0].metadata["revision"], "new")
+
