@@ -104,6 +104,23 @@ class SQLAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.list_document_chunks_page(after_chunk_id="")
 
+    def test_keyset_pages_use_database_bytewise_order_not_python_collation(self):
+        for document_id in ("a", "B", "c"):
+            self.store.upsert_document(Document(document_id, document_id), [])
+        first = self.store.list_documents_page(limit=2)
+        second = self.store.list_documents_page(after_document_id=first[-1].id, limit=2)
+        self.assertEqual([item.id for item in first], ["B", "a"])
+        self.assertEqual([item.id for item in second], ["c"])
+        run = self.store.create_replication_bootstrap_run("binary-run", "binary-target")
+        self.store.stage_bootstrap_document_page(
+            "binary-run", first, first[-1].id, complete=False)
+        self.store.stage_bootstrap_document_page(
+            "binary-run", second, second[-1].id, complete=True)
+        self.assertEqual(
+            [item.id for item in self.store.list_bootstrap_documents_page("binary-run")],
+            ["B", "a", "c"],
+        )
+
     def test_upsert_replaces_chunks_atomically(self):
         self.store.upsert_document(
             Document("doc-1", "old term"), [Chunk("old", "doc-1", "old term", 0)])
