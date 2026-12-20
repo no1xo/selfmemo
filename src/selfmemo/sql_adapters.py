@@ -200,6 +200,17 @@ class DBAPIStorageProvider:
                     pass
                 raise
 
+    def _keyset_column(self, column: str) -> str:
+        """Use bytewise ordering consistently across PostgreSQL and MySQL dialects."""
+        if self.dialect == "postgresql":
+            return f'{column} COLLATE "C"'
+        return f"BINARY {column}"
+
+    def _keyset_parameter(self) -> str:
+        if self.dialect == "postgresql":
+            return '%s COLLATE "C"'
+        return "BINARY %s"
+
     def _initialize(self) -> None:
         if self.dialect == "postgresql":
             docs = "id VARCHAR(255) PRIMARY KEY, text TEXT NOT NULL, metadata_json TEXT NOT NULL"
