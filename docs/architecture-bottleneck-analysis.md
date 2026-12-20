@@ -44,10 +44,12 @@ their adapter's batch and retry behavior under the target workload.
 ## Phase 1.29 change
 
 SQLite and SQL-adapter outbox reconciliation now claim rows atomically using a database-clock
-lease. Each claim increments a durable per-row fencing token. A competing worker
-cannot claim an unexpired row; after expiry, a new worker receives a higher
-token. Claim renewal, failure accounting, and acknowledgement all compare the
-worker identity, token, and outbox revision. A stale worker therefore cannot
+lease. Each claim batch receives a unique owner identifier, even when a
+long-lived worker requests successive batches. Each row claim increments a
+durable per-row fencing token. A competing worker cannot claim an unexpired
+row; after expiry, a new worker receives a higher token. Claim renewal, failure
+accounting, and acknowledgement all compare the claim owner, token, and outbox
+revision. A stale worker therefore cannot
 acknowledge or fail a row after another worker has reclaimed it. New document
 revisions clear the old claim as part of the same outbox upsert transaction.
 
