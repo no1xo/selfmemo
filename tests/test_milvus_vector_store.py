@@ -114,12 +114,12 @@ class MilvusLiteTests(unittest.TestCase):
         client.search = counted_search
         queries = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.5, 0.5, 0.0)]
         actual = self.store.search_vectors_batch(queries, space=self.space, limit=2)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls[0]), len(queries))
         expected = [
             self.store.search_vectors(query, space=self.space, limit=2)
             for query in queries
         ]
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(len(calls[0]), len(queries))
         for actual_row, expected_row in zip(actual, expected):
             self.assertEqual(
                 [item.chunk_id for item in actual_row],
