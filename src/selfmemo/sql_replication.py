@@ -315,8 +315,15 @@ class SQLReplicationEngine:
                                 if applied is not True:
                                     raise RuntimeError("replica did not confirm the fenced batch")
                             except Exception:
-                                for item in batch:
+                                for batch_index, item in enumerate(batch):
+                                    if batch_index and not coordinator.renew(
+                                        lease, ttl_seconds=self.lease_ttl_seconds
+                                    ):
+                                        lease_skipped += len(items) - (offset + batch_index)
+                                        break
                                     apply_one(item)
+                                if lease_skipped:
+                                    break
                                 continue
                             try:
                                 acknowledged = batch_ack_method([
