@@ -1,121 +1,104 @@
-# Phase 1.24 — Scalable SQL Replica Bootstrap Design
+# Phase 1.24 — Scalable SQL Replica Bootstrap
 
 ## Status
 
-Architecture decision record for Phase 1.24. This document defines the consistency protocol before implementation. It is not evidence that the feature is implemented or tested.
+This document describes the implementation contract for Phase 1.24. Code is under active development on the phase branch. Do not interpret the presence of an API or a passing unit test as proof of the complete distributed consistency guarantee; the live PostgreSQL/MySQL/MariaDB CI matrix and failure-injection tests must pass before merge.
 
-## Required guarantees
+## Guarantees
 
-- Bounded application memory for primary inventory, replica inventory, staging pages, and replay batches.
-- Durable progress checkpoints; a crash may cause a batch to be replayed but must not cause it to be skipped.
-- Concurrent primary document writes remain permitted during baseline scanning and replay.
-- A completed bootstrap is verified against a deterministic expected snapshot.
-- Existing per-target SQL lease and replica-side fencing remain mandatory for every replica mutation.
-- Delivery remains at-least-once. No cross-database atomic transaction, consensus, or automatic primary promotion is claimed.
+- Keyset-paged primary document and chunk inventory.
+- SQL-persisted baseline staging, per-target run state, phase checkpoints, and replay checkpoint.
+- Append-only, commit-ordered primary mutation journal retained while active bootstrap runs need it.
+- Primary writes may continue during baseline scan and replay.
+- Replica baseline, orphan deletion, and replay are protected by the existing per-target lease and replica-side fencing token.
+- At-least-once replay: a crash after a replica commit but before primary acknowledgement can repeat the operation without skipping it.
+- Final verification at a persisted journal watermark.
+- No distributed transaction, consensus, synchronous replication, or automatic primary promotion is claimed.
 
 ## Why the existing outbox is insufficient
 
-The current replication outbox coalesces pending operations by target/document and deletes an entry after acknowledgement. It is a delivery queue, not an immutable change log. It cannot provide the complete history required to reconcile writes that occur while a large baseline is being scanned.
+The ordinary replication outbox is a delivery queue. It coalesces pending operations by target/document and deletes acknowledged rows. It is not a durable change history and cannot reconstruct all mutations that occur during a long baseline scan.
 
-The current inventory methods also materialize complete document and chunk lists in application memory. Adding a LIMIT to those methods alone would not solve the concurrent-write consistency problem.
+The previous inventory methods also materialized complete document and chunk lists in application memory. Phase 1.24 adds keyset pages and SQL-backed staging instead.
 
-## Chosen protocol
+## Commit-ordered journal
 
-### 1. Commit-ordered primary change journal
+Every primary document mutation supported by DBAPIStorageProvider writes its document/chunk changes, journal event, and any ordinary replication outbox intent in the same SQL transaction.
 
-Add a primary-side singleton replication clock row and an append-only change journal. Every primary document mutation supported by the SQL provider—including the replication-engine upsert/delete paths—must, in the same SQL transaction:
+The implementation allocates a journal sequence by updating a singleton transactional clock row after the document mutation and before commit. The row lock is held through commit. A competing writer cannot allocate the next sequence until the prior transaction commits or rolls back. This serializes journal sequence allocation with commit order on PostgreSQL, MySQL, and MariaDB; a non-transactional auto-increment or sequence alone would not provide this guarantee.
 
-1. Lock the singleton clock row with SELECT ... FOR UPDATE.
-2. Increment and read its monotonically increasing sequence.
-3. Apply the document/chunk mutation.
-4. Append an immutable journal event containing that sequence, document ID, operation, and complete upsert payload (or delete tombstone).
-5. Persist any existing replication outbox intent in the same transaction when the caller supplied replica targets.
+The journal is append-only:
+- one header row per mutation, containing sequence, document ID, operation, and document payload;
+- child chunk rows keyed by journal sequence and chunk ID;
+- delete events are tombstones with no chunk payload.
 
-The clock-row lock is held until commit. This serializes sequence allocation with transaction commit order and prevents a transaction with a lower sequence from committing after a higher sequence. PostgreSQL, MySQL, and MariaDB implementations must each be validated with independent connections. A non-transactional database sequence alone is not sufficient for this ordering guarantee.
+The ordinary outbox remains coalescing and retains its existing acknowledgement semantics. Bootstrap replay reads journal headers and bounded chunk pages; it does not need to materialize a document's full chunk collection.
 
-The journal must not coalesce events. Existing outbox coalescing and acknowledgement semantics remain unchanged.
+The singleton clock row is an intentional serialization point. Its write-contention cost must be measured under realistic concurrent write loads.
 
-### 2. Durable bootstrap run and baseline staging
+## Bootstrap lifecycle
 
-Persist a bootstrap run per primary/replica target with:
-- immutable run ID and target backend ID;
-- starting journal high-watermark H;
-- phase/state;
-- keyset cursor for baseline document IDs;
-- journal replay cursor;
-- orphan-cleanup cursor;
-- fencing token/lease ownership metadata needed for safe resumption;
-- counters and terminal error state.
+A run is created under a lock on the journal clock row. Its starting watermark H is captured atomically with run creation. The run stores its target backend, phase, source cursors, replica transfer cursor, replay cursor, verification watermark, and fencing token. A durable target claim prevents two bootstrap runs for the same replica.
 
-At run creation, read H while holding the clock-row lock, then commit. All later committed primary mutations receive sequence greater than H and are retained in the journal while this run is active.
+### 1. Baseline staging
 
-Scan the live primary inventory by deterministic document-ID keyset pages. For each page, stage document rows and their chunks in primary-side bootstrap staging tables and advance the page cursor in the same primary transaction. Stage data is stored in SQL, not accumulated in process memory. A crash before commit leaves both stage rows and cursor unchanged; a crash after commit resumes after the committed cursor.
+The primary inventory is scanned using deterministic keyset pages:
+- documents ordered by document ID;
+- chunks ordered by chunk ID.
 
-The baseline is intentionally not treated as a point-in-time database snapshot. It is a bounded scan whose concurrent changes are repaired by replaying the complete journal after H.
+Each page's SQL staging writes and source cursor update commit in one primary transaction. Document and chunk scans are independent. The baseline is not claimed to be a point-in-time snapshot: any mutation committed after H is represented in the journal and replayed after the baseline scan.
 
-### 3. Fenced replica baseline and orphan cleanup
+### 2. Fenced replica staging and application
 
-Acquire the existing per-target SQL lease and publish its fencing token to the replica before applying any bootstrap mutation. Hold/renew that lease throughout baseline application, orphan cleanup, journal replay, and verification. If renewal fails, stop before the next mutation batch. Every replica write must use the existing atomic replica-side fencing check.
+The worker acquires the existing per-target SQL lease, publishes the fencing token to the replica, and persists that token in the primary run.
 
-Apply staged baseline documents to the replica in bounded batches. Then keyset-scan the replica inventory and delete replica-only document IDs absent from the staged primary baseline. Persist each cleanup cursor only after the corresponding replica batch commits. Replaying a batch after a crash is safe because upsert/delete are idempotent.
+Document and chunk staging pages are copied to replica-side SQL staging tables. The primary replica-transfer cursor advances only after the target-side page transaction succeeds. If the worker crashes between target commit and primary checkpoint, the same page is safely replayed.
 
-Normal replication workers cannot apply competing outbox work while this bootstrap owns the target lease. Their pending operations remain durable.
+After all staged chunks are present, documents are finalized one at a time. The replica transaction replaces each document and copies its chunks from target staging using SQL, avoiding an unbounded Python list of all chunks for a document.
 
-### 4. Ordered journal replay and expected-state maintenance
+The worker keyset-scans the replica's document inventory and deletes any document absent from the replica's expected staging set. Every target-side staging, finalization, and delete operation checks the fencing token atomically.
 
-Replay immutable journal events with sequence greater than H in ascending sequence order and in bounded batches.
+### 3. Ordered journal replay
 
-For each event:
-1. Apply the event to the replica using the held fencing token.
-2. Only after the replica transaction succeeds, update the primary-side expected staging state and advance the durable journal checkpoint.
+After baseline and orphan cleanup, the worker captures and persists a committed high-watermark T. Only events in (H, T] are replayed.
 
-If the process crashes after replica commit but before the primary checkpoint, the event is replayed. The replica operation and staging update must be idempotent. The checkpoint must never be advanced before the replica confirms the mutation.
+For an upsert:
+1. Begin a fenced target-side document stage and clear its previous staged chunks.
+2. Read journal chunks in bounded keyset pages and stage them on the replica.
+3. Finalize the document from target staging.
+4. Atomically update primary expected staging and the primary replay checkpoint.
 
-The staging tables are updated with the same ordered journal events. Therefore, after replay through high-watermark T, the staged inventory represents the primary corpus as of T even though the baseline scan itself observed different rows at different times. Inserts, updates, and deletes after H are all represented by the journal.
+For a delete, the target document and its staged state are removed under the fence, then the primary expected state and replay checkpoint are updated.
 
-### 5. Verified completion at a journal watermark
+If the process crashes after target commit but before primary checkpoint, the event is replayed. Target operations are idempotent. The primary expected-state update and replay cursor are committed in the same transaction. Journal sequences must be contiguous from the run's starting watermark; a gap is treated as a consistency error, not skipped.
 
-Capture a committed journal high-watermark T after baseline and orphan cleanup. Replay all events through T, updating both replica and expected staging state. Then compare the replica against the staged expected inventory using bounded keyset pages and deterministic document/chunk fingerprints.
+### 4. Verification and completion
 
-The bootstrap is complete only if the verification finds no missing, orphaned, mismatched, or dangling document/chunk state at watermark T. If verification fails, retain the run and its journal history for repair/resume; do not mark it complete.
+At T, the worker:
+1. Compares primary expected document and chunk staging against replica expected staging using bounded keyset pages.
+2. Runs SQL-native anti-join and exact-payload checks on the replica, comparing target staging against live documents/chunks and detecting missing, orphaned, mismatched, and dangling rows.
+3. Completes the run only when both checks are consistent and the replay cursor has reached T.
 
-Primary writes after T are not part of this verified snapshot. Mutations submitted through the existing replication engine also have durable ordinary outbox intents and are delivered after the bootstrap releases the target lease. The system remains asynchronous and at-least-once.
+The completion transaction validates the persisted verification watermark and the current fencing token. Writes committed after T are outside this verified snapshot. Writes submitted through the ordinary replication engine remain in the durable outbox and can be delivered after the bootstrap releases its target lease.
 
-### 6. Journal retention
+## Crash recovery and retention
 
-Do not delete journal rows required by any active bootstrap. Retention must be computed from the oldest active run's starting watermark. Once no active run requires a journal range, old rows may be pruned transactionally. Completed/failed run metadata and cleanup policy must not allow pruning events needed for a resumable run.
-
-## Important implementation constraints
-
-- All SQL statements must be parameterized; SQL dialect differences must be explicit.
-- Bootstrap state, stage rows, journal events, and checkpoints must be durable across process restarts.
-- Use keyset pagination, never OFFSET pagination.
-- Batch limits must be validated and bounded; ordering must be deterministic.
-- A target lease/fencing token must protect baseline upserts, orphan deletes, and journal replay equally.
-- A checkpoint is advanced only after the corresponding target-side transaction is confirmed.
-- The primary journal clock row is a deliberate serialization point. Measure write contention; do not hide this trade-off.
-- Journal payloads must preserve the complete document and chunk state needed for deterministic replay.
-- Run IDs, cursors, watermarks, and target IDs must be validated against the owning primary/target.
-- A failed or expired worker must be resumable by a new lease owner with a higher fencing token.
-- No claim of distributed atomicity: primary journal/checkpoint and replica mutation are separate transactions. At-least-once replay closes the crash window.
+- A crash leaves the run active with durable cursors and staging rows. A later worker can acquire a newer lease/fencing token and resume the same run.
+- A target page may be replayed if the target commit succeeded but the primary cursor did not; target staging operations are idempotent.
+- A journal event may be replayed if target finalization succeeded but the primary journal checkpoint did not.
+- Journal pruning is capped at the minimum replay cursor of active runs. If no run is active, the caller may prune through a requested sequence. Journal child chunk rows are pruned with their header rows.
+- Explicitly failed runs release their target claim and are not automatically resumable. Process interruption does not mark a run failed.
 
 ## Verification plan
 
-Unit tests must cover:
-- concurrent writers receiving commit-ordered, gap-tolerant journal sequence values;
-- insert/update/delete during baseline scan, including IDs inserted behind the current keyset cursor;
-- crash between replica commit and primary checkpoint, followed by idempotent resume;
-- crash during a baseline page and during replica orphan cleanup;
-- lease loss and stale fencing-token rejection during every bootstrap phase;
-- journal retention with multiple active runs and cleanup after completion;
-- final staged-vs-replica verification detecting missing, orphaned, mismatched, and dangling records;
-- bounded page/batch behavior and deterministic cursor progression.
+Unit tests cover journal atomicity, payload preservation, keyset cursors, bootstrap state transitions, replay idempotency, retention, target-side fencing, orphan cleanup, and SQL-native drift detection.
 
-Live integration tests must exercise PostgreSQL 17, MySQL 8.4, and MariaDB 11 with separate connections and concurrent writers. Tests must prove the sequence-ordering and restart invariants on each dialect, not merely test SQL syntax.
+Live integration tests must validate PostgreSQL 17, MySQL 8.4, and MariaDB 11 with separate connections. The end-to-end PostgreSQL-primary/MySQL-replica test injects a primary write during bootstrap and verifies journal replay, orphan cleanup, final convergence, and outbox replay. CI must pass on Python 3.10–3.13, SQL live integration, vector integration, FastEmbed, and license audits before merge.
 
-## Explicit non-goals
+## Explicit non-goals and limits
 
-- Synchronous replication or cross-database transactions.
-- Distributed consensus or automatic primary promotion.
-- Transparent replication of writes that bypass the documented primary mutation/replication contract after bootstrap completion.
-- Unbounded in-memory inventories or OFFSET pagination.
+- No cross-database atomic transaction or consensus.
+- No automatic primary promotion.
+- No guarantee for direct writes that bypass the documented primary mutation API and ordinary replication outbox after the captured watermark T.
+- A single document row's text and metadata must still be materialized as one record; chunk collections are transferred and replayed in bounded pages.
+- The journal clock row serializes sequence allocation and may become a write-throughput bottleneck; this must be benchmarked rather than hidden.
