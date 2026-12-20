@@ -206,6 +206,53 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertEqual(after_rollback[0]["document_id"], committed_id)
             self.assertEqual(after_rollback[0]["sequence"], rollback_start + 1)
 
+            # Fenced batch application is all-or-nothing on each SQL dialect.
+            batch_group = "replication-batch-" + uuid.uuid4().hex
+            self.assertTrue(store.advance_replication_fence(batch_group, 3))
+            first_batch_doc = Document("batch-first-" + uuid.uuid4().hex, "first atomic batch")
+            second_batch_doc = Document("batch-second-" + uuid.uuid4().hex, "second atomic batch")
+            shared_chunk_id = "batch-shared-" + uuid.uuid4().hex
+            invalid_batch = [
+                (first_batch_doc.id, "upsert", {
+                    "document": {"id": first_batch_doc.id, "text": first_batch_doc.text, "metadata": {}},
+                    "chunks": [{"id": shared_chunk_id, "document_id": first_batch_doc.id,
+                                "text": "first", "ordinal": 0, "metadata": {}}],
+                }),
+                (second_batch_doc.id, "upsert", {
+                    "document": {"id": second_batch_doc.id, "text": second_batch_doc.text, "metadata": {}},
+                    "chunks": [{"id": shared_chunk_id, "document_id": second_batch_doc.id,
+                                "text": "duplicate chunk ID forces transaction rollback",
+                                "ordinal": 0, "metadata": {}}],
+                }),
+            ]
+            with self.assertRaises(Exception):
+                store.apply_replication_fenced_batch(batch_group, 3, invalid_batch)
+            self.assertIsNone(store.get_document(first_batch_doc.id))
+            self.assertIsNone(store.get_document(second_batch_doc.id))
+
+            valid_batch = [
+                (first_batch_doc.id, "upsert", {
+                    "document": {"id": first_batch_doc.id, "text": first_batch_doc.text, "metadata": {}},
+                    "chunks": [{"id": shared_chunk_id + "-first", "document_id": first_batch_doc.id,
+                                "text": "first", "ordinal": 0, "metadata": {}}],
+                }),
+                (second_batch_doc.id, "upsert", {
+                    "document": {"id": second_batch_doc.id, "text": second_batch_doc.text, "metadata": {}},
+                    "chunks": [{"id": shared_chunk_id + "-second", "document_id": second_batch_doc.id,
+                                "text": "second", "ordinal": 0, "metadata": {}}],
+                }),
+            ]
+            self.assertTrue(store.apply_replication_fenced_batch(batch_group, 3, valid_batch))
+            self.assertEqual(store.get_document(first_batch_doc.id), first_batch_doc)
+            self.assertEqual(store.get_document(second_batch_doc.id), second_batch_doc)
+            with self.assertRaises(StaleReplicationTokenError):
+                store.apply_replication_fenced_batch(batch_group, 2, [
+                    (first_batch_doc.id, "delete", {}),
+                ])
+            self.assertEqual(store.get_document(first_batch_doc.id), first_batch_doc)
+            store.delete_document(first_batch_doc.id)
+            store.delete_document(second_batch_doc.id)
+
             # Durable bootstrap metadata and staging use native SQL on each dialect.
             bootstrap_run_id = "bootstrap-" + uuid.uuid4().hex
             bootstrap_target = "bootstrap-target-" + uuid.uuid4().hex
