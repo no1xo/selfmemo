@@ -126,8 +126,13 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
         query64 = np.asarray(query, dtype=np.float64)
         started = time.perf_counter()
         scores = (matrix @ query64) / (matrix_norms * np.linalg.norm(query64))
-        candidates = np.argpartition(-scores, neighbors - 1)[:neighbors]
-        ordered = candidates[np.lexsort((chunk_ids[candidates], -scores[candidates]))]
+        partition = np.argpartition(-scores, neighbors - 1)[:neighbors]
+        cutoff_score = float(np.min(scores[partition]))
+        # Include every vector tied at the kth score before deterministic
+        # score-descending/chunk-id-ascending ordering. Sorting only the
+        # partition can otherwise discard the correct tie-break winner.
+        candidates = np.flatnonzero(scores >= cutoff_score)
+        ordered = candidates[np.lexsort((chunk_ids[candidates], -scores[candidates]))][:neighbors]
         returned_ids = [int(value) for value in chunk_ids[ordered]]
         numpy_exact_latencies.append(time.perf_counter() - started)
         numpy_recalls.append(
