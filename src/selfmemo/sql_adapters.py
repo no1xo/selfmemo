@@ -1244,7 +1244,7 @@ class DBAPIStorageProvider:
         self._validate_timeout(lease_seconds)
         with self._transaction() as connection:
             sql = ("SELECT id FROM selfmemo_vector_sync_outbox "
-                   "WHERE (claim_owner IS NULL OR claim_until<=CURRENT_TIMESTAMP)")
+                   "WHERE (claim_owner IS NULL OR claim_until<=clock_timestamp())")
             params: list[Any] = []
             if space is not None:
                 sql += " AND provider=%s AND model=%s AND version=%s AND dimensions=%s"
@@ -1254,7 +1254,7 @@ class DBAPIStorageProvider:
             selected, _ = self._execute(connection, sql, tuple(params))
             claimed_ids = [int(row["id"]) for row in selected]
             if self.dialect == "postgresql":
-                lease_expr = "CURRENT_TIMESTAMP + (%s * INTERVAL '1 second')"
+                lease_expr = "clock_timestamp() + (%s * INTERVAL '1 second')"
                 lease_value: Any = float(lease_seconds)
             else:
                 lease_expr = "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s MICROSECOND)"
@@ -1271,7 +1271,7 @@ class DBAPIStorageProvider:
                 "SELECT id, document_id, provider, model, version, dimensions, operation, "
                 "payload_json, revision, attempts, last_error, claim_token "
                 f"FROM selfmemo_vector_sync_outbox WHERE id IN ({placeholders}) AND claim_owner=%s "
-                "AND claim_until>CURRENT_TIMESTAMP ORDER BY updated_at, id",
+                "AND claim_until>clock_timestamp() ORDER BY updated_at, id",
                 (*claimed_ids, worker_id))
             return [{
                 "id": int(row["id"]), "document_id": row["document_id"],
@@ -1289,7 +1289,7 @@ class DBAPIStorageProvider:
             raise ValueError("worker_id must be a non-empty string")
         self._validate_timeout(lease_seconds)
         if self.dialect == "postgresql":
-            lease_expr = "CURRENT_TIMESTAMP + (%s * INTERVAL '1 second')"
+            lease_expr = "clock_timestamp() + (%s * INTERVAL '1 second')"
             lease_value: Any = float(lease_seconds)
         else:
             lease_expr = "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s MICROSECOND)"
@@ -1298,7 +1298,7 @@ class DBAPIStorageProvider:
             _, count = self._execute(connection,
                 "UPDATE selfmemo_vector_sync_outbox SET claim_until=" + lease_expr +
                 " WHERE id=%s AND revision=%s AND claim_owner=%s AND claim_token=%s "
-                "AND claim_until>CURRENT_TIMESTAMP",
+                "AND claim_until>clock_timestamp()",
                 (lease_value, item_id, revision, worker_id, fencing_token))
             return count == 1
 
@@ -1308,7 +1308,7 @@ class DBAPIStorageProvider:
         with self._transaction() as connection:
             _, count = self._execute(connection,
                 "DELETE FROM selfmemo_vector_sync_outbox WHERE id=%s AND revision=%s "
-                "AND claim_owner=%s AND claim_token=%s AND claim_until>CURRENT_TIMESTAMP",
+                "AND claim_owner=%s AND claim_token=%s AND claim_until>clock_timestamp()",
                 (item_id, revision, worker_id, fencing_token))
             return count == 1
 
@@ -1321,7 +1321,7 @@ class DBAPIStorageProvider:
                 "UPDATE selfmemo_vector_sync_outbox SET attempts=attempts+1, last_error=%s, "
                 "updated_at=CURRENT_TIMESTAMP, claim_owner=NULL, claim_until=NULL "
                 "WHERE id=%s AND revision=%s AND claim_owner=%s AND claim_token=%s "
-                "AND claim_until>CURRENT_TIMESTAMP",
+                "AND claim_until>clock_timestamp()",
                 (str(error), item_id, revision, worker_id, fencing_token))
             return count == 1
 
