@@ -261,6 +261,7 @@ class SQLAdapterTests(unittest.TestCase):
         run = self.store.create_replication_bootstrap_run("run-1", "replica-1")
         self.assertEqual(run["start_sequence"], 1)
         self.assertEqual(run["journal_cursor"], 1)
+        self.assertTrue(self.store.record_bootstrap_fencing_token("run-1", 7))
         with self.assertRaisesRegex(RuntimeError, "already active"):
             self.store.create_replication_bootstrap_run("run-2", "replica-1")
         self.assertIsNone(self.store.get_replication_bootstrap_run("run-2"))
@@ -271,7 +272,8 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertEqual(self.store.list_bootstrap_documents_page("run-1"), [base])
         self.assertEqual(self.store.list_bootstrap_chunks_page("run-1"), [base_chunk])
         with self.assertRaises(ValueError):
-            self.store.finish_replication_bootstrap_run("run-1", 0, consistent=True)
+            self.store.finish_replication_bootstrap_run(
+                "run-1", 0, consistent=True, fencing_token=7)
         with self.assertRaisesRegex(RuntimeError, "already complete"):
             self.store.stage_bootstrap_document_page(
                 "run-1", [base], "bootstrap-base", complete=True)
@@ -312,7 +314,7 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(self.store.transition_replication_bootstrap_phase(
             "run-1", "journal-replay", "verify"))
         self.assertTrue(self.store.finish_replication_bootstrap_run(
-            "run-1", 2, consistent=True))
+            "run-1", 2, consistent=True, fencing_token=7))
         self.assertEqual(self.store.get_replication_bootstrap_run("run-1")["status"], "complete")
         with self.assertRaisesRegex(RuntimeError, "inactive"):
             self.store.stage_bootstrap_document_page(
@@ -392,14 +394,17 @@ class SQLAdapterTests(unittest.TestCase):
 
     def test_bootstrap_journal_checkpoint_rejects_gaps_and_invalid_completion(self):
         run = self.store.create_replication_bootstrap_run("run-gap", "replica-gap")
+        self.assertTrue(self.store.record_bootstrap_fencing_token("run-gap", 1))
         event = {"sequence": run["start_sequence"] + 2, "document_id": "gap-doc",
                  "operation": "delete", "payload": {}}
         with self.assertRaisesRegex(ValueError, "not contiguous"):
             self.store.apply_bootstrap_journal_event("run-gap", event)
         with self.assertRaisesRegex(ValueError, "inconsistent"):
-            self.store.finish_replication_bootstrap_run("run-gap", 0, consistent=False)
+            self.store.finish_replication_bootstrap_run(
+                "run-gap", 0, consistent=False, fencing_token=1)
         with self.assertRaisesRegex(RuntimeError, "staging is incomplete"):
-            self.store.finish_replication_bootstrap_run("run-gap", 0, consistent=True)
+            self.store.finish_replication_bootstrap_run(
+                "run-gap", 0, consistent=True, fencing_token=1)
 
     def test_delete_tombstone_and_active_embedding_space(self):
         space = EmbeddingSpace("test", "model", "v2", 3)
