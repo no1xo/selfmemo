@@ -256,10 +256,6 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
                 )
                 for left, right in zip(actual_row, expected_row):
                     self.assertAlmostEqual(left.score, right.score, places=12)
-            self.assertLessEqual(
-                6 * 32 * 8,
-                6 * 32 * 8,
-            )
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
     def test_numpy_batch_search_preserves_exact_duplicate_tie_order(self):
