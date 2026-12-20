@@ -106,11 +106,19 @@ class SQLAdapterTests(unittest.TestCase):
 
     def test_keyset_pages_use_database_bytewise_order_not_python_collation(self):
         for document_id in ("a", "B", "c"):
-            self.store.upsert_document(Document(document_id, document_id), [])
+            self.store.upsert_document(
+                Document(document_id, document_id),
+                [Chunk(document_id + "-chunk", document_id, document_id, 0)],
+            )
         first = self.store.list_documents_page(limit=2)
         second = self.store.list_documents_page(after_document_id=first[-1].id, limit=2)
         self.assertEqual([item.id for item in first], ["B", "a"])
         self.assertEqual([item.id for item in second], ["c"])
+        first_chunks = self.store.list_document_chunks_page(limit=2)
+        second_chunks = self.store.list_document_chunks_page(
+            after_chunk_id=first_chunks[-1].id, limit=2)
+        self.assertEqual([item.id for item in first_chunks], ["B-chunk", "a-chunk"])
+        self.assertEqual([item.id for item in second_chunks], ["c-chunk"])
         run = self.store.create_replication_bootstrap_run("binary-run", "binary-target")
         self.store.stage_bootstrap_document_page(
             "binary-run", first, first[-1].id, complete=False)
