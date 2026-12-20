@@ -7,6 +7,7 @@ import math
 from contextlib import contextmanager
 from threading import RLock
 from typing import Any, Iterator, Sequence
+from uuid import uuid4
 
 from .models import Chunk, Document, EmbeddingSpace, SearchResult
 from .sql_pool import DBAPIConnectionPool
@@ -1261,6 +1262,9 @@ class DBAPIStorageProvider:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
         self._validate_timeout(lease_seconds)
+        # Distinguish claim batches from a stable worker identity. This prevents
+        # repeated claims by one worker from returning its earlier active rows.
+        claim_owner = f"{worker_id[:220]}:{uuid4().hex}"
         database_now = "clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)"
         with self._transaction() as connection:
             sql = ("SELECT id FROM selfmemo_vector_sync_outbox "
@@ -1283,7 +1287,7 @@ class DBAPIStorageProvider:
                 self._execute(connection,
                     "UPDATE selfmemo_vector_sync_outbox SET claim_owner=%s, "
                     f"claim_until={lease_expr}, claim_token=claim_token+1 WHERE id=%s",
-                    (worker_id, lease_value, item_id))
+                    (claim_owner, lease_value, item_id))
             if not claimed_ids:
                 return []
             placeholders = ",".join(["%s"] * len(claimed_ids))
@@ -1292,13 +1296,14 @@ class DBAPIStorageProvider:
                 "payload_json, revision, attempts, last_error, claim_token "
                 f"FROM selfmemo_vector_sync_outbox WHERE id IN ({placeholders}) AND claim_owner=%s "
                 + "AND claim_until>" + database_now + " ORDER BY updated_at, id",
-                (*claimed_ids, worker_id))
+                (*claimed_ids, claim_owner))
             return [{
                 "id": int(row["id"]), "document_id": row["document_id"],
                 "space": EmbeddingSpace(row["provider"], row["model"], row["version"], int(row["dimensions"])),
                 "operation": row["operation"], "payload": json.loads(row["payload_json"]),
                 "revision": int(row["revision"]), "attempts": int(row["attempts"]),
                 "last_error": row["last_error"], "claim_token": int(row["claim_token"]),
+                "claim_owner": claim_owner,
             } for row in rows]
 
     def renew_vector_sync_claim(
