@@ -1,3 +1,4 @@
+import threading
 import unittest
 
 from selfmemo import (
@@ -38,6 +39,26 @@ class RemoteStyleVectorStore:
 
     def close(self):
         self.backend.close()
+
+
+class BarrierEmbedding:
+    space = EmbeddingSpace("test", "barrier", "1", 2)
+
+    def __init__(self, barrier):
+        self.barrier = barrier
+
+    def embed(self, texts):
+        self.barrier.wait(timeout=3)
+        return [(1.0, 0.0) for _ in texts]
+
+
+class BarrierLexicalStore:
+    def __init__(self, barrier):
+        self.barrier = barrier
+
+    def search(self, query, *, limit=5):
+        self.barrier.wait(timeout=3)
+        return [SearchResult("lexical", "lexical-chunk", "lexical evidence", 1.0)]
 
 
 class HybridRetrievalTests(unittest.TestCase):
@@ -130,6 +151,22 @@ class HybridRetrievalTests(unittest.TestCase):
         lexical_only = RAGEngine(self.store)
         with self.assertRaisesRegex(RuntimeError, "requires"):
             lexical_only.search_hybrid("query")
+
+    def test_parallel_hybrid_runs_lexical_and_embedding_branches_concurrently(self):
+        barrier = threading.Barrier(2)
+        lexical = BarrierLexicalStore(barrier)
+        embedding = BarrierEmbedding(barrier)
+        vectors = SQLiteVectorStore()
+        try:
+            rag = RAGEngine(lexical, embedding_provider=embedding, vector_store=vectors)
+            results = rag.search_hybrid("query", parallel=True)
+            self.assertEqual([item.document_id for item in results], ["lexical"])
+        finally:
+            vectors.close()
+
+    def test_parallel_option_requires_boolean(self):
+        with self.assertRaisesRegex(TypeError, "parallel"):
+            self.rag.search_hybrid("database", parallel=1)
 
 
 if __name__ == "__main__":
