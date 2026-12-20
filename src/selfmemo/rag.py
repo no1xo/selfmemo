@@ -154,9 +154,12 @@ class RAGEngine:
         renew = getattr(self.store, "renew_vector_sync_claim", None)
         complete_claimed = getattr(self.store, "complete_claimed_vector_sync", None)
         fail_claimed = getattr(self.store, "fail_claimed_vector_sync", None)
+        release_claimed = getattr(self.store, "release_claimed_vector_sync", None)
         if not all(callable(method) for method in (pending, complete, fail)):
             raise RuntimeError("the configured document store does not provide a durable outbox")
-        claimed = all(callable(method) for method in (claim, renew, complete_claimed, fail_claimed))
+        claimed = all(callable(method) for method in (
+            claim, renew, complete_claimed, fail_claimed, release_claimed
+        ))
         worker_id = uuid4().hex if claimed else None
         items = (claim(worker_id=worker_id, limit=limit, lease_seconds=lease_seconds, space=space)
                  if claimed else pending(limit=limit, space=space))
@@ -165,14 +168,23 @@ class RAGEngine:
         def renew_batch(batch: list[dict[str, object]]) -> bool:
             if not claimed:
                 return True
-            valid = True
+            renewed: list[dict[str, object]] = []
             for item in batch:
-                if not renew(
+                if renew(
                     item["id"], item["revision"], worker_id=worker_id,
                     fencing_token=item["claim_token"], lease_seconds=lease_seconds,
                 ):
-                    valid = False
-            return valid
+                    renewed.append(item)
+            if len(renewed) != len(batch):
+                # Do not strand still-owned members of a batch until lease expiry
+                # just because one member was reclaimed by another worker.
+                for item in renewed:
+                    release_claimed(
+                        item["id"], item["revision"], worker_id=worker_id,
+                        fencing_token=item["claim_token"],
+                    )
+                return False
+            return True
 
         def acknowledge(item: dict[str, object]) -> None:
             if claimed:
