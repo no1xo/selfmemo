@@ -21,7 +21,14 @@ class EmbeddingProvider(Protocol):
     def embed(self, texts: Sequence[str]) -> Sequence[Sequence[float]]: ...
 
 class VectorStore(Protocol):
-    """Persists and searches vectors without depending on an embedding SDK."""
+    """Persist and search vectors without an embedding-SDK dependency.
+
+    Search methods return at most ``limit`` backend-selected candidates. The
+    adapter may deterministically order candidates it receives, but callers
+    must not assume deterministic membership among equal-score candidates at
+    the backend top-k cutoff unless that adapter explicitly documents an
+    exact tie-selection guarantee.
+    """
     def upsert_vectors(self, records: Sequence[VectorRecord]) -> None: ...
     def search_vectors(self, query_vector: Sequence[float], *, space: EmbeddingSpace,
                        limit: int = 5) -> list[SearchResult]: ...
