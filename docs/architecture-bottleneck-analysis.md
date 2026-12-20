@@ -43,7 +43,7 @@ their adapter's batch and retry behavior under the target workload.
 
 ## Phase 1.29 change
 
-SQLite outbox reconciliation now claims rows atomically using a database-clock
+SQLite and SQL-adapter outbox reconciliation now claim rows atomically using a database-clock
 lease. Each claim increments a durable per-row fencing token. A competing worker
 cannot claim an unexpired row; after expiry, a new worker receives a higher
 token. Claim renewal, failure accounting, and acknowledgement all compare the
@@ -61,11 +61,15 @@ Strict remote stale-writer exclusion requires backend-specific conditional-write
 support or a versioned-vector activation protocol and is not claimed here.
 
 SQLite claims coordinate processes sharing one SQLite database file on a
-filesystem with working SQLite locking. They are not a distributed lease
-service for arbitrary network filesystems. Lease duration must exceed expected
-embedding and vector-store operation latency; workers renew immediately before
-remote side effects. If an operation outlives the lease, its acknowledgement is
-rejected and the row becomes eligible for another worker.
+filesystem with working SQLite locking. PostgreSQL, MySQL, and MariaDB claims
+use transactional row locks and database server time. SQL claims currently use
+blocking row locks rather than SKIP LOCKED for compatibility across supported
+server versions, so claim acquisition can serialize under high worker counts.
+SQLite claims are not a distributed lease service for arbitrary network
+filesystems. Lease duration must exceed expected embedding and vector-store
+operation latency; workers renew immediately before remote side effects. If an
+operation outlives the lease, its acknowledgement is rejected and the row
+becomes eligible for another worker.
 
 ## Measurement priorities
 
