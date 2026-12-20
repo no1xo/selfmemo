@@ -104,3 +104,40 @@ becomes eligible for another worker.
   calibrated scoring model is evaluated against relevance judgments.
 - Require paired benchmark runs and correctness tests before changing defaults.
 - Do not infer production capacity from shared GitHub runner measurements.
+
+
+## Phase 1.30 measurement harness
+
+`benchmarks/vector_outbox_drain.py` measures the real SQLite outbox claim and
+`RAGEngine.reconcile_pending` orchestration path with deterministic synthetic
+embedding and vector adapters. It varies document count, chunks per document,
+batch size, chunk payload size, and injected adapter latency. Reports include
+documents/sec, vectors/sec, embedding/upsert call counts, reconciliation
+outcomes, and Python-traced peak allocation. Corpus/outbox population is
+outside the timed interval.
+
+The benchmark deliberately does not claim to represent a specific remote
+vector database or model runtime. `tracemalloc` excludes native allocations
+and process RSS. The CI matrix compares batch sizes 1, 4, 16, and 64 with a
+fixed synthetic corpus. These results characterize orchestration overhead and
+batch call reduction; real provider/backend measurements remain necessary
+before changing production defaults.
+
+
+### Bounded reconciliation page follow-up
+
+The initial benchmark confirmed that claim payload memory scales with the number
+of rows claimed at once. `RAGEngine.reconcile_pending` now claims and processes
+pages controlled by `claim_page_size` (default 32), while `batch_size` controls vector upsert grouping and `limit` remains the maximum
+number of intents attempted in one invocation. Successful pages are completed
+before the next page is claimed, reducing simultaneously resident outbox
+payloads from O(limit) documents to O(claim_page_size + batch_size) documents. The effective page size is rounded up to a multiple of the vector batch size to avoid extra partial batches.
+
+A page that records a failed operation or superseded acknowledgement is fully
+processed, then the invocation stops. This is intentional: failed intents may
+become immediately eligible again, so fetching another page in the same call
+could reclaim and retry the same poison item repeatedly. A later invocation
+performs the retry. Deletes remain ordering barriers within each claimed page.
+The memory bound is document-count based, not chunk/byte based; one unusually
+large document remains indivisible to preserve vector-store replacement
+semantics.

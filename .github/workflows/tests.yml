@@ -337,3 +337,49 @@ jobs:
           SELFMEMO_WEAVIATE_URL: http://127.0.0.1:8080
           SELFMEMO_WEAVIATE_GRPC_PORT: "50051"
         run: python -m unittest discover -s tests -p 'test_weaviate_vector_store.py' -v
+
+
+  vector-outbox-drain-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Run synthetic outbox drain matrix
+        run: |
+          mkdir -p benchmark-results
+          for batch_size in 1 4 16 64; do
+            python benchmarks/vector_outbox_drain.py --documents 256 --chunks-per-document 4 --batch-size "$batch_size" --chunk-bytes 512 > "benchmark-results/batch-$batch_size.json"
+          done
+      - name: Validate vector outbox benchmark reports
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          for batch_size in (1, 4, 16, 64):
+              report = json.loads((Path("benchmark-results") / f"batch-{batch_size}.json").read_text())
+              config = report["configuration"]
+              result = report["result"]
+              assert config["documents"] == 256
+              assert config["chunks_per_document"] == 4
+              assert config["batch_size_documents"] == batch_size
+              assert config["claim_page_size_documents"] == 32
+              assert result["attempted"] == result["succeeded"] == 256
+              assert result["failed"] == result["superseded"] == 0
+              assert result["vectors_embedded"] == result["vectors_upserted"] == 1024
+              assert result["embedding_calls"] == result["vector_upsert_calls"] == (256 + batch_size - 1) // batch_size
+              assert result["python_peak_allocated_bytes"] > 0
+              assert result["elapsed_seconds"] > 0
+              print(f"Validated batch_size={batch_size}: {result['vectors_per_second']} vectors/sec")
+          PY
+      - name: Upload vector outbox benchmark reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: vector-outbox-drain-benchmark-reports
+          path: benchmark-results/*.json
+          if-no-files-found: error
+          retention-days: 14

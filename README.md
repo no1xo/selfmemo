@@ -932,3 +932,24 @@ remains subject to asynchronous at-least-once delivery, worker leases, and
 replica-side fencing. No cross-database transaction or automatic promotion is
 introduced.
 
+
+
+### Vector outbox drain benchmark
+
+The synthetic, dependency-free benchmark exercises the real SQLite outbox and
+`RAGEngine.reconcile_pending` path while using deterministic embedding and
+vector-store adapters:
+
+```bash
+python benchmarks/vector_outbox_drain.py --documents 1000 --chunks-per-document 4 --batch-size 16 --chunk-bytes 512
+```
+
+Vary `--batch-size`, `--claim-page-size`, `--chunks-per-document`, `--chunk-bytes`,
+`--embedding-delay-ms`, and `--vector-delay-ms` to isolate orchestration,
+payload-density, and adapter-latency effects. The JSON report includes document
+and vector throughput, embedding/upsert call counts, reconciliation outcomes,
+and Python-traced peak allocation. Outbox population is excluded from the
+measured interval. The reconciler claims and processes bounded pages controlled by `claim_page_size` (default 32), independently of vector upsert `batch_size`, rather than loading the entire `limit` into memory. The effective page size is rounded up to a multiple of `batch_size` to avoid avoidable partial upsert batches. If a page records a failure or superseded acknowledgement, the invocation stops after finishing that page; a later invocation retries the remaining intents without immediately reclaiming the failed page. A single document's chunks remain indivisible. The benchmark is synthetic: it does not predict performance
+of a specific embedding model or remote vector database, and tracemalloc does
+not include native allocations or total process RSS. Each document remains an
+atomic vector-store upsert.

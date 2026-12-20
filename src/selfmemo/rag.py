@@ -129,24 +129,43 @@ class RAGEngine:
 
     def reconcile_pending(
         self, *, limit: int = 100, space: EmbeddingSpace | None = None,
-        batch_size: int = 1, lease_seconds: float = 300.0,
+        batch_size: int = 1, claim_page_size: int = 32,
+        lease_seconds: float = 300.0,
     ) -> dict[str, int]:
-        """Replay durable vector intents; optionally batch adjacent upserts.
+        """Replay durable vector intents in bounded, ordered claim pages.
 
-        batch_size bounds the number of outbox documents embedded and sent
-        to the vector adapter in one upsert call. Deletes are ordering barriers:
-        an upsert batch is flushed before each delete, and upserts after that
-        delete are never moved ahead of it. A batch failure leaves every member
-        pending for at-least-once retry. Stores with claim support use a
-        database-clock lease and monotonically increasing fencing token;
-        acknowledgements from expired/replaced workers are rejected. A lease
-        cannot fence late side effects inside vector backends without
-        conditional-write support, so delivery remains at-least-once.
+        claim_page_size bounds the number of outbox documents loaded at once;
+        batch_size bounds the number of adjacent upserts embedded and sent in
+        one vector call. The effective page size is rounded up to a multiple
+        of batch_size so page boundaries do not create avoidable partial batches.
+        Deletes are ordering barriers: an upsert page is flushed before each
+        delete, and later upserts never overtake it. A page failure leaves its
+        affected intents pending and stops this invocation from reclaiming them
+        again; a later reconciliation call retries them. Stores with claim
+        support use database-clock leases and monotonically increasing fencing
+        tokens. A lease cannot fence late side effects inside vector backends
+        without conditional-write support, so delivery remains at-least-once.
+
+        The page bound is document-count based. A single document with a very
+        large chunk payload remains indivisible because vector adapters replace
+        all vectors for a document atomically.
         """
         if self.embedding_provider is None or self.vector_store is None:
             raise RuntimeError("reconciliation requires an embedding provider and vector store")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
         if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
             raise ValueError("batch_size must be a positive integer")
+        if (isinstance(claim_page_size, bool) or not isinstance(claim_page_size, int)
+                or claim_page_size <= 0):
+            raise ValueError("claim_page_size must be a positive integer")
+        try:
+            lease_duration = float(lease_seconds)
+        except (OverflowError, TypeError, ValueError):
+            lease_duration = math.inf
+        if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float))
+                or not math.isfinite(lease_duration) or lease_duration <= 0):
+            raise ValueError("lease_seconds must be a positive finite number")
         pending = getattr(self.store, "pending_vector_sync", None)
         complete = getattr(self.store, "complete_vector_sync", None)
         fail = getattr(self.store, "fail_vector_sync", None)
@@ -164,9 +183,7 @@ class RAGEngine:
                 "the configured document store provides an incomplete vector outbox claim contract"
             )
         worker_id = uuid4().hex if claimed else None
-        items = (claim(worker_id=worker_id, limit=limit, lease_seconds=lease_seconds, space=space)
-                 if claimed else pending(limit=limit, space=space))
-        report = {"attempted": len(items), "succeeded": 0, "failed": 0, "superseded": 0}
+        report = {"attempted": 0, "succeeded": 0, "failed": 0, "superseded": 0}
 
         def renew_batch(batch: list[dict[str, object]]) -> bool:
             if not claimed:
@@ -175,7 +192,7 @@ class RAGEngine:
             for item in batch:
                 if renew(
                     item["id"], item["revision"], worker_id=item["claim_owner"],
-                    fencing_token=item["claim_token"], lease_seconds=lease_seconds,
+                    fencing_token=item["claim_token"], lease_seconds=lease_duration,
                 ):
                     renewed.append(item)
             if len(renewed) != len(batch):
@@ -242,45 +259,73 @@ class RAGEngine:
                 for item in batch:
                     acknowledge(item)
 
-        batch: list[dict[str, object]] = []
-        for item in items:
-            if item["operation"] == "upsert":
-                if item["space"] != self.embedding_provider.space:
-                    if batch:
+        def process_page(items: list[dict[str, object]]) -> None:
+            batch: list[dict[str, object]] = []
+            for item in items:
+                if item["operation"] == "upsert":
+                    if item["space"] != self.embedding_provider.space:
+                        if batch:
+                            apply_upsert_batch(batch)
+                            batch = []
+                        fail_items([item], ValueError(
+                            "outbox embedding space does not match configured provider"
+                        ))
+                        continue
+                    batch.append(item)
+                    if len(batch) >= batch_size:
                         apply_upsert_batch(batch)
                         batch = []
-                    fail_items([item], ValueError(
-                        "outbox embedding space does not match configured provider"
-                    ))
                     continue
-                batch.append(item)
-                if len(batch) >= batch_size:
+
+                # A delete (or unknown operation) is an ordering barrier. Never
+                # let an upsert after it overtake this operation.
+                if batch:
                     apply_upsert_batch(batch)
                     batch = []
-                continue
+                try:
+                    if item["space"] != self.embedding_provider.space:
+                        raise ValueError("outbox embedding space does not match configured provider")
+                    if not renew_batch([item]):
+                        report["superseded"] += 1
+                        continue
+                    if item["operation"] == "delete":
+                        self.vector_store.delete_document(item["document_id"], space=item["space"])
+                    else:
+                        raise ValueError(f"unsupported outbox operation: {item['operation']}")
+                except Exception as exc:
+                    fail_items([item], exc)
+                else:
+                    acknowledge(item)
 
-            # A delete (or unknown operation) is an ordering barrier. Never let
-            # an upsert after it overtake this operation.
             if batch:
                 apply_upsert_batch(batch)
-                batch = []
-            try:
-                if item["space"] != self.embedding_provider.space:
-                    raise ValueError("outbox embedding space does not match configured provider")
-                if not renew_batch([item]):
-                    report["superseded"] += 1
-                    continue
-                if item["operation"] == "delete":
-                    self.vector_store.delete_document(item["document_id"], space=item["space"])
-                else:
-                    raise ValueError(f"unsupported outbox operation: {item['operation']}")
-            except Exception as exc:
-                fail_items([item], exc)
-            else:
-                acknowledge(item)
 
-        if batch:
-            apply_upsert_batch(batch)
+        page_size = max(
+            batch_size,
+            ((claim_page_size + batch_size - 1) // batch_size) * batch_size,
+        )
+        remaining = limit
+        while remaining:
+            page_limit = min(page_size, remaining)
+            items = (
+                claim(worker_id=worker_id, limit=page_limit,
+                      lease_seconds=lease_duration, space=space)
+                if claimed else pending(limit=page_limit, space=space)
+            )
+            if not items:
+                break
+            report["attempted"] += len(items)
+            failed_before = report["failed"]
+            superseded_before = report["superseded"]
+            process_page(items)
+            page_count = len(items)
+            del items
+            remaining -= page_count
+            # Failed/superseded rows may become eligible again immediately.
+            # Stop after this page rather than retrying the same intent in a
+            # tight loop; the next scheduled invocation owns the retry.
+            if report["failed"] > failed_before or report["superseded"] > superseded_before:
+                break
         return report
 
     def migrate_embedding_space(self, target_provider: EmbeddingProvider, *,

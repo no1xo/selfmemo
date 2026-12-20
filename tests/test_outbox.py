@@ -357,8 +357,55 @@ class OutboxTests(unittest.TestCase):
             self.rag.reconcile_pending(batch_size=0)
         with self.assertRaisesRegex(ValueError, "batch_size"):
             self.rag.reconcile_pending(batch_size=True)
+        with self.assertRaisesRegex(ValueError, "claim_page_size"):
+            self.rag.reconcile_pending(claim_page_size=0)
+        with self.assertRaisesRegex(ValueError, "claim_page_size"):
+            self.rag.reconcile_pending(claim_page_size=True)
         with self.assertRaisesRegex(ValueError, "lease_seconds"):
             self.rag.reconcile_pending(lease_seconds=0)
+
+
+    def test_reconciliation_claims_and_processes_bounded_pages(self):
+        for index in range(5):
+            self.embedding.failures = 1
+            self.rag.add_document(Document(f"paged-{index}", f"pending document {index}"))
+        original_claim = self.store.claim_vector_sync
+        page_limits = []
+
+        def recording_claim(**kwargs):
+            page_limits.append(kwargs["limit"])
+            return original_claim(**kwargs)
+
+        self.store.claim_vector_sync = recording_claim
+        result = self.rag.reconcile_pending(limit=5, batch_size=2, claim_page_size=2)
+
+        self.assertEqual(page_limits, [2, 2, 1])
+        self.assertEqual(result, {
+            "attempted": 5, "succeeded": 5, "failed": 0, "superseded": 0
+        })
+        self.assertEqual(self.store.vector_sync_status()["pending"], 0)
+
+    def test_failed_page_stops_before_reclaiming_same_failed_intents(self):
+        for index in range(5):
+            self.embedding.failures = 1
+            self.rag.add_document(Document(f"paged-failure-{index}", f"pending document {index}"))
+        original_claim = self.store.claim_vector_sync
+        page_limits = []
+
+        def recording_claim(**kwargs):
+            page_limits.append(kwargs["limit"])
+            return original_claim(**kwargs)
+
+        self.store.claim_vector_sync = recording_claim
+        self.rag.vector_store = RecordingVectorStore(self.vectors, fail_upsert=True)
+
+        result = self.rag.reconcile_pending(limit=5, batch_size=2, claim_page_size=2)
+
+        self.assertEqual(page_limits, [2])
+        self.assertEqual(result, {
+            "attempted": 2, "succeeded": 0, "failed": 2, "superseded": 0
+        })
+        self.assertEqual(self.store.vector_sync_status()["pending"], 5)
 
 
 if __name__ == "__main__":
