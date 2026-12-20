@@ -163,3 +163,24 @@ application-side pool saturation; low pool wait with slow statements points
 elsewhere (database execution, lock contention, network, or provider latency).
 Do not raise max_size solely to reduce wait counters: correlate with database
 connection limits, active sessions, CPU, lock waits, and query latency first.
+
+
+## Phase 1.32 — SQL pool contention benchmark
+
+`benchmarks/sql_pool_contention.py` exercises the production
+`DBAPIConnectionPool` implementation using synthetic DB-API connection
+objects. It varies worker concurrency and pool size, injects a controlled
+connection-factory delay and lease hold, and reports successful requests,
+timeouts, throughput, end-to-end request latency percentiles, connection
+creation count, and the Phase 1.31 acquisition-wait counters.
+
+The CI matrix uses 16 workers, a fixed 320 lease attempts per run, and pool
+sizes 1, 2, 4, and 8. The report validates that the pool never exceeds its
+configured connection bound, all leases are returned, no acquisition times
+out, and contended configurations record capacity wait.
+
+This is a pool-mechanics benchmark, not a database benchmark: synthetic
+connections execute no SQL. It cannot identify an optimal production pool
+size or predict PostgreSQL/MySQL/MariaDB throughput. Production sizing must
+use the same workload against the target database while collecting database
+connection counts, query latency, lock waits, CPU, and pool wait telemetry.
