@@ -142,6 +142,33 @@ class SQLAdapterTests(unittest.TestCase):
             ["B", "a", "c"],
         )
 
+    def test_existing_sql_outbox_schema_is_upgraded_for_claims(self):
+        connection = SQLiteDBAPIConnection()
+        connection.connection.execute("""
+            CREATE TABLE selfmemo_vector_sync_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sync_key CHAR(64) NOT NULL UNIQUE,
+                document_id VARCHAR(255) NOT NULL, provider VARCHAR(255) NOT NULL,
+                model VARCHAR(255) NOT NULL, version VARCHAR(255) NOT NULL,
+                dimensions INTEGER NOT NULL, operation VARCHAR(16) NOT NULL,
+                payload_json TEXT NOT NULL, revision BIGINT NOT NULL DEFAULT 1,
+                attempts BIGINT NOT NULL DEFAULT 0, last_error TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.commit()
+        upgraded = PostgreSQLStore(connection, enable_native_fts=False)
+        try:
+            columns = {row[1] for row in connection.connection.execute(
+                "PRAGMA table_info(selfmemo_vector_sync_outbox)")}
+            self.assertTrue({"claim_owner", "claim_until", "claim_token"}.issubset(columns))
+            indexes = {row[1] for row in connection.connection.execute(
+                "PRAGMA index_list(selfmemo_vector_sync_outbox)")}
+            self.assertIn("idx_selfmemo_vector_sync_claim", indexes)
+        finally:
+            upgraded.close()
+
     def test_sql_vector_outbox_claims_are_fenced(self):
         document = Document("sql-claim-doc", "durable SQL vector intent")
         chunks = [Chunk("sql-claim-chunk", document.id, document.text, 0)]
