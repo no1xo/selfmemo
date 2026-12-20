@@ -17,8 +17,11 @@ from selfmemo import EmbeddingSpace, SQLiteVectorStore, VectorRecord
 
 
 def parse_int_list(raw: str, *, name: str, minimum: int, maximum: int) -> tuple[int, ...]:
+    parts = raw.split(",")
+    if not parts or any(not part.strip() for part in parts):
+        raise ValueError(f"{name} must be comma-separated integers without empty entries")
     try:
-        values = [int(part.strip()) for part in raw.split(",") if part.strip()]
+        values = [int(part.strip()) for part in parts]
     except ValueError as exc:
         raise ValueError(f"{name} must be comma-separated integers") from exc
     if not values or any(value < minimum or value > maximum for value in values):
@@ -103,6 +106,9 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
         dtype=np.int64,
     )
     numpy_build_seconds = time.perf_counter() - matrix_started
+    # Warm up BLAS dispatch and any one-time native initialization outside
+    # the measured query sample.
+    matrix @ np.asarray(queries[0], dtype=np.float64)
     numpy_exact_latencies = []
     numpy_recalls = []
     for query_index, query in enumerate(queries):
@@ -219,6 +225,11 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError("k must be an integer from 1 to 1000")
     if any(args.k > count for count in vector_counts):
         raise ValueError("k cannot exceed any vector_count")
+    max_vectors = max(vector_counts)
+    if max_vectors * args.dimensions > 10_000_000:
+        raise ValueError("largest vector_count * dimensions workload exceeds the 10,000,000-value safety limit")
+    if args.queries * args.dimensions > 4_000_000:
+        raise ValueError("queries * dimensions workload exceeds the 4,000,000-value safety limit")
     if isinstance(args.seed, bool) or not isinstance(args.seed, int) or args.seed < 0:
         raise ValueError("seed must be a non-negative integer")
     return {
