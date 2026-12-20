@@ -192,6 +192,44 @@ jobs:
           path: benchmark-results/sqlite-numpy-batch-block-sweep.json
           if-no-files-found: error
           retention-days: 14
+      - name: Benchmark exact NumPy batch top-k vectorization
+        run: |
+          mkdir -p benchmark-results
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python benchmarks/numpy_batch_topk_vectorization.py --counts 1000 --dimensions 384 --queries 8 --repeats 5 --k 10 > benchmark-results/numpy-batch-topk-vectorization.json
+          else
+            python benchmarks/numpy_batch_topk_vectorization.py --counts 1000,5000,10000 --dimensions 384 --queries 32 --repeats 7 --k 10 > benchmark-results/numpy-batch-topk-vectorization.json
+          fi
+          cat benchmark-results/numpy-batch-topk-vectorization.json
+      - name: Validate exact NumPy batch top-k vectorization
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/numpy-batch-topk-vectorization.json").read_text())
+          assert report["benchmark"] == "numpy-batch-topk-vectorization"
+          assert report["synthetic"] is True
+          assert report["adversarial_validation"] == {
+              "duplicate_vector_cutoff_ties": True,
+              "near_tie_scores": True,
+          }
+          expected = [1000] if "${{ github.event_name }}" == "pull_request" else [1000, 5000, 10000]
+          assert [item["vectors"] for item in report["results"]] == expected
+          for item in report["results"]:
+              assert item["exact_ids_and_scores_match"] is True
+              assert item["score_matrix_bytes"] == item["vectors"] * item["queries"] * 8
+              for method in ("per_query_partition", "axis_vectorized_partition", "full_sort_reference"):
+                  assert item[method]["p50_ms"] > 0
+                  assert item[method]["p95_ms"] > 0
+          print("Validated exact ID/score parity, cutoff ties, near ties and benchmark timings.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-batch-topk-vectorization-report
+          path: benchmark-results/numpy-batch-topk-vectorization.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Profile SQLite batch retrieval stages
         run: |
           mkdir -p benchmark-results
