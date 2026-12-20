@@ -58,9 +58,31 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             pending = store.pending_vector_sync(space=space)
             self.assertEqual(len(pending), 1)
             self.assertEqual((pending[0]["id"], pending[0]["revision"]), (item_id, revision))
-            self.assertTrue(store.fail_vector_sync(item_id, revision, "transient vector failure"))
+            old_worker_id = "vector-worker-old-" + uuid.uuid4().hex
+            new_worker_id = "vector-worker-new-" + uuid.uuid4().hex
+            old_claim = store.claim_vector_sync(
+                worker_id=old_worker_id, limit=10, lease_seconds=30, space=space)
+            self.assertEqual(len(old_claim), 1)
+            self.assertEqual(old_claim[0]["id"], item_id)
+            self.assertEqual(peer.claim_vector_sync(
+                worker_id=new_worker_id, limit=10, lease_seconds=30, space=space), [])
+            self.assertTrue(store.renew_vector_sync_claim(
+                item_id, revision, worker_id=old_worker_id,
+                fencing_token=old_claim[0]["claim_token"], lease_seconds=30))
+            self.assertFalse(peer.complete_claimed_vector_sync(
+                item_id, revision, worker_id=new_worker_id,
+                fencing_token=old_claim[0]["claim_token"]))
+            self.assertTrue(store.fail_claimed_vector_sync(
+                item_id, revision, "transient vector failure", worker_id=old_worker_id,
+                fencing_token=old_claim[0]["claim_token"]))
             self.assertEqual(store.vector_sync_status()["attempts"], 1)
-            self.assertTrue(store.complete_vector_sync(item_id, revision))
+            retry_claim = peer.claim_vector_sync(
+                worker_id=new_worker_id, limit=10, lease_seconds=30, space=space)
+            self.assertEqual(len(retry_claim), 1)
+            self.assertGreater(retry_claim[0]["claim_token"], old_claim[0]["claim_token"])
+            self.assertTrue(peer.complete_claimed_vector_sync(
+                item_id, revision, worker_id=new_worker_id,
+                fencing_token=retry_claim[0]["claim_token"]))
             self.assertEqual(store.vector_sync_status()["pending"], 0)
 
             store.set_active_embedding_space(space)
