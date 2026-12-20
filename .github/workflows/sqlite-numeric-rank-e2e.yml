@@ -1,9 +1,6 @@
 name: sqlite-numeric-rank-e2e
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:

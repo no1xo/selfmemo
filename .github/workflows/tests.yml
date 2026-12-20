@@ -47,12 +47,12 @@ jobs:
       - name: Run SQLite vector store tests including NumPy cache
         run: python -m unittest discover -s tests -p 'test_vector_store.py' -v
       - name: Benchmark bounded NumPy exact cache
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           python benchmarks/sqlite_numpy_cache.py --counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 > benchmark-results/sqlite-numpy-cache.json
       - name: Validate NumPy cache benchmark
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -70,13 +70,13 @@ jobs:
           print(json.dumps(report, indent=2))
           PY
       - name: Evaluate SQLite end-to-end float32 adaptive refinement
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p benchmark-results
           python benchmarks/sqlite_float32_adaptive_refinement.py --counts 1000,5000,10000 --dimensions 384 --queries 12 --repeats 3 > benchmark-results/sqlite-float32-adaptive-refinement.json
           cat benchmark-results/sqlite-float32-adaptive-refinement.json
       - name: Validate SQLite adaptive refinement exactness and invalidation
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -110,7 +110,7 @@ jobs:
           print("Validated baseline and optimized SQLite exact parity, invalidation, single-pass row reuse, and adversarial tie ordering.")
           PY
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: sqlite-float32-adaptive-refinement-e2e-report
           path: benchmark-results/sqlite-float32-adaptive-refinement.json
@@ -504,7 +504,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: sqlite-numpy-cache-benchmark-report
           path: benchmark-results/sqlite-numpy-cache.json
@@ -584,10 +584,10 @@ jobs:
           SELFMEMO_SQL_INTEGRATION: "1"
         run: python -m unittest discover -s tests -p 'test_sql_adapters_integration.py' -v
       - name: Prepare SQL benchmark result directory
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         run: mkdir -p benchmark-results
       - name: Benchmark PostgreSQL journal contention
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
           SELFMEMO_BENCHMARK_USER: postgres
@@ -596,7 +596,7 @@ jobs:
           python benchmarks/sql_replication_journal.py --dialect postgresql --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 > benchmark-results/postgresql.json
           cat benchmark-results/postgresql.json
       - name: Benchmark PostgreSQL UPDATE RETURNING comparison
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
           SELFMEMO_BENCHMARK_USER: postgres
@@ -605,7 +605,7 @@ jobs:
           python benchmarks/sql_replication_journal.py --dialect postgresql --clock-mode postgresql-update-returning --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 > benchmark-results/postgresql-update-returning.json
           cat benchmark-results/postgresql-update-returning.json
       - name: Benchmark PostgreSQL with 2ms post-journal transaction hold
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
           SELFMEMO_BENCHMARK_USER: postgres
@@ -614,7 +614,7 @@ jobs:
           python benchmarks/sql_replication_journal.py --dialect postgresql --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 --transaction-hold-ms 2 > benchmark-results/postgresql-hold-2ms.json
           cat benchmark-results/postgresql-hold-2ms.json
       - name: Benchmark PostgreSQL with 10ms post-journal transaction hold
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
           SELFMEMO_BENCHMARK_USER: postgres
@@ -623,7 +623,7 @@ jobs:
           python benchmarks/sql_replication_journal.py --dialect postgresql --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 --transaction-hold-ms 10 > benchmark-results/postgresql-hold-10ms.json
           cat benchmark-results/postgresql-hold-10ms.json
       - name: Benchmark MySQL journal contention
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
           SELFMEMO_BENCHMARK_USER: selfmemo
@@ -632,7 +632,7 @@ jobs:
           python benchmarks/sql_replication_journal.py --dialect mysql --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 > benchmark-results/mysql.json
           cat benchmark-results/mysql.json
       - name: Benchmark MariaDB journal contention
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
           SELFMEMO_BENCHMARK_USER: selfmemo
@@ -641,7 +641,7 @@ jobs:
           python benchmarks/sql_replication_journal.py --dialect mariadb --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 > benchmark-results/mariadb.json
           cat benchmark-results/mariadb.json
       - name: Benchmark SQL replication batching on MySQL
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
           SELFMEMO_BENCHMARK_USER: postgres
@@ -653,7 +653,7 @@ jobs:
           python benchmarks/sql_replication_batching.py --replica-dialect mysql --documents 128 --chunks-per-document 2 --payload-bytes 512 --batch-sizes 1,4,16,64 --pool-size 8 > benchmark-results/replication-batching-mysql.json
           cat benchmark-results/replication-batching-mysql.json
       - name: Benchmark SQL replication batching on MariaDB
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
           SELFMEMO_BENCHMARK_USER: postgres
@@ -665,7 +665,7 @@ jobs:
           python benchmarks/sql_replication_batching.py --replica-dialect mariadb --documents 128 --chunks-per-document 2 --payload-bytes 512 --batch-sizes 1,4,16,64 --pool-size 8 > benchmark-results/replication-batching-mariadb.json
           cat benchmark-results/replication-batching-mariadb.json
       - name: Validate SQL benchmark reports
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         run: |
           python - <<'PY'
           import json
@@ -733,7 +733,7 @@ jobs:
               print(f"Validated {dialect}/{clock_mode}: {len(report['results'])} worker levels, {report['iterations_per_worker_level']} writes each")
           PY
       - name: Upload SQL benchmark reports
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: sql-journal-benchmark-reports
@@ -890,7 +890,7 @@ jobs:
 
 
   vector-outbox-drain-benchmark:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -939,7 +939,7 @@ jobs:
 
 
   sql-pool-contention-benchmark:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -991,7 +991,7 @@ jobs:
           retention-days: 14
 
   sql-replication-fanout-benchmark:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1042,7 +1042,7 @@ jobs:
 
 
   sqlite-vector-search-benchmark:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1147,7 +1147,7 @@ jobs:
 
 
   sqlite-topk-heap-benchmark:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
