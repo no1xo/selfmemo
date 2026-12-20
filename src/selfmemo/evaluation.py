@@ -17,10 +17,14 @@ class EvaluationQuery:
     relevant_ids: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        if not self.id or not self.id.strip():
+        if not isinstance(self.id, str):
+            raise TypeError("evaluation query id must be a string")
+        if not self.id.strip():
             raise ValueError("evaluation query id must not be empty")
         if not isinstance(self.query, str) or not self.query.strip():
             raise ValueError("evaluation query text must not be empty")
+        if isinstance(self.relevant_ids, (str, bytes)):
+            raise TypeError("relevant_ids must be a sequence of ids, not a string")
         ids = tuple(self.relevant_ids)
         if any(not isinstance(value, str) or not value.strip() for value in ids):
             raise ValueError("relevant ids must be non-empty strings")
