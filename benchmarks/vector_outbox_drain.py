@@ -65,6 +65,7 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
     documents = _positive_int(args.documents, "documents")
     chunks_per_document = _positive_int(args.chunks_per_document, "chunks_per_document", 100_000)
     batch_size = _positive_int(args.batch_size, "batch_size", 10_000)
+    claim_page_size = _positive_int(args.claim_page_size, "claim_page_size", 100_000)
     chunk_bytes = _positive_int(args.chunk_bytes, "chunk_bytes", 10_000_000)
     embedding_delay = _non_negative_seconds(args.embedding_delay_ms, "embedding_delay_ms") / 1000.0
     vector_delay = _non_negative_seconds(args.vector_delay_ms, "vector_delay_ms") / 1000.0
@@ -98,7 +99,8 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
         tracemalloc.start()
         started = time.perf_counter()
         report = rag.reconcile_pending(
-            limit=documents, batch_size=batch_size, lease_seconds=600.0, space=space
+            limit=documents, batch_size=batch_size, claim_page_size=claim_page_size,
+            lease_seconds=600.0, space=space
         )
         elapsed = time.perf_counter() - started
         _, peak_bytes = tracemalloc.get_traced_memory()
@@ -118,6 +120,7 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
                 "documents": documents,
                 "chunks_per_document": chunks_per_document,
                 "batch_size_documents": batch_size,
+                "claim_page_size_documents": claim_page_size,
                 "chunk_bytes": chunk_bytes,
                 "embedding_delay_ms": args.embedding_delay_ms,
                 "vector_upsert_delay_ms": args.vector_delay_ms,
@@ -154,6 +157,7 @@ def main() -> int:
     parser.add_argument("--documents", type=int, default=1000)
     parser.add_argument("--chunks-per-document", type=int, default=4)
     parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--claim-page-size", type=int, default=32)
     parser.add_argument("--chunk-bytes", type=int, default=256)
     parser.add_argument("--embedding-delay-ms", type=float, default=0.0)
     parser.add_argument("--vector-delay-ms", type=float, default=0.0)
