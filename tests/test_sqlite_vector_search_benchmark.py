@@ -19,7 +19,7 @@ class SQLiteVectorSearchBenchmarkTests(unittest.TestCase):
 
     def test_rejects_invalid_benchmark_dimensions_before_optional_imports(self):
         args = Namespace(
-            vector_counts="1000,5000", dimensions=1, queries=10,
+            vector_counts="100,1000", dimensions=1, queries=10,
             k=5, ef_values="32,64", seed=42,
         )
         with self.assertRaisesRegex(ValueError, "dimensions"):
@@ -29,7 +29,7 @@ class SQLiteVectorSearchBenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "queries"):
             run_benchmark(args)
         args.queries = 10
-        args.k = 5001
+        args.k = 101
         with self.assertRaisesRegex(ValueError, "k cannot exceed"):
             run_benchmark(args)
         args.k = 5
