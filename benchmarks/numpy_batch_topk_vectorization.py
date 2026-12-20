@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import time
 
@@ -17,7 +18,7 @@ def summarize(samples: list[float]) -> dict[str, float]:
     ordered = sorted(samples)
     return {
         "p50_ms": round(statistics.median(samples) * 1000, 4),
-        "p95_ms": round(ordered[min(len(ordered) - 1, int((len(ordered) - 1) * .95))] * 1000, 4),
+        "p95_ms": round(ordered[min(len(ordered) - 1, math.ceil(len(ordered) * .95) - 1)] * 1000, 4),
         "mean_ms": round(statistics.mean(samples) * 1000, 4),
     }
 
