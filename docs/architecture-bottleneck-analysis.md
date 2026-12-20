@@ -224,3 +224,21 @@ Acceptance for this phase is benchmark correctness, exact recall ground-truth in
 The first HNSW run exposed a quality constraint: at 10k vectors and 384 dimensions, the initial `(M=16, ef_construction=200, ef_search=128)` configuration achieved only 0.55 recall@10 despite sub-millisecond latency. Therefore the benchmark now sweeps `(M=16, ef_construction=200)` and `(M=32, ef_construction=400)` over `ef_search=64,128,256,512,1024`. The production decision gate is not latency alone: recall must be measured against exact top-k at the intended corpus size and representative embedding distribution. A fast low-recall index is not an acceptable replacement.
 
 A second exact-search candidate is included: cache the selected embedding-space vectors in a NumPy float64 matrix, precompute vector norms, compute query cosine scores with native matrix multiplication, and select top-k using `argpartition` followed by deterministic tie ordering. This keeps exact recall while removing per-vector Python cosine loops. The benchmark reports matrix build cost, memory, p50/p95/p99, exact recall, and the number of queries required to amortize the cache build. A production implementation would need atomic cache invalidation/rebuild on `upsert_vectors` and `delete_document`, per-space bounded memory, and safe concurrent readers/writers. This may be a lower-risk exact-search optimization than introducing ANN.
+
+
+## Phase 1.36 — bounded-heap exact SQLite top-k
+
+The exact SQLite search path now streams rows from the SQLite cursor and uses
+`heapq.nsmallest(k, ...)` to retain only the best k scored candidates. Ranking
+semantics are unchanged: cosine score descending, then `chunk_id` ascending.
+The scan remains exact and still performs O(N·D) cosine work, but candidate
+selection changes from a full O(N log N) sort with O(N) ranked-row allocation
+to O(N log k) selection with O(k) retained candidates. Streaming the cursor
+also avoids materializing the complete SQLite result set with `fetchall()`.
+
+The benchmark `benchmarks/sqlite_topk_heap.py` compares the former full-sort
+algorithm with the production bounded-heap path on identical persisted vectors.
+It verifies exact ordered top-k equality for every query and reports p50/p95/p99
+latency plus Python-traced peak allocation. The scan is not ANN: no candidates
+are skipped, and recall remains exact. The change does not reduce the O(N·D)
+vector decoding and cosine-computation cost.

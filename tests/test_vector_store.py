@@ -22,6 +22,16 @@ class SQLiteVectorStoreTests(unittest.TestCase):
         self.assertEqual(results[0].source, "sqlite-vector")
         self.assertEqual(results[0].text, "alpha text")
 
+    def test_top_k_is_exact_and_ties_use_chunk_id_order(self):
+        tied = [
+            VectorRecord("doc", chunk_id, self.space, (1, 0, 0), text=chunk_id)
+            for chunk_id in ("zeta", "alpha", "gamma", "beta", "delta")
+        ]
+        self.store.upsert_vectors(tied)
+        results = self.store.search_vectors((1, 0, 0), space=self.space, limit=3)
+        self.assertEqual([item.chunk_id for item in results], ["alpha", "beta", "delta"])
+        self.assertTrue(all(item.score == 1.0 for item in results))
+
     def test_upsert_replaces_vector_and_stale_chunks_in_same_namespace(self):
         self.store.upsert_vectors([
             VectorRecord("doc-a", "old-chunk", self.space, (1, 0, 0)),
