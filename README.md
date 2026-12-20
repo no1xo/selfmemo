@@ -112,6 +112,14 @@ Lexical and semantic weights are independently configurable. An optional
 owns that policy and should validate it against a relevance-judgment dataset.
 The core does not claim an unvalidated heuristic is universally adaptive.
 
+By default, the lexical and semantic branches execute sequentially to preserve
+compatibility with thread-affine providers. Set `parallel=True` to run the
+lexical branch concurrently with the embedding-plus-vector branch. This is
+opt-in: the configured storage provider, embedding provider, and vector store
+must all support concurrent calls. In particular, do not enable it for an
+adapter that uses a SQLite connection created on another thread. The executor
+is bounded to two workers and scoped to one query.
+
 ```python
 results = rag.search_hybrid(
     "SQLite vector retrieval",
