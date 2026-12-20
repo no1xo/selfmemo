@@ -10,12 +10,38 @@ class FlakyEmbedding:
 
     def __init__(self, failures=0):
         self.failures = failures
+        self.calls = []
 
     def embed(self, texts):
+        self.calls.append(tuple(texts))
         if self.failures:
             self.failures -= 1
             raise RuntimeError("temporary embedding outage")
         return [(1.0, 0.0) for _ in texts]
+
+
+class RecordingVectorStore:
+    def __init__(self, delegate, *, fail_upsert=False, fail_delete=False):
+        self.delegate = delegate
+        self.fail_upsert = fail_upsert
+        self.fail_delete = fail_delete
+        self.events = []
+
+    def upsert_vectors(self, records):
+        document_ids = tuple(dict.fromkeys(record.document_id for record in records))
+        self.events.append(("upsert", document_ids))
+        if self.fail_upsert:
+            raise OSError("temporary vector upsert outage")
+        self.delegate.upsert_vectors(records)
+
+    def search_vectors(self, *args, **kwargs):
+        return self.delegate.search_vectors(*args, **kwargs)
+
+    def delete_document(self, document_id, *, space=None):
+        self.events.append(("delete", document_id))
+        if self.fail_delete:
+            raise OSError("temporary vector delete outage")
+        return self.delegate.delete_document(document_id, space=space)
 
 
 class OutboxTests(unittest.TestCase):
@@ -112,11 +138,72 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(pending[0]["revision"], 2)
         self.assertEqual(pending[0]["attempts"], 1)
 
+    def test_adjacent_upserts_share_embedding_and_vector_batch(self):
+        for document_id in ("batch-a", "batch-b", "batch-c"):
+            self.embedding.failures = 1
+            self.rag.add_document(Document(document_id, f"content for {document_id}"))
+        self.embedding.calls.clear()
+        recording = RecordingVectorStore(self.vectors)
+        self.rag.vector_store = recording
+
+        result = self.rag.reconcile_pending(batch_size=2)
+
+        self.assertEqual(result, {
+            "attempted": 3, "succeeded": 3, "failed": 0, "superseded": 0
+        })
+        self.assertEqual(len(self.embedding.calls), 2)
+        self.assertEqual([len(call) for call in self.embedding.calls], [2, 1])
+        self.assertEqual(recording.events, [
+            ("upsert", ("batch-a", "batch-b")),
+            ("upsert", ("batch-c",)),
+        ])
+        self.assertEqual(self.rag.vector_sync_status()["pending"], 0)
+
+    def test_delete_is_an_ordering_barrier_between_upsert_batches(self):
+        self.rag.add_document(Document("barrier-b", "existing document"))
+        self.embedding.failures = 1
+        self.rag.add_document(Document("barrier-a", "first pending document"))
+        self.rag.vector_store = RecordingVectorStore(
+            self.vectors, fail_delete=True
+        )
+        self.rag.delete_document("barrier-b")
+        self.embedding.failures = 1
+        self.rag.add_document(Document("barrier-c", "last pending document"))
+
+        recording = RecordingVectorStore(self.vectors)
+        self.rag.vector_store = recording
+        result = self.rag.reconcile_pending(batch_size=10)
+
+        self.assertEqual(result["succeeded"], 3)
+        self.assertEqual(result["failed"], 0)
+        self.assertEqual(recording.events, [
+            ("upsert", ("barrier-a",)),
+            ("delete", "barrier-b"),
+            ("upsert", ("barrier-c",)),
+        ])
+
+    def test_failed_bulk_upsert_keeps_every_batch_member_pending(self):
+        for document_id in ("failed-batch-a", "failed-batch-b"):
+            self.embedding.failures = 1
+            self.rag.add_document(Document(document_id, "retry this document"))
+        self.rag.vector_store = RecordingVectorStore(self.vectors, fail_upsert=True)
+
+        result = self.rag.reconcile_pending(batch_size=2)
+
+        self.assertEqual(result["attempted"], 2)
+        self.assertEqual(result["failed"], 2)
+        self.assertEqual(result["succeeded"], 0)
+        self.assertEqual(self.rag.vector_sync_status()["pending"], 2)
+
     def test_outbox_rejects_invalid_limits(self):
         with self.assertRaisesRegex(ValueError, "limit"):
             self.store.pending_vector_sync(limit=True)
         with self.assertRaisesRegex(ValueError, "limit"):
             self.rag.reconcile_pending(limit=0)
+        with self.assertRaisesRegex(ValueError, "batch_size"):
+            self.rag.reconcile_pending(batch_size=0)
+        with self.assertRaisesRegex(ValueError, "batch_size"):
+            self.rag.reconcile_pending(batch_size=True)
 
 
 if __name__ == "__main__":
