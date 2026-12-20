@@ -111,6 +111,20 @@ class HybridRetrievalTests(unittest.TestCase):
         self.assertAlmostEqual(fused[0].score, fused[1].score)
         self.assertEqual(fused[0].source, "hybrid:lexical+semantic")
 
+    def test_rrf_duplicate_candidates_do_not_consume_rank_positions(self):
+        lexical = [
+            SearchResult("a", "chunk-a", "A", 0.99, source="fts"),
+            SearchResult("a", "chunk-a", "A duplicate", 0.98, source="fts"),
+            SearchResult("b", "chunk-b", "B", 0.70, source="fts"),
+        ]
+        fused = RAGEngine._rrf_fuse(
+            lexical, [], limit=2, lexical_weight=1.0,
+            semantic_weight=1.0, rrf_k=60,
+        )
+        self.assertEqual([item.chunk_id for item in fused], ["chunk-a", "chunk-b"])
+        self.assertAlmostEqual(fused[0].score, 1.0 / 61)
+        self.assertAlmostEqual(fused[1].score, 1.0 / 62)
+
     def test_weighted_rrf_changes_source_priority(self):
         lexical = [
             SearchResult("a", "a", "A", 0.1),
