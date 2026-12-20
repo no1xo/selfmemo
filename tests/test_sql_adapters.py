@@ -349,6 +349,8 @@ class SQLAdapterTests(unittest.TestCase):
             group, 5, run_id, document.id))
         self.assertEqual(self.store.get_document(document.id), document)
         self.assertEqual(self.store.list_document_chunks(), [chunk])
+        self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
+            group, 5, run_id)["consistent"])
 
         self.store.upsert_document(Document("target-orphan", "orphan"), [])
         cleanup = self.store.delete_replication_bootstrap_orphan_page_fenced(
@@ -356,6 +358,8 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(cleanup["complete"])
         self.assertEqual(cleanup["deleted_document_ids"], ["target-orphan"])
         self.assertIsNone(self.store.get_document("target-orphan"))
+        self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
+            group, 5, run_id)["consistent"])
 
         revised = Document("target-doc", "journal replay target", {"v": 2})
         revised_chunk = Chunk("target-chunk-v2", "target-doc", "replayed chunk", 0)
@@ -368,6 +372,8 @@ class SQLAdapterTests(unittest.TestCase):
             group, 5, run_id, revised.id))
         self.assertEqual(self.store.get_document(revised.id), revised)
         self.assertEqual(self.store.list_document_chunks(), [revised_chunk])
+        self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
+            group, 5, run_id)["consistent"])
 
         self.assertTrue(self.store.begin_replication_bootstrap_document_fenced(
             group, 5, run_id, revised.id, "delete", {}))
