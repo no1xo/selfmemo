@@ -295,6 +295,17 @@ class DBAPIStorageProvider:
                 )
             """)
             self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_journal_chunks (
+                    sequence_value BIGINT NOT NULL,
+                    chunk_id VARCHAR(255) NOT NULL,
+                    document_id VARCHAR(255) NOT NULL,
+                    text {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    ordinal INTEGER NOT NULL,
+                    metadata_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    PRIMARY KEY (sequence_value, chunk_id)
+                )
+            """)
+            self._execute(connection, f"""
                 CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_runs (
                     run_id VARCHAR(64) PRIMARY KEY,
                     target_backend_id VARCHAR(255) NOT NULL,
@@ -387,10 +398,21 @@ class DBAPIStorageProvider:
         if not rows:
             raise RuntimeError("replication journal clock row is missing")
         sequence = int(rows[0]["sequence_value"])
+        header = {"document": payload.get("document")} if operation == "upsert" else {}
         self._execute(connection,
             "INSERT INTO selfmemo_replication_journal(sequence_value, document_id, operation, payload_json) "
             "VALUES (%s, %s, %s, %s)",
-            (sequence, document_id, operation, json.dumps(payload, ensure_ascii=False)))
+            (sequence, document_id, operation, json.dumps(header, ensure_ascii=False)))
+        chunks = payload.get("chunks", []) if operation == "upsert" else []
+        if not isinstance(chunks, list):
+            raise ValueError("journal upsert chunks must be a list")
+        for raw in chunks:
+            self._execute(connection,
+                "INSERT INTO selfmemo_replication_journal_chunks "
+                "(sequence_value, chunk_id, document_id, text, ordinal, metadata_json) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                (sequence, raw["id"], raw["document_id"], raw["text"], raw["ordinal"],
+                 json.dumps(raw.get("metadata", {}), ensure_ascii=False)))
         return sequence
 
     def replication_journal_high_watermark(self) -> int:
@@ -415,9 +437,67 @@ class DBAPIStorageProvider:
                 "SELECT sequence_value, document_id, operation, payload_json "
                 "FROM selfmemo_replication_journal WHERE sequence_value>%s "
                 "ORDER BY sequence_value LIMIT %s", (after_sequence, limit))
+            events = []
+            for row in rows:
+                payload = json.loads(row["payload_json"])
+                if row["operation"] == "upsert":
+                    chunks, _ = self._execute(connection,
+                        "SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                        "FROM selfmemo_replication_journal_chunks WHERE sequence_value=%s "
+                        "ORDER BY chunk_id", (int(row["sequence_value"]),))
+                    payload["chunks"] = [{
+                        "id": chunk["chunk_id"], "document_id": chunk["document_id"],
+                        "text": chunk["text"], "ordinal": int(chunk["ordinal"]),
+                        "metadata": json.loads(chunk["metadata_json"]),
+                    } for chunk in chunks]
+                events.append({"sequence": int(row["sequence_value"]),
+                               "document_id": row["document_id"],
+                               "operation": row["operation"], "payload": payload})
+            return events
+        return self._read(query)
+
+    def read_replication_journal_headers(
+        self, *, after_sequence: int = 0, limit: int = 100,
+    ) -> list[dict[str, object]]:
+        """Read bounded journal headers without materializing their chunk payloads."""
+        if isinstance(after_sequence, bool) or not isinstance(after_sequence, int) or after_sequence < 0:
+            raise ValueError("after_sequence must be a non-negative integer")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        def query(connection: Any) -> list[dict[str, object]]:
+            rows, _ = self._execute(connection,
+                "SELECT sequence_value, document_id, operation, payload_json "
+                "FROM selfmemo_replication_journal WHERE sequence_value>%s "
+                "ORDER BY sequence_value LIMIT %s", (after_sequence, limit))
             return [{"sequence": int(row["sequence_value"]), "document_id": row["document_id"],
                      "operation": row["operation"], "payload": json.loads(row["payload_json"])}
                     for row in rows]
+        return self._read(query)
+
+    def read_replication_journal_chunks_page(
+        self, sequence: int, *, after_chunk_id: str | None = None, limit: int = 100,
+    ) -> list[Chunk]:
+        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence <= 0:
+            raise ValueError("sequence must be a positive integer")
+        if after_chunk_id is not None and (
+            not isinstance(after_chunk_id, str) or not after_chunk_id
+        ):
+            raise ValueError("after_chunk_id must be a non-empty string or None")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        def query(connection: Any) -> list[Chunk]:
+            if after_chunk_id is None:
+                rows, _ = self._execute(connection,
+                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    "FROM selfmemo_replication_journal_chunks WHERE sequence_value=%s "
+                    "ORDER BY chunk_id LIMIT %s", (sequence, limit))
+            else:
+                rows, _ = self._execute(connection,
+                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    "FROM selfmemo_replication_journal_chunks WHERE sequence_value=%s AND chunk_id>%s "
+                    "ORDER BY chunk_id LIMIT %s", (sequence, after_chunk_id, limit))
+            return [Chunk(row["chunk_id"], row["document_id"], row["text"], int(row["ordinal"]),
+                          json.loads(row["metadata_json"])) for row in rows]
         return self._read(query)
 
     @staticmethod
@@ -453,6 +533,9 @@ class DBAPIStorageProvider:
             safe = active[0]["safe_sequence"]
             if safe is not None:
                 requested = min(requested, int(safe))
+            self._execute(connection,
+                "DELETE FROM selfmemo_replication_journal_chunks WHERE sequence_value<=%s",
+                (requested,))
             _, deleted = self._execute(connection,
                 "DELETE FROM selfmemo_replication_journal WHERE sequence_value<=%s", (requested,))
             return max(0, deleted)
