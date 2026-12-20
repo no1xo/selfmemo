@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -95,7 +96,7 @@ class OutboxTests(unittest.TestCase):
     def test_existing_sqlite_outbox_schema_is_upgraded_for_claims(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "legacy-outbox.db"
-            connection = __import__("sqlite3").connect(path)
+            connection = sqlite3.connect(path)
             connection.execute("""
                 CREATE TABLE vector_sync_outbox (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
