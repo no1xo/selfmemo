@@ -208,3 +208,15 @@ If replica batch apply fails, the worker falls back to ordered single-item apply
 Custom providers with neither batch method retain the sequential fallback. A provider exposing only one half of the batch contract is rejected. Custom implementations must guarantee atomic all-or-nothing batch application, ordered mutation processing, and idempotent upsert/delete behavior. Batch mode is opt-in; no default is changed.
 
 `benchmarks/sql_replication_batching.py` measures live PostgreSQL-primary to MySQL/MariaDB-replica reconciliation with batch sizes 1, 4, 16, and 64. The timed interval includes fencing, replica apply, and primary acknowledgements; primary document/outbox creation is excluded. CI validates exact outbox drainage and publishes measured throughput without asserting a fixed speedup. This avoids treating shared CI hardware as a production capacity oracle.
+
+## Phase 1.35 — SQLite exact vector search versus HNSW benchmark
+
+Code inspection confirms the current SQLite vector path is O(N·D) per query and performs JSON decoding plus Python cosine arithmetic for every row in the selected embedding space. This phase adds a benchmark, not a production ANN backend.
+
+`benchmarks/sqlite_vector_search.py` uses normalized deterministic vectors and compares the existing `SQLiteVectorStore.search_vectors()` exact results against HNSW (`hnswlib`, Apache-2.0). Exact top-k is the ground truth. It measures SQLite write/build time and storage, exact p50/p95/p99 query latency, HNSW build time and serialized index size, ANN p50/p95/p99, and recall@k across `ef_search` values. CI corpus sizes are 1k, 5k, and 10k vectors at 384 dimensions.
+
+HNSW is a graph index with a speed/recall tradeoff controlled by search breadth. It is a strong scaling candidate, but it has memory costs and update concurrency constraints: the hnswlib API documents that `add_items` is not thread-safe with `knn_query`, so a future adapter must serialize mutation/query or use a safe snapshot strategy. HNSW indexes are not transactionally committed with the SQLite metadata/vector rows; crash recovery must rebuild or replay the index from durable SQLite state before it can be trusted.
+
+SQLite's official Vec1 extension is another candidate: it supports exact flat mode and IVFADC/OPQ ANN, with ANN requiring a trained model; its manual recommends exact search for relatively small sets (roughly below 5k vectors). The extension's build/distribution and lifecycle costs will be compared before selecting it over HNSW. `sqlite-vec` remains pre-v1 and is not selected as a production dependency.
+
+Acceptance for this phase is benchmark correctness, exact recall ground-truth integrity, useful latency/recall/index-size measurements, and CI stability. No production search semantics change in this phase.
