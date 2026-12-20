@@ -108,6 +108,51 @@ def _journal_statement_kind(sql: str) -> str | None:
     return None
 
 
+def _validate_clock_mode(dialect: str, clock_mode: str) -> None:
+    if clock_mode not in {"default", "postgresql-update-returning"}:
+        raise ValueError("unsupported clock mode")
+    if clock_mode == "postgresql-update-returning" and dialect != "postgresql":
+        raise ValueError("postgresql-update-returning is supported only for PostgreSQL")
+
+
+def _record_replication_change_postgresql_returning(
+    provider, connection, document_id: str, operation: str,
+    payload: dict[str, object],
+) -> int:
+    """Benchmark-only equivalent using UPDATE RETURNING to avoid the follow-up SELECT."""
+    if operation not in {"upsert", "delete"}:
+        raise ValueError("journal operation must be 'upsert' or 'delete'")
+    rows, _ = provider._execute(
+        connection,
+        "UPDATE selfmemo_replication_clock "
+        "SET sequence_value=sequence_value+1 WHERE singleton=1 "
+        "RETURNING sequence_value",
+    )
+    if not rows:
+        raise RuntimeError("replication journal clock row is missing")
+    sequence = int(rows[0]["sequence_value"])
+    header = {"document": payload.get("document")} if operation == "upsert" else {}
+    provider._execute(
+        connection,
+        "INSERT INTO selfmemo_replication_journal(sequence_value, document_id, operation, payload_json) "
+        "VALUES (%s, %s, %s, %s)",
+        (sequence, document_id, operation, json.dumps(header, ensure_ascii=False)),
+    )
+    chunks = payload.get("chunks", []) if operation == "upsert" else []
+    if not isinstance(chunks, list):
+        raise ValueError("journal upsert chunks must be a list")
+    for raw in chunks:
+        provider._execute(
+            connection,
+            "INSERT INTO selfmemo_replication_journal_chunks "
+            "(sequence_value, chunk_id, document_id, text, ordinal, metadata_json) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (sequence, raw["id"], raw["document_id"], raw["text"], raw["ordinal"],
+             json.dumps(raw.get("metadata", {}), ensure_ascii=False)),
+        )
+    return sequence
+
+
 def _statement_summary(samples_ns: list[int]) -> dict[str, object]:
     return {
         "count": len(samples_ns),
@@ -121,6 +166,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
     from selfmemo import Chunk, Document
 
     levels = parse_worker_levels(args.workers)
+    _validate_clock_mode(args.dialect, args.clock_mode)
     if args.iterations <= 0 or args.warmup < 0 or args.payload_bytes <= 0 or args.chunks < 0:
         raise ValueError("iterations/payload_bytes must be positive; warmup/chunks must be non-negative")
     provider = _provider(args.dialect, max(levels))
@@ -133,6 +179,13 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
     }
     original_execute = provider._execute
     original_record = provider._record_replication_change
+    record_impl = original_record
+    if args.clock_mode == "postgresql-update-returning":
+        record_impl = lambda connection, document_id, operation, payload: (
+            _record_replication_change_postgresql_returning(
+                provider, connection, document_id, operation, payload
+            )
+        )
 
     def timed_execute(connection, sql, params=()):
         kind = _journal_statement_kind(sql)
@@ -146,7 +199,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
     def timed_record(*record_args, **record_kwargs):
         started = time.perf_counter_ns()
         try:
-            return original_record(*record_args, **record_kwargs)
+            return record_impl(*record_args, **record_kwargs)
         finally:
             journal_samples.append(time.perf_counter_ns() - started)
 
@@ -212,6 +265,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
         "benchmark": "sql-replication-journal-contention",
         "run_id": run_id,
         "dialect": args.dialect,
+        "clock_mode": args.clock_mode,
         "iterations_per_worker_level": args.iterations,
         "warmup_writes_per_worker_level": args.warmup,
         "payload_bytes_per_document_and_chunk": args.payload_bytes,
@@ -230,6 +284,7 @@ def main() -> int:
     parser.add_argument("--dialect", choices=("postgresql", "mysql", "mariadb"),
                         default=os.environ.get("SELFMEMO_BENCHMARK_DIALECT", "postgresql"))
     parser.add_argument("--workers", default="1,2,4,8")
+    parser.add_argument("--clock-mode", choices=("default", "postgresql-update-returning"), default="default")
     parser.add_argument("--iterations", type=int, default=100)
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--payload-bytes", type=int, default=256)
