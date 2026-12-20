@@ -368,7 +368,7 @@ def adversarial_sqlite(dimensions: int, seed: int) -> dict[str, object]:
     query = np.zeros(dimensions, dtype=np.float64)
     query[0] = 1.0
     values = 0.5 + np.arange(128, dtype=np.float64) * 1e-9
-    values[1] = values[0]  # exact tie exercises chunk_id ascending as a secondary key
+    values[-2] = values[-1]  # top-ranked exact tie exercises chunk_id ascending
     matrix = np.zeros((128, dimensions), dtype=np.float64)
     matrix[:, 0] = values
     matrix[:, 1] = np.sqrt(1.0 - values * values)
@@ -396,7 +396,7 @@ def adversarial_sqlite(dimensions: int, seed: int) -> dict[str, object]:
                 "candidate_count": candidates,
                 "optimized_candidate_count": optimized_candidates,
                 "candidate_total": len(matrix),
-                "exact_duplicate_tie_order": expected_ids[:2] == ["near-00000000", "near-00000001"],
+                "exact_duplicate_tie_order": expected_ids[:2] == ["near-00000126", "near-00000127"],
                 "all_near_ties_refined_as_needed": candidates >= 10,
             }
         finally:
