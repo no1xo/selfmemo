@@ -101,6 +101,16 @@ jobs:
           path: benchmark-results/numpy-search-stage-profile.json
           if-no-files-found: error
           retention-days: 14
+      - name: Evaluate pre-normalized cosine scoring
+        run: |
+          python benchmarks/numpy_prenormalized_cosine.py --counts 1000,10000,50000 --dimensions 384 --queries 20 --k 10 --repeats 5 > benchmark-results/numpy-prenormalized-cosine.json
+          cat benchmark-results/numpy-prenormalized-cosine.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-prenormalized-cosine-report
+          path: benchmark-results/numpy-prenormalized-cosine.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
