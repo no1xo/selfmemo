@@ -85,7 +85,8 @@ jobs:
           report = json.loads(Path("benchmark-results/sqlite-float32-adaptive-refinement.json").read_text())
           assert report["benchmark"] == "sqlite-float32-adaptive-refinement-e2e"
           assert report["synthetic"] is True
-          assert [item["vectors"] for item in report["results"]] == [1000, 5000, 10000]
+          expected_counts = [1000] if "${{ github.event_name }}" == "pull_request" else [1000, 5000, 10000]
+          assert [item["vectors"] for item in report["results"]] == expected_counts
           for item in report["results"]:
               assert item["exact_top_k_matches"] == item["exact_top_k_total"] == 12
               assert item["external_write_invalidation_parity"] is True
@@ -119,7 +120,11 @@ jobs:
       - name: Evaluate batched NumPy exact SQLite retrieval
         run: |
           mkdir -p benchmark-results
-          python benchmarks/sqlite_batched_numpy_exact_search.py --counts 1000,5000,10000 --batch-sizes 1,4,16,32 --dimensions 384 --k 10 --repeats 5 > benchmark-results/sqlite-batched-numpy-exact-search.json
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python benchmarks/sqlite_batched_numpy_exact_search.py --counts 1000 --batch-sizes 1,4,16,32 --dimensions 384 --k 10 --repeats 1 > benchmark-results/sqlite-batched-numpy-exact-search.json
+          else
+            python benchmarks/sqlite_batched_numpy_exact_search.py --counts 1000,5000,10000 --batch-sizes 1,4,16,32 --dimensions 384 --k 10 --repeats 5 > benchmark-results/sqlite-batched-numpy-exact-search.json
+          fi
           cat benchmark-results/sqlite-batched-numpy-exact-search.json
       - name: Validate batched NumPy exact SQLite retrieval
         run: |
