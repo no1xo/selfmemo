@@ -136,6 +136,22 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
             self.assertEqual([item.chunk_id for item in result], ["chunk"])
             self.assertEqual(store._numpy_cache_bytes, 0)
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_cache_uses_aggregate_lru_budget_across_spaces(self):
+        first = EmbeddingSpace("test", "first", "1", 2)
+        second = EmbeddingSpace("test", "second", "1", 2)
+        with SQLiteVectorStore(numpy_cache_max_bytes=36) as store:
+            store.upsert_vectors([
+                VectorRecord("doc-1", "a", first, (1, 0)),
+                VectorRecord("doc-2", "b", second, (0, 1)),
+            ])
+            store.search_vectors((1, 0), space=first)
+            self.assertEqual(len(store._numpy_cache), 1)
+            store.search_vectors((0, 1), space=second)
+            self.assertEqual(len(store._numpy_cache), 1)
+            self.assertLessEqual(store._numpy_cache_bytes, 36)
+            self.assertIn(("test", "second", "1", 2), store._numpy_cache)
+
     def test_numpy_cache_budget_must_be_non_negative_integer(self):
         for value in (-1, 1.5, True):
             with self.subTest(value=value), self.assertRaises(ValueError):
