@@ -98,6 +98,27 @@ class LanceDBEmbeddedTests(unittest.TestCase):
 
 
 
+    def test_vector_search_orders_equal_scores_by_chunk_id(self):
+        self.store.upsert_vectors([
+            self.record("doc-z", "chunk-z", (1.0, 0.0, 0.0)),
+            self.record("doc-b", "chunk-b", (0.0, 1.0, 0.0)),
+            self.record("doc-a", "chunk-a", (0.0, -1.0, 0.0)),
+        ])
+        query = (1.0, 0.0, 0.0)
+        single = self.store.search_vectors(query, space=self.space, limit=3)
+        self.assertEqual(
+            [item.chunk_id for item in single],
+            ["chunk-z", "chunk-a", "chunk-b"],
+        )
+        if hasattr(self.store, "search_vectors_batch"):
+            batch = self.store.search_vectors_batch(
+                [query], space=self.space, limit=3
+            )[0]
+            self.assertEqual(
+                [item.chunk_id for item in batch],
+                ["chunk-z", "chunk-a", "chunk-b"],
+            )
+
     def test_batch_search_matches_single_search_and_preserves_query_order(self):
         self.store.upsert_vectors([
             self.record("doc-a", "chunk-a", (1.0, 0.0, 0.0), "alpha", {"lang": "tr"}),
