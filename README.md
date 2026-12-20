@@ -962,3 +962,31 @@ measured interval. The reconciler claims and processes bounded pages controlled 
 of a specific embedding model or remote vector database, and tracemalloc does
 not include native allocations or total process RSS. Each document remains an
 atomic vector-store upsert.
+
+
+### Live SQL replication drain benchmark
+
+The opt-in live benchmark exercises `SQLReplicationEngine.reconcile_pending`
+against a PostgreSQL primary and a MySQL or MariaDB replica:
+
+```bash
+SELFMEMO_BENCHMARK_DATABASE=selfmemo_test \
+SELFMEMO_BENCHMARK_USER=postgres \
+SELFMEMO_BENCHMARK_PASSWORD=... \
+SELFMEMO_REPLICA_DATABASE=selfmemo_test \
+SELFMEMO_REPLICA_USER=selfmemo \
+SELFMEMO_REPLICA_PASSWORD=... \
+python benchmarks/sql_replication_drain.py --replica-dialect mysql --documents 256
+```
+
+The report separates end-to-end drain throughput from p50/p95/p99 latency and
+call counts for lease acquisition, per-item lease renewal, replica fence
+advancement, fenced replica apply, and primary acknowledgement. Queue
+population is excluded from the measured interval. The CI service job runs
+PostgreSQL-to-MySQL and PostgreSQL-to-MariaDB variants.
+
+The benchmark intentionally retains generated documents and journal history;
+use disposable databases and never point it at production. It measures one
+worker draining one target, not parallel replication throughput. These
+measurements are diagnostic: they do not change replication semantics or
+justify batching without further failure-atomicity and ordering analysis.
