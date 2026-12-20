@@ -265,6 +265,9 @@ class SQLiteVectorStore:
                 self._clear_numpy_cache()
             return deleted
 
-    def close(self) -> None: self._connection.close()
+    def close(self) -> None:
+        with self._cache_lock:
+            self._clear_numpy_cache()
+            self._connection.close()
     def __enter__(self) -> "SQLiteVectorStore": return self
     def __exit__(self, *_: object) -> None: self.close()
