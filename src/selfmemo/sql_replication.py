@@ -813,9 +813,17 @@ class SQLReplicationEngine:
                 raise ValueError(f"SQL inventory contains duplicate document ID {document.id!r}")
             document_map[document.id] = document
         chunk_map = {document_id: [] for document_id in document_map}
+        seen_chunk_identities = set()
         for chunk in chunks:
             if not isinstance(chunk, Chunk):
                 raise TypeError("list_document_chunks must return Chunk instances")
+            identity = (chunk.document_id, chunk.id)
+            if identity in seen_chunk_identities:
+                raise ValueError(
+                    "SQL inventory contains duplicate chunk identity "
+                    f"({chunk.document_id!r}, {chunk.id!r})"
+                )
+            seen_chunk_identities.add(identity)
             chunk_map.setdefault(chunk.document_id, []).append(chunk)
         return document_map, chunk_map
 
