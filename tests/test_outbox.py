@@ -136,14 +136,14 @@ class OutboxTests(unittest.TestCase):
                 rag.add_document(Document("renewed-doc", "keep this claim alive"))
                 with SQLiteStore(path) as second:
                     claim = first.claim_vector_sync(
-                        worker_id="worker-renew", limit=1, lease_seconds=0.05
+                        worker_id="worker-renew", limit=1, lease_seconds=0.5
                     )[0]
-                    time.sleep(0.02)
+                    time.sleep(0.1)
                     self.assertTrue(first.renew_vector_sync_claim(
                         claim["id"], claim["revision"], worker_id="worker-renew",
-                        fencing_token=claim["claim_token"], lease_seconds=0.2,
+                        fencing_token=claim["claim_token"], lease_seconds=1.0,
                     ))
-                    time.sleep(0.07)
+                    time.sleep(0.6)
                     self.assertEqual(second.claim_vector_sync(
                         worker_id="worker-contender", limit=1, lease_seconds=1.0
                     ), [])
