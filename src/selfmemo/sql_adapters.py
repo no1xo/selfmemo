@@ -545,14 +545,15 @@ class DBAPIStorageProvider:
         def query(connection: Any) -> list[Chunk]:
             if after_chunk_id is None:
                 rows, _ = self._execute(connection,
-                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
-                    "FROM selfmemo_replication_journal_chunks WHERE sequence_value=%s "
-                    "ORDER BY chunk_id LIMIT %s", (sequence, limit))
+                    f"SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    f"FROM selfmemo_replication_journal_chunks WHERE sequence_value=%s "
+                    f"ORDER BY {self._keyset_column('chunk_id')} LIMIT %s", (sequence, limit))
             else:
                 rows, _ = self._execute(connection,
-                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
-                    "FROM selfmemo_replication_journal_chunks WHERE sequence_value=%s AND chunk_id>%s "
-                    "ORDER BY chunk_id LIMIT %s", (sequence, after_chunk_id, limit))
+                    f"SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    f"FROM selfmemo_replication_journal_chunks WHERE sequence_value=%s "
+                    f"AND {self._keyset_column('chunk_id')}>{self._keyset_parameter()} "
+                    f"ORDER BY {self._keyset_column('chunk_id')} LIMIT %s", (sequence, after_chunk_id, limit))
             return [Chunk(row["chunk_id"], row["document_id"], row["text"], int(row["ordinal"]),
                           json.loads(row["metadata_json"])) for row in rows]
         return self._read(query)
@@ -784,12 +785,13 @@ class DBAPIStorageProvider:
         def query(connection: Any) -> list[Document]:
             if after_document_id is None:
                 rows, _ = self._execute(connection,
-                    "SELECT document_id, text, metadata_json FROM selfmemo_replication_bootstrap_documents "
-                    "WHERE run_id=%s ORDER BY document_id LIMIT %s", (run_id.strip(), limit))
+                    f"SELECT document_id, text, metadata_json FROM selfmemo_replication_bootstrap_documents "
+                    f"WHERE run_id=%s ORDER BY {self._keyset_column('document_id')} LIMIT %s", (run_id.strip(), limit))
             else:
                 rows, _ = self._execute(connection,
-                    "SELECT document_id, text, metadata_json FROM selfmemo_replication_bootstrap_documents "
-                    "WHERE run_id=%s AND document_id>%s ORDER BY document_id LIMIT %s",
+                    f"SELECT document_id, text, metadata_json FROM selfmemo_replication_bootstrap_documents "
+                    f"WHERE run_id=%s AND {self._keyset_column('document_id')}>{self._keyset_parameter()} "
+                    f"ORDER BY {self._keyset_column('document_id')} LIMIT %s",
                     (run_id.strip(), after_document_id, limit))
             return [Document(row["document_id"], row["text"], json.loads(row["metadata_json"]))
                     for row in rows]
@@ -804,14 +806,16 @@ class DBAPIStorageProvider:
         def query(connection: Any) -> list[Chunk]:
             if after_chunk_id is None:
                 rows, _ = self._execute(connection,
-                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
-                    "FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s "
-                    "ORDER BY chunk_id LIMIT %s", (run_id.strip(), limit))
+                    f"SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    f"FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s "
+                    f"ORDER BY {self._keyset_column('chunk_id')} LIMIT %s", (run_id.strip(), limit))
             else:
                 rows, _ = self._execute(connection,
-                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
-                    "FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s AND chunk_id>%s "
-                    "ORDER BY chunk_id LIMIT %s", (run_id.strip(), after_chunk_id, limit))
+                    f"SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    f"FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s "
+                    f"AND {self._keyset_column('chunk_id')}>{self._keyset_parameter()} "
+                    f"ORDER BY {self._keyset_column('chunk_id')} LIMIT %s",
+                    (run_id.strip(), after_chunk_id, limit))
             return [Chunk(row["chunk_id"], row["document_id"], row["text"], int(row["ordinal"]),
                           json.loads(row["metadata_json"])) for row in rows]
         return self._read(query)
@@ -1251,12 +1255,13 @@ class DBAPIStorageProvider:
         def query(connection: Any) -> list[Document]:
             if after_document_id is None:
                 rows, _ = self._execute(connection,
-                    "SELECT id, text, metadata_json FROM selfmemo_documents "
-                    "ORDER BY id LIMIT %s", (limit,))
+                    f"SELECT id, text, metadata_json FROM selfmemo_documents "
+                    f"ORDER BY {self._keyset_column('id')} LIMIT %s", (limit,))
             else:
                 rows, _ = self._execute(connection,
-                    "SELECT id, text, metadata_json FROM selfmemo_documents "
-                    "WHERE id>%s ORDER BY id LIMIT %s", (after_document_id, limit))
+                    f"SELECT id, text, metadata_json FROM selfmemo_documents "
+                    f"WHERE {self._keyset_column('id')}>{self._keyset_parameter()} "
+                    f"ORDER BY {self._keyset_column('id')} LIMIT %s", (after_document_id, limit))
             return [Document(row["id"], row["text"], json.loads(row["metadata_json"]))
                     for row in rows]
         return self._read(query)
@@ -1273,12 +1278,13 @@ class DBAPIStorageProvider:
         def query(connection: Any) -> list[Chunk]:
             if after_chunk_id is None:
                 rows, _ = self._execute(connection,
-                    "SELECT id, document_id, text, ordinal, metadata_json FROM selfmemo_chunks "
-                    "ORDER BY id LIMIT %s", (limit,))
+                    f"SELECT id, document_id, text, ordinal, metadata_json FROM selfmemo_chunks "
+                    f"ORDER BY {self._keyset_column('id')} LIMIT %s", (limit,))
             else:
                 rows, _ = self._execute(connection,
-                    "SELECT id, document_id, text, ordinal, metadata_json FROM selfmemo_chunks "
-                    "WHERE id>%s ORDER BY id LIMIT %s", (after_chunk_id, limit))
+                    f"SELECT id, document_id, text, ordinal, metadata_json FROM selfmemo_chunks "
+                    f"WHERE {self._keyset_column('id')}>{self._keyset_parameter()} "
+                    f"ORDER BY {self._keyset_column('id')} LIMIT %s", (after_chunk_id, limit))
             return [Chunk(row["id"], row["document_id"], row["text"], int(row["ordinal"]),
                           json.loads(row["metadata_json"])) for row in rows]
         return self._read(query)
@@ -1583,14 +1589,15 @@ class DBAPIStorageProvider:
         def query(connection: Any) -> list[Document]:
             if after_document_id is None:
                 rows, _ = self._execute(connection,
-                    "SELECT document_id, text, metadata_json "
-                    "FROM selfmemo_replication_bootstrap_target_documents "
-                    "WHERE run_id=%s ORDER BY document_id LIMIT %s", (run_id.strip(), limit))
+                    f"SELECT document_id, text, metadata_json "
+                    f"FROM selfmemo_replication_bootstrap_target_documents "
+                    f"WHERE run_id=%s ORDER BY {self._keyset_column('document_id')} LIMIT %s", (run_id.strip(), limit))
             else:
                 rows, _ = self._execute(connection,
-                    "SELECT document_id, text, metadata_json "
-                    "FROM selfmemo_replication_bootstrap_target_documents "
-                    "WHERE run_id=%s AND document_id>%s ORDER BY document_id LIMIT %s",
+                    f"SELECT document_id, text, metadata_json "
+                    f"FROM selfmemo_replication_bootstrap_target_documents "
+                    f"WHERE run_id=%s AND {self._keyset_column('document_id')}>{self._keyset_parameter()} "
+                    f"ORDER BY {self._keyset_column('document_id')} LIMIT %s",
                     (run_id.strip(), after_document_id, limit))
             return [Document(row["document_id"], row["text"], json.loads(row["metadata_json"]))
                     for row in rows]
@@ -1606,14 +1613,15 @@ class DBAPIStorageProvider:
         def query(connection: Any) -> list[Chunk]:
             if after_chunk_id is None:
                 rows, _ = self._execute(connection,
-                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
-                    "FROM selfmemo_replication_bootstrap_target_chunks "
-                    "WHERE run_id=%s ORDER BY chunk_id LIMIT %s", (run_id.strip(), limit))
+                    f"SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    f"FROM selfmemo_replication_bootstrap_target_chunks "
+                    f"WHERE run_id=%s ORDER BY {self._keyset_column('chunk_id')} LIMIT %s", (run_id.strip(), limit))
             else:
                 rows, _ = self._execute(connection,
-                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
-                    "FROM selfmemo_replication_bootstrap_target_chunks "
-                    "WHERE run_id=%s AND chunk_id>%s ORDER BY chunk_id LIMIT %s",
+                    f"SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    f"FROM selfmemo_replication_bootstrap_target_chunks "
+                    f"WHERE run_id=%s AND {self._keyset_column('chunk_id')}>{self._keyset_parameter()} "
+                    f"ORDER BY {self._keyset_column('chunk_id')} LIMIT %s",
                     (run_id.strip(), after_chunk_id, limit))
             return [Chunk(row["chunk_id"], row["document_id"], row["text"], int(row["ordinal"]),
                           json.loads(row["metadata_json"])) for row in rows]
@@ -1702,11 +1710,11 @@ class DBAPIStorageProvider:
             self._accept_bootstrap_fence(connection, replication_group, fencing_token)
             if after_document_id is None:
                 rows, _ = self._execute(connection,
-                    "SELECT id FROM selfmemo_documents ORDER BY id LIMIT %s", (limit,))
+                    f"SELECT id FROM selfmemo_documents ORDER BY {self._keyset_column('id')} LIMIT %s", (limit,))
             else:
                 rows, _ = self._execute(connection,
-                    "SELECT id FROM selfmemo_documents WHERE id>%s ORDER BY id LIMIT %s",
-                    (after_document_id, limit))
+                    f"SELECT id FROM selfmemo_documents WHERE {self._keyset_column('id')}>{self._keyset_parameter()} "
+                    f"ORDER BY {self._keyset_column('id')} LIMIT %s", (after_document_id, limit))
             deleted = []
             for row in rows:
                 document_id = row["id"]
