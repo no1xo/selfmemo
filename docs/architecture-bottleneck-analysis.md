@@ -150,9 +150,11 @@ idle, leased, closed) and adds cumulative acquisition contention counters:
 acquire_wait_count, acquire_wait_seconds_total,
 acquire_wait_seconds_max, and acquire_timeouts.
 
-Wait duration measures only time spent blocked because all pool slots were
-occupied. It excludes connection-factory creation time, time spent executing
-SQL, and database lock waits. Immediate acquisitions do not increment wait
+Wait duration measures time blocked because all pool capacity is unavailable:
+connections may be leased or reserved by another thread creating a connection.
+Consequently, a waiter can include another thread's factory duration; the
+metric does not separately measure factory time. It excludes SQL execution and
+database lock waits. Immediate acquisitions do not increment wait
 counters. Timeout attempts are included in wait_count and separately counted
 in acquire_timeouts. Counters are process-local and cumulative for the lifetime
 of the pool; they are not reset automatically and are not a substitute for
