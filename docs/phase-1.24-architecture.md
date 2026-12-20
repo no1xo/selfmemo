@@ -27,6 +27,8 @@ Every primary document mutation supported by DBAPIStorageProvider writes its doc
 
 The implementation allocates a journal sequence by updating a singleton transactional clock row after the document mutation and before commit. The row lock is held through commit. A competing writer cannot allocate the next sequence until the prior transaction commits or rolls back. This serializes journal sequence allocation with commit order on PostgreSQL, MySQL, and MariaDB; a non-transactional auto-increment or sequence alone would not provide this guarantee.
 
+Keyset cursors use bytewise ordering on all three SQL dialects so a PostgreSQL primary and MySQL/MariaDB replica traverse mixed-case identifiers in the same order.
+
 The journal is append-only:
 - one header row per mutation, containing sequence, document ID, operation, and document payload;
 - child chunk rows keyed by journal sequence and chunk ID;
