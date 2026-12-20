@@ -196,3 +196,15 @@ Parallel mode requires the primary provider and every selected replica provider 
 The synthetic benchmark `benchmarks/sql_replication_fanout.py` exercises the real `SQLReplicationEngine` orchestration with thread-safe deterministic providers. It varies target count and injects per-apply latency, then verifies that all expected outbox operations were applied and acknowledged. CI compares sequential and parallel elapsed time for 1, 2, 4, and 8 targets. These results are not a real SQL/network performance forecast; they isolate target-level fan-out behavior. With one target there is no fan-out gain. Actual benefit depends on target count, provider concurrency safety, SQL pool headroom, and replica-side latency.
 
 Correctness guardrails: target-level leases and fencing remain unchanged; operations within one target are never reordered; outbox acknowledgements remain revision-checked; the default execution path remains sequential.
+
+## Phase 1.34 — bounded transactional SQL replication batching
+
+The per-item replication path opened one replica transaction per event, repeatedly acquired/locked the replica fencing row, and opened one primary transaction for each revision-checked acknowledgement. Phase 1.34 adds opt-in `batch_size` (1–256, default 1) for DB-API SQL providers.
+
+For each target batch, the replica provider validates all mutation payloads before opening a transaction, locks and checks the target fencing row once, then applies document upserts/deletes sequentially in one all-or-nothing transaction. The primary uses a bounded tuple-key delete to acknowledge matching `(id, revision)` rows in one transaction. No operations within a target are parallelized or reordered. Different targets may still use Phase 1.33 bounded fan-out.
+
+If replica batch apply fails, the worker falls back to ordered single-item apply/ack so one malformed or poison event does not block valid events. If the replica batch commits but primary batch acknowledgement fails ambiguously, the worker retries only the acknowledgements individually; it does not reapply the committed batch in that branch. If batch apply itself has an ambiguous commit outcome, idempotent single-item replay is safe. Delivery remains at-least-once, not exactly-once.
+
+Custom providers with neither batch method retain the sequential fallback. A provider exposing only one half of the batch contract is rejected. Custom implementations must guarantee atomic all-or-nothing batch application, ordered mutation processing, and idempotent upsert/delete behavior. Batch mode is opt-in; no default is changed.
+
+`benchmarks/sql_replication_batching.py` measures live PostgreSQL-primary to MySQL/MariaDB-replica reconciliation with batch sizes 1, 4, 16, and 64. The timed interval includes fencing, replica apply, and primary acknowledgements; primary document/outbox creation is excluded. CI validates exact outbox drainage and publishes measured throughput without asserting a fixed speedup. This avoids treating shared CI hardware as a production capacity oracle.
