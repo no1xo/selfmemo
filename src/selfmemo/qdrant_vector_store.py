@@ -335,6 +335,58 @@ class QdrantVectorStore:
             ))
         return results
 
+    def search_vectors_batch(
+        self, query_vectors: Sequence[Sequence[float]], *,
+        space: EmbeddingSpace, limit: int = 5,
+    ) -> list[list[SearchResult]]:
+        """Search multiple vectors through Qdrant's batch query endpoint."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if not isinstance(space, EmbeddingSpace):
+            raise TypeError("space must be an EmbeddingSpace")
+        if isinstance(query_vectors, (str, bytes)):
+            raise TypeError("query_vectors must be a sequence of vectors")
+        vectors = [
+            self._validate_vector(vector, space.dimensions)
+            for vector in query_vectors
+        ]
+        if not vectors:
+            return []
+
+        self._ensure_open()
+        collection = self._collection_name(space)
+        with self._lock:
+            if not self._call(lambda: self.client.collection_exists(collection_name=collection)):
+                return [[] for _ in vectors]
+            requests = [
+                self._models.QueryRequest(
+                    query=list(vector), limit=limit,
+                    with_payload=True, with_vector=False,
+                )
+                for vector in vectors
+            ]
+            responses = self._call(lambda: self.client.query_batch_points(
+                collection_name=collection, requests=requests,
+            ))
+        if len(responses) != len(vectors):
+            raise RuntimeError("Qdrant batch query returned an unexpected result count")
+
+        output: list[list[SearchResult]] = []
+        for response in responses:
+            results = []
+            for point in response.points:
+                payload = point.payload or {}
+                results.append(SearchResult(
+                    document_id=str(payload["document_id"]),
+                    chunk_id=str(payload["chunk_id"]),
+                    text=str(payload.get("text", "")),
+                    score=float(point.score),
+                    metadata=json.loads(payload.get("metadata_json", "{}")),
+                    source="qdrant-vector",
+                ))
+            output.append(results)
+        return output
+
     def delete_document(self, document_id: str, *, space: EmbeddingSpace | None = None) -> int:
         if not isinstance(document_id, str) or not document_id.strip():
             raise ValueError("document_id must not be empty")
