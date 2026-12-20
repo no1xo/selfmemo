@@ -192,6 +192,50 @@ jobs:
           path: benchmark-results/sqlite-numpy-batch-block-sweep.json
           if-no-files-found: error
           retention-days: 14
+      - name: Profile SQLite batch retrieval stages
+        run: |
+          mkdir -p benchmark-results
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python benchmarks/sqlite_batch_search_stage_profile.py --counts 1000 --dimensions 384 --queries 4 --repeats 1 --k 10 > benchmark-results/sqlite-batch-search-stage-profile.json
+          else
+            python benchmarks/sqlite_batch_search_stage_profile.py --counts 1000,5000,10000 --dimensions 384 --queries 64 --repeats 5 --k 10 > benchmark-results/sqlite-batch-search-stage-profile.json
+          fi
+          cat benchmark-results/sqlite-batch-search-stage-profile.json
+      - name: Validate SQLite batch retrieval stage profile
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/sqlite-batch-search-stage-profile.json").read_text())
+          assert report["benchmark"] == "sqlite-batch-search-stage-profile"
+          assert report["synthetic"] is True
+          expected = [1000] if "${{ github.event_name }}" == "pull_request" else [1000, 5000, 10000]
+          assert [item["vectors"] for item in report["results"]] == expected
+          required = {
+              "snapshot_probe", "cache_lookup", "matrix_multiply_and_cosine",
+              "topk_partition_ties_and_order", "selected_row_sql_fetch",
+              "metadata_decode_and_result_objects", "scoring_plus_ranking",
+              "hydration_plus_decode", "public_batch_api_end_to_end",
+          }
+          for item in report["results"]:
+              assert item["reconstructed_top_k_exact"] is True
+              assert item["public_api_result_count"] == item["queries"] * item["k"]
+              assert item["cache_array_bytes"] > 0
+              assert item["hydrated_unique_rows_per_block"] > 0
+              assert set(item["stage_timings"]) == required
+              for metrics in item["stage_timings"].values():
+                  assert metrics["p50_ms"] > 0
+                  assert metrics["p95_ms"] > 0
+                  assert metrics["mean_ms"] > 0
+          print("Validated stage coverage, positive timings, and exact reconstructed top-k parity.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-batch-search-stage-profile-report
+          path: benchmark-results/sqlite-batch-search-stage-profile.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Benchmark bounded SQLite snapshot probe
         run: |
           mkdir -p benchmark-results
