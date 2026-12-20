@@ -720,6 +720,26 @@ class DBAPIStorageProvider:
                 "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s", (sequence, run_id.strip()))
             return True
 
+    def fail_replication_bootstrap_run(self, run_id: str) -> bool:
+        """Release a failed run's target claim while retaining its durable evidence."""
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT target_backend_id, status FROM selfmemo_replication_bootstrap_runs "
+                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
+            if not rows:
+                return False
+            if rows[0]["status"] != "active":
+                return False
+            self._execute(connection,
+                "UPDATE selfmemo_replication_bootstrap_runs SET phase='failed', status='failed', "
+                "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s", (run_id.strip(),))
+            self._execute(connection,
+                "DELETE FROM selfmemo_replication_bootstrap_claims WHERE target_backend_id=%s AND run_id=%s",
+                (rows[0]["target_backend_id"], run_id.strip()))
+            return True
+
     def finish_replication_bootstrap_run(self, run_id: str, verified_watermark: int,
                                          *, consistent: bool) -> bool:
         if not isinstance(run_id, str) or not run_id.strip():
