@@ -638,6 +638,16 @@ class DBAPIStorageProvider:
                 "documents_complete": False, "chunks_complete": False, "fencing_token": 0,
             }
 
+    def active_replication_bootstrap_run(self, target_backend_id: str) -> str | None:
+        if not isinstance(target_backend_id, str) or not target_backend_id.strip():
+            raise ValueError("target_backend_id must be a non-empty string")
+        def query(connection: Any) -> str | None:
+            rows, _ = self._execute(connection,
+                "SELECT run_id FROM selfmemo_replication_bootstrap_claims "
+                "WHERE target_backend_id=%s", (target_backend_id.strip(),))
+            return str(rows[0]["run_id"]) if rows else None
+        return self._read(query)
+
     def get_replication_bootstrap_run(self, run_id: str) -> dict[str, object] | None:
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("run_id must be a non-empty string")
@@ -920,7 +930,7 @@ class DBAPIStorageProvider:
             return True
 
     def fail_replication_bootstrap_run(self, run_id: str) -> bool:
-        """Release a failed run's target claim while retaining its durable evidence."""
+        """Mark a run failed but retain its target claim until explicit operator release."""
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("run_id must be a non-empty string")
         with self._transaction() as connection:
@@ -934,6 +944,19 @@ class DBAPIStorageProvider:
             self._execute(connection,
                 "UPDATE selfmemo_replication_bootstrap_runs SET phase='failed', status='failed', "
                 "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s", (run_id.strip(),))
+            # Keep the target claim until an operator explicitly releases it;
+            # ordinary outbox workers must not mutate a partially bootstrapped replica.
+            return True
+
+    def release_failed_replication_bootstrap_claim(self, run_id: str) -> bool:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT target_backend_id, status FROM selfmemo_replication_bootstrap_runs "
+                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
+            if not rows or rows[0]["status"] != "failed":
+                return False
             self._execute(connection,
                 "DELETE FROM selfmemo_replication_bootstrap_claims WHERE target_backend_id=%s AND run_id=%s",
                 (rows[0]["target_backend_id"], run_id.strip()))
