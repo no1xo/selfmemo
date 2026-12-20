@@ -108,8 +108,10 @@ class ConsistencyAuditTests(unittest.TestCase):
             Chunk("shared-chunk", "doc-a", "first chunk", 0),
             Chunk("shared-chunk", "doc-b", "second chunk", 0),
         ]
-        self.store.upsert_document(document_a, chunks[:1])
-        self.store.upsert_document(document_b, chunks[1:])
+        # Exercise the provider-neutral audit contract with a corpus that
+        # permits document-scoped chunk IDs (SQLiteStore itself enforces
+        # globally unique chunk IDs in its local chunk table).
+        self.store.list_document_chunks = lambda: chunks
         self.vectors.upsert_vectors([
             VectorRecord(
                 "doc-a", "shared-chunk", self.embedding.space,
