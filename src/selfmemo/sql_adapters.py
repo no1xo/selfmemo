@@ -1319,6 +1319,18 @@ class DBAPIStorageProvider:
                 (lease_value, item_id, revision, worker_id, fencing_token))
             return count == 1
 
+    def release_claimed_vector_sync(
+        self, item_id: int, revision: int, *, worker_id: str, fencing_token: int,
+    ) -> bool:
+        database_now = "clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)"
+        with self._transaction() as connection:
+            _, count = self._execute(connection,
+                "UPDATE selfmemo_vector_sync_outbox SET claim_owner=NULL, claim_until=NULL "
+                "WHERE id=%s AND revision=%s AND claim_owner=%s AND claim_token=%s "
+                + "AND claim_until>" + database_now,
+                (item_id, revision, worker_id, fencing_token))
+            return count == 1
+
     def complete_claimed_vector_sync(
         self, item_id: int, revision: int, *, worker_id: str, fencing_token: int,
     ) -> bool:
