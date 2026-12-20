@@ -95,6 +95,24 @@ jobs:
         env:
           SELFMEMO_SQL_INTEGRATION: "1"
         run: python -m unittest discover -s tests -p 'test_sql_adapters_integration.py' -v
+      - name: Benchmark PostgreSQL journal contention
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: postgres
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+        run: python benchmarks/sql_replication_journal.py --dialect postgresql --workers 1,2,4 --iterations 40 --warmup 5 --payload-bytes 256 --chunks 1
+      - name: Benchmark MySQL journal contention
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: selfmemo
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+        run: python benchmarks/sql_replication_journal.py --dialect mysql --workers 1,2,4 --iterations 40 --warmup 5 --payload-bytes 256 --chunks 1
+      - name: Benchmark MariaDB journal contention
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: selfmemo
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+        run: python benchmarks/sql_replication_journal.py --dialect mariadb --workers 1,2,4 --iterations 40 --warmup 5 --payload-bytes 256 --chunks 1
 
   fastembed-real-model:
     runs-on: ubuntu-latest
