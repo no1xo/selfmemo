@@ -61,16 +61,21 @@ def run_case(count: int, dimensions: int, queries: int, k: int, repeats: int, se
     ids = np.asarray([f"chunk-{i:08d}" for i in range(count)])
 
     started = time.perf_counter()
+    norms64 = np.linalg.norm(raw64, axis=1)
+    build64_ms = (time.perf_counter() - started) * 1000
+
+    started = time.perf_counter()
     raw32 = raw64.astype(np.float32)
-    build_ms = (time.perf_counter() - started) * 1000
+    norms32 = np.linalg.norm(raw32, axis=1)
+    build32_ms = (time.perf_counter() - started) * 1000
     query32 = query64.astype(np.float32)
 
     current_samples, reduced_samples = [], []
     exact_matches = 0
     max_abs_error = 0.0
     for q64, q32 in zip(query64, query32):
-        current_stats, reference = measure(lambda: score64(raw64, norms64, q64), repeats)
-        reduced_stats, candidate = measure(lambda: score32(raw32, norms32, q32), repeats)
+        current_stats, reference = measure(lambda: score64(raw64, q64), repeats)
+        reduced_stats, candidate = measure(lambda: score32(raw32, q32), repeats)
         current_samples.append(current_stats["p50_ms"] / 1000)
         reduced_samples.append(reduced_stats["p50_ms"] / 1000)
         max_abs_error = max(max_abs_error, float(np.max(np.abs(reference - candidate.astype(np.float64)))))
