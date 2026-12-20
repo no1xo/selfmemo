@@ -121,6 +121,34 @@ jobs:
         run: |
           python benchmarks/sql_replication_journal.py --dialect mariadb --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 > benchmark-results/mariadb.json
           cat benchmark-results/mariadb.json
+      - name: Validate SQL benchmark reports
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          expected_workers = {1, 2, 4, 8, 16}
+          expected_statements = {
+              "clock_update",
+              "clock_select",
+              "journal_header_insert",
+              "journal_chunk_insert",
+          }
+          for dialect in ("postgresql", "mysql", "mariadb"):
+              path = Path("benchmark-results") / f"{dialect}.json"
+              report = json.loads(path.read_text(encoding="utf-8"))
+              assert report["dialect"] == dialect, (path, report["dialect"])
+              assert set(report["worker_levels"]) == expected_workers, path
+              assert len(report["results"]) == len(expected_workers), path
+              for result in report["results"]:
+                  assert result["successful_writes"] == report["iterations_per_worker_level"], (path, result)
+                  assert not result["errors"], (path, result["errors"])
+                  assert set(result["journal_statement_ms"]) == expected_statements, (path, result)
+                  for name, metrics in result["journal_statement_ms"].items():
+                      assert metrics["count"] == report["iterations_per_worker_level"], (path, result["workers"], name, metrics)
+                      assert metrics["p50"] is not None and metrics["p95"] is not None and metrics["p99"] is not None, (path, result["workers"], name, metrics)
+              print(f"Validated {dialect}: {len(report['results'])} worker levels, {report['iterations_per_worker_level']} writes each")
+          PY
       - name: Upload SQL benchmark reports
         uses: actions/upload-artifact@v4
         with:
