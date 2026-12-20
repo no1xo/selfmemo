@@ -8,7 +8,7 @@ import time
 import tracemalloc
 
 from selfmemo import EmbeddingSpace, SQLiteVectorStore, VectorRecord
-from selfmemo.vector_store import _cosine_similarity
+from selfmemo.vector_store import SearchResult, _cosine_similarity
 
 
 def parse_int_list(value: str, *, minimum: int) -> list[int]:
@@ -31,19 +31,28 @@ def percentile(values: list[float], fraction: float) -> float:
 
 
 def full_sort_search(store: SQLiteVectorStore, query: tuple[float, ...], *,
-                     space: EmbeddingSpace, limit: int) -> list[str]:
+                     space: EmbeddingSpace, limit: int) -> list[SearchResult]:
     rows = store._connection.execute(
-        """SELECT chunk_id, vector_json FROM vectors
+        """SELECT document_id, chunk_id, vector_json, metadata_json, text FROM vectors
            WHERE provider=? AND model=? AND version=? AND dimensions=?""",
         (space.provider, space.model, space.version, space.dimensions),
     ).fetchall()
     ranked = [
-        (_cosine_similarity(query, json.loads(row["vector_json"])), row["chunk_id"])
+        (_cosine_similarity(query, json.loads(row["vector_json"])), row)
         for row in rows
     ]
-    ranked.sort(key=lambda item: (-item[0], item[1]))
-    return [chunk_id for _, chunk_id in ranked[:limit]]
-
+    ranked.sort(key=lambda item: (-item[0], item[1]["chunk_id"]))
+    return [
+        SearchResult(
+            document_id=row["document_id"],
+            chunk_id=row["chunk_id"],
+            text=row["text"],
+            score=score,
+            metadata=json.loads(row["metadata_json"]),
+            source="sqlite-vector",
+        )
+        for score, row in ranked[:limit]
+    ]
 
 def measure_peak_bytes(function) -> int:
     tracemalloc.start()
@@ -72,7 +81,7 @@ def run_case(vector_count: int, dimensions: int, query_count: int, k: int) -> di
         ]
 
         # Warm both code paths before collecting latency samples.
-        expected = full_sort_search(store, queries[0], space=space, limit=k)
+        expected = [item.chunk_id for item in full_sort_search(store, queries[0], space=space, limit=k)]
         actual = [item.chunk_id for item in store.search_vectors(queries[0], space=space, limit=k)]
         if actual != expected:
             raise AssertionError("heap top-k differs from full-sort exact results")
@@ -82,7 +91,7 @@ def run_case(vector_count: int, dimensions: int, query_count: int, k: int) -> di
         exact_matches = 0
         for query in queries:
             start = time.perf_counter_ns()
-            baseline = full_sort_search(store, query, space=space, limit=k)
+            baseline = [item.chunk_id for item in full_sort_search(store, query, space=space, limit=k)]
             baseline_ms.append((time.perf_counter_ns() - start) / 1_000_000)
             start = time.perf_counter_ns()
             heap = [item.chunk_id for item in store.search_vectors(query, space=space, limit=k)]
