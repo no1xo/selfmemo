@@ -22,12 +22,29 @@ class SyntheticSQL:
         self.lock = threading.RLock()
         self.apply_delay_seconds = apply_delay_seconds
         self.outbox: list[dict[str, object]] = []
+        self.documents: dict[str, Document] = {}
         self.next_id = 1
         self.leases: dict[str, dict[str, object]] = {}
         self.fences: dict[str, int] = {}
         self.applied = 0
 
+    def upsert_document(self, document, chunks):
+        with self.lock:
+            self.documents[document.id] = document
+
+    def get_document(self, document_id):
+        with self.lock:
+            return self.documents.get(document_id)
+
+    def delete_document(self, document_id):
+        with self.lock:
+            return self.documents.pop(document_id, None) is not None
+
+    def search(self, query, *, limit=5):
+        return []
+
     def upsert_document_with_replication_outbox(self, document, chunks, target_backend_ids):
+        self.upsert_document(document, chunks)
         payload = {
             "document": {"id": document.id, "text": document.text, "metadata": document.metadata},
             "chunks": [
@@ -48,6 +65,7 @@ class SyntheticSQL:
         return queued
 
     def delete_document_with_replication_outbox(self, document_id, target_backend_ids):
+        self.delete_document(document_id)
         queued = []
         with self.lock:
             for target_id in target_backend_ids:
@@ -121,6 +139,15 @@ class SyntheticSQL:
             if fencing_token < self.fences.get(replication_group, 0):
                 return False
             self.fences[replication_group] = fencing_token
+            if operation == "upsert":
+                raw = payload["document"]
+                self.documents[document_id] = Document(
+                    raw["id"], raw["text"], raw.get("metadata", {})
+                )
+            elif operation == "delete":
+                self.documents.pop(document_id, None)
+            else:
+                raise ValueError("unsupported operation")
             self.applied += 1
         return True
 
