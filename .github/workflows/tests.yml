@@ -105,6 +105,14 @@ jobs:
         run: |
           python benchmarks/sql_replication_journal.py --dialect postgresql --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 > benchmark-results/postgresql.json
           cat benchmark-results/postgresql.json
+      - name: Benchmark PostgreSQL UPDATE RETURNING comparison
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: postgres
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+        run: |
+          python benchmarks/sql_replication_journal.py --dialect postgresql --clock-mode postgresql-update-returning --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 > benchmark-results/postgresql-update-returning.json
+          cat benchmark-results/postgresql-update-returning.json
       - name: Benchmark MySQL journal contention
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
@@ -134,20 +142,37 @@ jobs:
               "journal_header_insert",
               "journal_chunk_insert",
           }
-          for dialect in ("postgresql", "mysql", "mariadb"):
-              path = Path("benchmark-results") / f"{dialect}.json"
+          reports = (
+              ("postgresql", "default", "postgresql.json"),
+              ("postgresql", "postgresql-update-returning", "postgresql-update-returning.json"),
+              ("mysql", "default", "mysql.json"),
+              ("mariadb", "default", "mariadb.json"),
+          )
+          for dialect, clock_mode, filename in reports:
+              path = Path("benchmark-results") / filename
               report = json.loads(path.read_text(encoding="utf-8"))
               assert report["dialect"] == dialect, (path, report["dialect"])
+              assert report["clock_mode"] == clock_mode, (path, report["clock_mode"])
               assert set(report["worker_levels"]) == expected_workers, path
               assert len(report["results"]) == len(expected_workers), path
               for result in report["results"]:
-                  assert result["successful_writes"] == report["iterations_per_worker_level"], (path, result)
+                  iterations = report["iterations_per_worker_level"]
+                  assert result["successful_writes"] == iterations, (path, result)
                   assert not result["errors"], (path, result["errors"])
                   assert set(result["journal_statement_ms"]) == expected_statements, (path, result)
+                  expected_counts = {
+                      "clock_update": iterations,
+                      "clock_select": iterations if clock_mode == "default" else 0,
+                      "journal_header_insert": iterations,
+                      "journal_chunk_insert": iterations,
+                  }
                   for name, metrics in result["journal_statement_ms"].items():
-                      assert metrics["count"] == report["iterations_per_worker_level"], (path, result["workers"], name, metrics)
-                      assert metrics["p50"] is not None and metrics["p95"] is not None and metrics["p99"] is not None, (path, result["workers"], name, metrics)
-              print(f"Validated {dialect}: {len(report['results'])} worker levels, {report['iterations_per_worker_level']} writes each")
+                      assert metrics["count"] == expected_counts[name], (path, result["workers"], name, metrics)
+                      if expected_counts[name]:
+                          assert metrics["p50"] is not None and metrics["p95"] is not None and metrics["p99"] is not None, (path, result["workers"], name, metrics)
+                      else:
+                          assert metrics["p50"] is None and metrics["p95"] is None and metrics["p99"] is None, (path, result["workers"], name, metrics)
+              print(f"Validated {dialect}/{clock_mode}: {len(report['results'])} worker levels, {report['iterations_per_worker_level']} writes each")
           PY
       - name: Upload SQL benchmark reports
         uses: actions/upload-artifact@v4
