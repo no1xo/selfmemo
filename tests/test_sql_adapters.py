@@ -84,6 +84,25 @@ class SQLAdapterTests(unittest.TestCase):
             [Chunk("a-chunk", "a-doc", "has chunks", 0, {"ordinal": 0})],
         )
 
+    def test_inventory_keyset_pages_are_bounded_and_deterministic(self):
+        for document_id in ("page-a", "page-b", "page-c"):
+            self.store.upsert_document(
+                Document(document_id, document_id),
+                [Chunk(document_id + "-chunk", document_id, document_id, 0)],
+            )
+        first_docs = self.store.list_documents_page(limit=2)
+        second_docs = self.store.list_documents_page(after_document_id=first_docs[-1].id, limit=2)
+        self.assertEqual([item.id for item in first_docs], ["page-a", "page-b"])
+        self.assertEqual([item.id for item in second_docs], ["page-c"])
+        first_chunks = self.store.list_document_chunks_page(limit=2)
+        second_chunks = self.store.list_document_chunks_page(after_chunk_id=first_chunks[-1].id, limit=2)
+        self.assertEqual(len(first_chunks), 2)
+        self.assertEqual([item.id for item in second_chunks], ["page-c-chunk"])
+        with self.assertRaises(ValueError):
+            self.store.list_documents_page(limit=True)
+        with self.assertRaises(ValueError):
+            self.store.list_document_chunks_page(after_chunk_id="")
+
     def test_upsert_replaces_chunks_atomically(self):
         self.store.upsert_document(
             Document("doc-1", "old term"), [Chunk("old", "doc-1", "old term", 0)])
