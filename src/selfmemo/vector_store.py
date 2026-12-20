@@ -67,7 +67,7 @@ class SQLiteVectorStore:
             prepared.append((record.document_id, record.chunk_id, record.space.provider,
                 record.space.model, record.space.version, record.space.dimensions,
                 json.dumps(values), json.dumps(record.metadata, ensure_ascii=False), record.text))
-        with self._connection:
+        with self._cache_lock, self._connection:
             for document_id, provider, model, version, dimensions in namespaces:
                 self._connection.execute("""
                     DELETE FROM vectors WHERE document_id=? AND provider=? AND model=?
@@ -78,6 +78,8 @@ class SQLiteVectorStore:
                                     dimensions, vector_json, metadata_json, text)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, prepared)
+            if prepared:
+                self._clear_numpy_cache()
 
     def list_vectors(self, *, space: EmbeddingSpace) -> list[dict[str, object]]:
         """Inspect raw vector rows in one embedding space without decoding JSON payloads."""
@@ -216,6 +218,16 @@ class SQLiteVectorStore:
                        limit: int = 5) -> list[SearchResult]:
         if limit <= 0: raise ValueError("limit must be positive")
         query = _validated_vector(query_vector, space.dimensions)
+        if self.numpy_cache_max_bytes:
+            try:
+                with self._cache_lock:
+                    cached_results = self._search_numpy_snapshot(query, space=space, limit=limit)
+                if cached_results is not None:
+                    return cached_results
+            except ImportError as exc:
+                raise RuntimeError(
+                    "NumPy exact cache requires the optional dependency; install selfmemo[vector-numpy]"
+                ) from exc
         rows = self._connection.execute("""
             SELECT document_id, chunk_id, vector_json, metadata_json, text FROM vectors
             WHERE provider=? AND model=? AND version=?
@@ -240,7 +252,7 @@ class SQLiteVectorStore:
             source="sqlite-vector") for score, row in ranked]
 
     def delete_document(self, document_id: str, *, space: EmbeddingSpace | None = None) -> int:
-        with self._connection:
+        with self._cache_lock, self._connection:
             if space is None:
                 cursor = self._connection.execute("DELETE FROM vectors WHERE document_id=?", (document_id,))
             else:
@@ -248,7 +260,10 @@ class SQLiteVectorStore:
                     DELETE FROM vectors WHERE document_id=? AND provider=? AND model=?
                     AND version=? AND dimensions=?
                 """, (document_id, space.provider, space.model, space.version, space.dimensions))
-            return cursor.rowcount
+            deleted = cursor.rowcount
+            if deleted:
+                self._clear_numpy_cache()
+            return deleted
 
     def close(self) -> None: self._connection.close()
     def __enter__(self) -> "SQLiteVectorStore": return self
