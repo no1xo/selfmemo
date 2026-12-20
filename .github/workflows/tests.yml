@@ -113,6 +113,40 @@ jobs:
           path: benchmark-results/sqlite-float32-adaptive-refinement.json
           if-no-files-found: error
           retention-days: 14
+      - name: Evaluate batched NumPy exact SQLite retrieval
+        run: |
+          mkdir -p benchmark-results
+          python benchmarks/sqlite_batched_numpy_exact_search.py --counts 1000,5000,10000 --batch-sizes 1,4,16,32 --dimensions 384 --k 10 --repeats 5 > benchmark-results/sqlite-batched-numpy-exact-search.json
+          cat benchmark-results/sqlite-batched-numpy-exact-search.json
+      - name: Validate batched NumPy exact SQLite retrieval
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/sqlite-batched-numpy-exact-search.json").read_text())
+          assert report["benchmark"] == "sqlite-batched-numpy-exact-search"
+          assert report["synthetic"] is True
+          assert [item["vectors"] for item in report["results"]] == [1000, 5000, 10000]
+          for corpus in report["results"]:
+              assert corpus["external_write_invalidation_parity"] is True
+              assert corpus["all_batches_exact"] is True
+              assert [item["batch_size"] for item in corpus["results"]] == [1, 4, 16, 32]
+              for item in corpus["results"]:
+                  assert item["exact_top_k_matches"] == item["exact_top_k_total"] == item["batch_size"]
+                  assert item["throughput_speedup_p50"] > 0
+                  assert item["score_matrix_bytes"] == corpus["vectors"] * item["batch_size"] * 8
+                  assert item["batch_hydration_queries"] == 1
+          assert report["adversarial_ties"]["exact_top_k_match"] is True
+          assert report["adversarial_ties"]["exact_duplicate_tie_order"] is True
+          print("Validated batched exact top-k parity, bounded score-matrix memory, external-write invalidation, and tie ordering.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-batched-numpy-exact-search-report
+          path: benchmark-results/sqlite-batched-numpy-exact-search.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Benchmark bounded SQLite snapshot probe
         run: |
           mkdir -p benchmark-results
