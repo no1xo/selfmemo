@@ -36,12 +36,50 @@ class PoolTests(unittest.TestCase):
                     with pool.connection():
                         pass
         self.assertEqual(pool.stats["idle"], 2)
+        self.assertEqual(pool.stats["acquire_wait_count"], 1)
+        self.assertEqual(pool.stats["acquire_timeouts"], 1)
+        self.assertGreater(pool.stats["acquire_wait_seconds_total"], 0)
         with pool.connection() as reused:
             self.assertIn(reused, made)
         self.assertEqual(len(made), 2)
         pool.close()
         self.assertTrue(all(item.closed for item in made))
         self.assertEqual(pool.stats["created"], 0)
+
+    def test_wait_metrics_record_successful_capacity_wait(self):
+        pool = DBAPIConnectionPool(lambda: FakeConnection(), max_size=1, acquire_timeout=1)
+        entered = threading.Event()
+        acquired = threading.Event()
+
+        def waiter():
+            entered.set()
+            with pool.connection():
+                acquired.set()
+
+        with pool.connection():
+            thread = threading.Thread(target=waiter)
+            thread.start()
+            self.assertTrue(entered.wait(1))
+            time.sleep(0.03)
+        thread.join(1)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(acquired.is_set())
+        stats = pool.stats
+        self.assertEqual(stats["acquire_wait_count"], 1)
+        self.assertEqual(stats["acquire_timeouts"], 0)
+        self.assertGreater(stats["acquire_wait_seconds_total"], 0)
+        self.assertGreater(stats["acquire_wait_seconds_max"], 0)
+        pool.close()
+
+    def test_immediate_acquisition_does_not_count_as_wait(self):
+        pool = DBAPIConnectionPool(lambda: FakeConnection(), max_size=1)
+        with pool.connection():
+            pass
+        stats = pool.stats
+        self.assertEqual(stats["acquire_wait_count"], 0)
+        self.assertEqual(stats["acquire_wait_seconds_total"], 0)
+        self.assertEqual(stats["acquire_timeouts"], 0)
+        pool.close()
 
     def test_exception_discards_connection(self):
         made = []
