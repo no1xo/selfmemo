@@ -1086,3 +1086,18 @@ results_by_query = rag.search_semantic_batch(
 ```
 
 The returned outer list preserves input query order; each inner list contains that query's ranked results. Empty input returns an empty list. The API validates query strings, embedding count/dimensions, and the vector store's batch result count.
+
+
+## Phase 1.61 — Batched hybrid retrieval
+
+`RAGEngine.search_hybrid_batch()` applies weighted Reciprocal Rank Fusion to multiple queries. Lexical retrieval remains query-scoped, while semantic embedding and any batch-capable vector-store search are issued through one semantic batch call. A `weight_resolver` may choose lexical and semantic weights independently for each query.
+
+```python
+results_by_query = rag.search_hybrid_batch(
+    ["database replication", "vector search"],
+    limit=5,
+    weight_resolver=lambda query: (2.0, 1.0) if "database" in query else (1.0, 2.0),
+)
+```
+
+The outer result list follows query order; each inner list contains that query's fused ranking. Existing vector stores without batch support retain the compatible single-query fallback.
