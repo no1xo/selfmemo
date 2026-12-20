@@ -142,6 +142,76 @@ class SQLiteVectorStore:
         self._numpy_cache_bytes += actual_bytes
         return matrix, norms, chunk_ids
 
+    def _search_numpy_snapshot(self, query: tuple[float, ...], *, space: EmbeddingSpace,
+                               limit: int) -> list[SearchResult] | None:
+        """Run an exact NumPy search inside a consistent SQLite read snapshot."""
+        import numpy as np
+
+        key = (space.provider, space.model, space.version, space.dimensions)
+        for _ in range(3):
+            self._connection.execute("BEGIN")
+            try:
+                before = int(self._connection.execute("PRAGMA data_version").fetchone()[0])
+                self._connection.execute("""
+                    SELECT COUNT(*) FROM vectors
+                    WHERE provider=? AND model=? AND version=? AND dimensions=?
+                """, key).fetchone()
+                after = int(self._connection.execute("PRAGMA data_version").fetchone()[0])
+                if before != after:
+                    self._connection.rollback()
+                    continue
+                if any(entry[0] != after for entry in self._numpy_cache.values()):
+                    self._clear_numpy_cache()
+                snapshot = self._load_numpy_cache(space, after)
+                if snapshot is None:
+                    self._connection.rollback()
+                    return None
+                matrix, norms, chunk_ids = snapshot
+                if len(chunk_ids) == 0:
+                    self._connection.rollback()
+                    return []
+
+                query_array = np.asarray(query, dtype=np.float64)
+                scores = (matrix @ query_array) / (norms * np.linalg.norm(query_array))
+                take = min(limit, len(scores))
+                if take == len(scores):
+                    candidates = np.arange(len(scores))
+                else:
+                    partial = np.argpartition(-scores, take - 1)[:take]
+                    cutoff = float(np.min(scores[partial]))
+                    candidates = np.flatnonzero(scores >= cutoff)
+                ordered = candidates[np.lexsort((chunk_ids[candidates], -scores[candidates]))][:take]
+                selected_ids = [str(chunk_ids[index]) for index in ordered]
+                selected_scores = {str(chunk_ids[index]): float(scores[index]) for index in ordered}
+                rows_by_id = {}
+                for offset in range(0, len(selected_ids), 900):
+                    batch = selected_ids[offset:offset + 900]
+                    placeholders = ",".join("?" for _ in batch)
+                    rows = self._connection.execute(f"""
+                        SELECT document_id, chunk_id, metadata_json, text FROM vectors
+                        WHERE provider=? AND model=? AND version=? AND dimensions=?
+                          AND chunk_id IN ({placeholders})
+                    """, (*key, *batch))
+                    rows_by_id.update((row["chunk_id"], row) for row in rows)
+                results = [
+                    SearchResult(
+                        document_id=rows_by_id[chunk_id]["document_id"],
+                        chunk_id=chunk_id,
+                        text=rows_by_id[chunk_id]["text"],
+                        score=selected_scores[chunk_id],
+                        metadata=json.loads(rows_by_id[chunk_id]["metadata_json"]),
+                        source="sqlite-vector",
+                    )
+                    for chunk_id in selected_ids if chunk_id in rows_by_id
+                ]
+                self._connection.rollback()
+                return results
+            except Exception:
+                if self._connection.in_transaction:
+                    self._connection.rollback()
+                raise
+        raise RuntimeError("could not establish a stable SQLite read snapshot for NumPy search")
+
     def search_vectors(self, query_vector: Sequence[float], *, space: EmbeddingSpace,
                        limit: int = 5) -> list[SearchResult]:
         if limit <= 0: raise ValueError("limit must be positive")
