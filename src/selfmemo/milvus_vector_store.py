@@ -321,6 +321,57 @@ class MilvusVectorStore:
             ))
         return results
 
+    def search_vectors_batch(
+        self,
+        query_vectors: Sequence[Sequence[float]],
+        *,
+        space: EmbeddingSpace,
+        limit: int = 5,
+    ) -> list[list[SearchResult]]:
+        """Search multiple vectors in one Milvus request."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if not isinstance(space, EmbeddingSpace):
+            raise TypeError("space must be an EmbeddingSpace")
+        if isinstance(query_vectors, (str, bytes)):
+            raise TypeError("query_vectors must be a sequence of vectors")
+        vectors = [
+            self._validate_vector(vector, space.dimensions)
+            for vector in query_vectors
+        ]
+        if not vectors:
+            return []
+
+        collection = self._collection_name(space)
+        with self._lock:
+            if not self._call(lambda: self.client.has_collection(collection_name=collection)):
+                return [[] for _ in vectors]
+            response = self._call(lambda: self.client.search(
+                collection_name=collection,
+                data=[list(vector) for vector in vectors],
+                limit=limit,
+                output_fields=["document_id", "chunk_id", "text", "metadata_json"],
+                consistency_level="Strong",
+            ))
+        if len(response) != len(vectors):
+            raise RuntimeError("Milvus batch search returned an unexpected result count")
+
+        output: list[list[SearchResult]] = []
+        for hits in response:
+            results = []
+            for hit in hits:
+                entity = hit.get("entity") or {}
+                results.append(SearchResult(
+                    document_id=str(entity["document_id"]),
+                    chunk_id=str(entity["chunk_id"]),
+                    text=str(entity.get("text", "")),
+                    score=float(hit["distance"]),
+                    metadata=json.loads(entity.get("metadata_json") or "{}"),
+                    source="milvus-vector",
+                ))
+            output.append(results)
+        return output
+
     def delete_document(
         self, document_id: str, *, space: EmbeddingSpace | None = None,
     ) -> int:
