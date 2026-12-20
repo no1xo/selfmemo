@@ -80,6 +80,17 @@ jobs:
           path: benchmark-results/sqlite-snapshot-probe.json
           if-no-files-found: error
           retention-days: 14
+      - name: Benchmark exact NumPy top-k partition strategies
+        run: |
+          mkdir -p benchmark-results
+          python benchmarks/numpy_topk_partition.py --counts 1000,10000,100000 --repeats 100 --k 10 > benchmark-results/numpy-topk-partition.json
+          cat benchmark-results/numpy-topk-partition.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-topk-partition-benchmark-report
+          path: benchmark-results/numpy-topk-partition.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:

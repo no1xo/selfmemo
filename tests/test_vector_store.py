@@ -156,6 +156,21 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
             self.assertEqual([item.chunk_id for item in results], ["alpha", "beta", "delta"])
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_cache_positive_partition_preserves_cutoff_ties(self):
+        space = EmbeddingSpace("test", "partition-ties", "1", 3)
+        records = [
+            VectorRecord("doc", "best", space, (1, 0, 0)),
+            VectorRecord("doc", "zeta", space, (0.8, 0.6, 0)),
+            VectorRecord("doc", "alpha", space, (0.8, 0.6, 0)),
+            VectorRecord("doc", "gamma", space, (0.8, 0.6, 0)),
+            VectorRecord("doc", "worse", space, (0, 1, 0)),
+        ]
+        with SQLiteVectorStore(numpy_cache_max_bytes=4096) as store:
+            store.upsert_vectors(records)
+            results = store.search_vectors((1, 0, 0), space=space, limit=3)
+            self.assertEqual([item.chunk_id for item in results], ["best", "alpha", "gamma"])
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
     def test_numpy_cache_uses_aggregate_lru_budget_across_spaces(self):
         first = EmbeddingSpace("test", "first", "1", 2)
         second = EmbeddingSpace("test", "second", "1", 2)
