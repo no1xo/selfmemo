@@ -195,8 +195,8 @@ class SQLReplicationEngine:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
         if (isinstance(batch_size, bool) or not isinstance(batch_size, int)
-                or not 1 <= batch_size <= 10_000):
-            raise ValueError("batch_size must be an integer from 1 to 10000")
+                or not 1 <= batch_size <= 1000):
+            raise ValueError("batch_size must be an integer from 1 to 1000")
         pending = self.primary.pending_replication(limit=limit)
         by_target: dict[str, list[dict[str, object]]] = {}
         for item in pending:
