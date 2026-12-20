@@ -1747,6 +1747,31 @@ class DBAPIStorageProvider:
                 "scanned": len(rows),
             }
 
+    def repair_replication_bootstrap_chunk_drift_fenced(
+        self, replication_group: str, fencing_token: int, run_id: str,
+    ) -> int:
+        """Remove replica chunks not byte-for-byte represented by expected target staging."""
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        text_equal = (
+            "selfmemo_chunks.text=s.text" if self.dialect == "postgresql"
+            else "BINARY selfmemo_chunks.text=BINARY s.text"
+        )
+        metadata_equal = (
+            "selfmemo_chunks.metadata_json=s.metadata_json" if self.dialect == "postgresql"
+            else "BINARY selfmemo_chunks.metadata_json=BINARY s.metadata_json"
+        )
+        with self._transaction() as connection:
+            self._accept_bootstrap_fence(connection, replication_group, fencing_token)
+            _, deleted = self._execute(connection,
+                "DELETE FROM selfmemo_chunks WHERE NOT EXISTS ("
+                "SELECT 1 FROM selfmemo_replication_bootstrap_target_chunks s "
+                "WHERE s.run_id=%s AND s.chunk_id=selfmemo_chunks.id "
+                "AND s.document_id=selfmemo_chunks.document_id "
+                f"AND {text_equal} AND selfmemo_chunks.ordinal=s.ordinal AND {metadata_equal})",
+                (run_id.strip(),))
+            return max(0, deleted)
+
     def audit_replication_bootstrap_staging_fenced(
         self, replication_group: str, fencing_token: int, run_id: str,
     ) -> dict[str, object]:
