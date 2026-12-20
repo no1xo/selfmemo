@@ -785,7 +785,7 @@ class DBAPIStorageProvider:
             raise ValueError("cannot finish an inconsistent bootstrap run")
         with self._transaction() as connection:
             rows, _ = self._execute(connection,
-                "SELECT target_backend_id, journal_cursor, documents_complete, chunks_complete, status "
+                "SELECT target_backend_id, start_sequence, journal_cursor, documents_complete, chunks_complete, status "
                 "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
                 (run_id.strip(),))
             if not rows or rows[0]["status"] != "active":
@@ -795,7 +795,7 @@ class DBAPIStorageProvider:
                 "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1 FOR UPDATE")
             if not clock:
                 raise RuntimeError("replication journal clock row is missing")
-            if verified_watermark < int(row.get("start_sequence", 0)):
+            if verified_watermark < int(row["start_sequence"]):
                 raise ValueError("verification watermark precedes the bootstrap baseline")
             if verified_watermark > int(clock[0]["sequence_value"]):
                 raise ValueError("verification watermark exceeds the committed journal high-watermark")
