@@ -157,9 +157,12 @@ class RAGEngine:
         release_claimed = getattr(self.store, "release_claimed_vector_sync", None)
         if not all(callable(method) for method in (pending, complete, fail)):
             raise RuntimeError("the configured document store does not provide a durable outbox")
-        claimed = all(callable(method) for method in (
-            claim, renew, complete_claimed, fail_claimed, release_claimed
-        ))
+        claim_methods = (claim, renew, complete_claimed, fail_claimed, release_claimed)
+        claimed = all(callable(method) for method in claim_methods)
+        if any(callable(method) for method in claim_methods) and not claimed:
+            raise RuntimeError(
+                "the configured document store provides an incomplete vector outbox claim contract"
+            )
         worker_id = uuid4().hex if claimed else None
         items = (claim(worker_id=worker_id, limit=limit, lease_seconds=lease_seconds, space=space)
                  if claimed else pending(limit=limit, space=space))
