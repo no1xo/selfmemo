@@ -381,3 +381,17 @@ production SLA.
 
 The change does not alter cosine scores, candidate recall, cache invalidation,
 snapshot validation, or result materialization.
+## Phase 1.73 — backend top-k tie semantics
+
+The generic VectorStore contract now makes the top-k boundary distinction
+explicit: deterministic ordering applies to the candidates a backend returns;
+it does not guarantee deterministic membership when equal-score candidates
+straddle the backend's cutoff. The backend capability audit is recorded in
+docs/vector-search-topk-tie-contract.md.
+
+No remote adapter was changed to over-fetch or download the full vector
+inventory. The documented pagination/range APIs do not establish exhaustive,
+stably ordered tie enumeration with bounded resource use. SQLite's exact scan
+continues to provide deterministic tie membership for its computed scores.
+A future remote exact-tie mode must be explicit, backend-specific, bounded,
+snapshot-consistent, and report when its candidate bound prevents completeness.
