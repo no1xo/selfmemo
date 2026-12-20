@@ -55,7 +55,8 @@ def count_first_candidate_selection():
 
     def tracked_argpartition(values, kth, *args, **kwargs):
         partial = original_argpartition(values, kth, *args, **kwargs)
-        state["partial"] = np.asarray(partial).copy()
+        take = len(values) - int(kth)
+        state["partial"] = np.asarray(partial[-take:]).copy()
         return partial
 
     def count_first_flatnonzero(mask):
