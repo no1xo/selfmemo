@@ -69,8 +69,8 @@ def run_case(count: int, dimensions: int, queries: int, k: int, repeats: int, se
     exact_matches = 0
     max_abs_error = 0.0
     for q64, q32 in zip(query64, query32):
-        current_stats, reference = measure(lambda: score64(raw64, q64), repeats)
-        reduced_stats, candidate = measure(lambda: score32(raw32, q32), repeats)
+        current_stats, reference = measure(lambda: score64(raw64, norms64, q64), repeats)
+        reduced_stats, candidate = measure(lambda: score32(raw32, norms32, q32), repeats)
         current_samples.append(current_stats["p50_ms"] / 1000)
         reduced_samples.append(reduced_stats["p50_ms"] / 1000)
         max_abs_error = max(max_abs_error, float(np.max(np.abs(reference - candidate.astype(np.float64)))))
@@ -95,7 +95,7 @@ def run_case(count: int, dimensions: int, queries: int, k: int, repeats: int, se
         "k": k,
         "float64_matrix_and_norm_bytes": int(raw64.nbytes + count * 8),
         "float32_matrix_and_norm_bytes": int(raw32.nbytes + count * 4),
-        "float32_conversion_build_ms": round(build_ms, 4),
+        "float64_norm_build_ms": round(build64_ms, 4),\n        "float32_conversion_and_norm_build_ms": round(build32_ms, 4),
         "float64_exact_scoring": current_latency,
         "float32_scoring": reduced_latency,
         "warm_query_speedup_p50": round(current_latency["p50_ms"] / max(reduced_latency["p50_ms"], 1e-12), 4),
