@@ -54,6 +54,18 @@ class SQLiteVectorStoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.search_vectors((1, 0, 0), space=other)), 1)
         self.assertEqual(self.store.delete_document("doc-a"), 1)
 
+    def test_single_and_batch_search_limits_require_positive_integers(self):
+        invalid_limits = (True, 1.5, 0)
+        for limit in invalid_limits:
+            with self.subTest(limit=limit, operation="single"):
+                with self.assertRaisesRegex(ValueError, "limit must be a positive integer"):
+                    self.store.search_vectors((1, 0, 0), space=self.space, limit=limit)
+            with self.subTest(limit=limit, operation="batch"):
+                with self.assertRaisesRegex(ValueError, "limit must be a positive integer"):
+                    self.store.search_vectors_batch(
+                        [(1, 0, 0)], space=self.space, limit=limit
+                    )
+
     def test_invalid_dimensions_zero_and_non_finite_vectors(self):
         with self.assertRaises(ValueError): VectorRecord("d", "c", self.space, (1, 0))
         with self.assertRaises(ValueError): VectorRecord("d", "c", self.space, (0, 0, 0))
