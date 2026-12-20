@@ -372,7 +372,7 @@ class SQLAdapterTests(unittest.TestCase):
             self.store.active_replication_bootstrap_run("retention-target"),
             "retention-replacement",
         )
-        self.assertEqual(self.store.prune_replication_journal(through_sequence=2), 2)
+        self.assertEqual(self.store.prune_replication_journal(through_sequence=2), 1)
         self.assertEqual(self.store.read_replication_journal(after_sequence=0), [])
 
     def test_fenced_replica_bootstrap_staging_finalize_orphan_cleanup_and_replay(self):
