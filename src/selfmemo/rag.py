@@ -590,9 +590,8 @@ class RAGEngine:
     ) -> list[SearchResult]:
         """Combine lexical FTS and vector rankings using weighted RRF.
 
-        Set parallel=True only when the lexical store, embedding provider, and
-        An optional resolver can select (lexical_weight, semantic_weight) per query;
-        applications own and evaluate that query-dependent policy.
+        An optional resolver can select (lexical_weight, semantic_weight) per
+        query; applications own and evaluate that query-dependent policy.
 
         Set parallel=True only when the lexical store, embedding provider, and
         vector store are safe for concurrent calls. The lexical branch and the
