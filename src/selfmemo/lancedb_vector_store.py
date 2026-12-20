@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from uuid import NAMESPACE_URL, uuid5
 
 from .models import EmbeddingSpace, SearchResult, VectorRecord
+from .ranking import order_search_results
 
 
 class LanceDBVectorStore:
@@ -254,7 +255,7 @@ class LanceDBVectorStore:
                 metadata=json.loads(row.get("metadata_json") or "{}"),
                 source="lancedb-vector",
             ))
-        return results
+        return order_search_results(results)
 
     def search_vectors_batch(
         self,
@@ -315,7 +316,7 @@ class LanceDBVectorStore:
                     metadata=json.loads(row.get("metadata_json") or "{}"),
                     source="lancedb-vector",
                 ))
-            output.append(results)
+            output.append(order_search_results(results))
         return output
 
     def delete_document(
