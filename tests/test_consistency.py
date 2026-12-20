@@ -1,7 +1,7 @@
 import unittest
 
 from selfmemo import (
-    Document, EmbeddingSpace, RAGEngine, SQLiteStore, SQLiteVectorStore, VectorRecord,
+    Chunk, Document, EmbeddingSpace, RAGEngine, SQLiteStore, SQLiteVectorStore, VectorRecord,
 )
 
 
@@ -100,6 +100,41 @@ class ConsistencyAuditTests(unittest.TestCase):
         self.assertEqual(report.remaining_stale_vectors, ())
         self.assertEqual(report.remaining_corrupt_vectors, ())
         self.assertTrue(report.is_consistent)
+
+    def test_audit_uses_document_and_chunk_composite_identity(self):
+        document_a = Document("doc-a", "first document")
+        document_b = Document("doc-b", "second document")
+        chunks = [
+            Chunk("shared-chunk", "doc-a", "first chunk", 0),
+            Chunk("shared-chunk", "doc-b", "second chunk", 0),
+        ]
+        # Exercise the provider-neutral audit contract with a corpus that
+        # permits document-scoped chunk IDs (SQLiteStore itself enforces
+        # globally unique chunk IDs in its local chunk table).
+        self.store.list_document_chunks = lambda: chunks
+        self.vectors.upsert_vectors([
+            VectorRecord(
+                "doc-a", "shared-chunk", self.embedding.space,
+                (1.0, 0.0), text="first chunk",
+            ),
+            VectorRecord(
+                "orphan-doc", "shared-chunk", self.embedding.space,
+                (0.0, 1.0), text="orphan chunk",
+            ),
+        ])
+
+        report = self.rag.audit_vector_consistency(repair=True)
+        self.assertEqual(report.missing_vectors, ("shared-chunk",))
+        self.assertEqual(report.orphan_vectors, ("shared-chunk",))
+        self.assertEqual(set(report.repaired_documents), {"doc-b", "orphan-doc"})
+        self.assertEqual(report.remaining_missing_vectors, ())
+        self.assertEqual(report.remaining_orphan_vectors, ())
+        self.assertTrue(report.is_consistent)
+        remaining = self.vectors.list_vectors(space=self.embedding.space)
+        self.assertEqual(
+            {(row["document_id"], row["chunk_id"]) for row in remaining},
+            {("doc-a", "shared-chunk"), ("doc-b", "shared-chunk")},
+        )
 
     def test_repair_replays_pending_outbox_before_audit(self):
         self.embedding.failures = 1

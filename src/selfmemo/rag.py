@@ -543,18 +543,22 @@ class RAGEngine:
 
         chunks = list_chunks()
         rows = list_vectors(space=space)
-        expected = {chunk.id: chunk for chunk in chunks}
-        actual = {str(row["chunk_id"]): row for row in rows}
-        missing: set[str] = set()
-        orphan: set[str] = set()
-        stale: set[str] = set()
-        corrupt: set[str] = set()
+        # Chunk IDs are scoped to their owning document. Keep the same
+        # composite identity used by vector stores and retrieval fusion.
+        expected = {(chunk.document_id, chunk.id): chunk for chunk in chunks}
+        actual = {
+            (str(row["document_id"]), str(row["chunk_id"])): row for row in rows
+        }
+        missing: set[tuple[str, str]] = set()
+        orphan: set[tuple[str, str]] = set()
+        stale: set[tuple[str, str]] = set()
+        corrupt: set[tuple[str, str]] = set()
         affected_documents: set[str] = set()
 
-        for chunk_id, chunk in expected.items():
-            row = actual.get(chunk_id)
+        for identity, chunk in expected.items():
+            row = actual.get(identity)
             if row is None:
-                missing.add(chunk_id)
+                missing.add(identity)
                 affected_documents.add(chunk.document_id)
                 continue
             row_corrupt = False
@@ -580,25 +584,30 @@ class RAGEngine:
             except (TypeError, ValueError, json.JSONDecodeError, OverflowError):
                 row_corrupt = True
             if row_corrupt:
-                corrupt.add(chunk_id)
+                corrupt.add(identity)
                 affected_documents.add(chunk.document_id)
                 affected_documents.add(str(row["document_id"]))
                 continue
             if (row["document_id"] != chunk.document_id
                     or row["text"] != chunk.text or metadata != chunk.metadata):
-                stale.add(chunk_id)
+                stale.add(identity)
                 affected_documents.add(chunk.document_id)
                 affected_documents.add(str(row["document_id"]))
 
-        for chunk_id, row in actual.items():
-            if chunk_id not in expected:
-                orphan.add(chunk_id)
+        for identity, row in actual.items():
+            if identity not in expected:
+                orphan.add(identity)
                 affected_documents.add(str(row["document_id"]))
 
+        # Public report fields retain their chunk-ID shape. Duplicate IDs are
+        # intentionally repeated so issue counts remain accurate across docs.
+        def report_chunk_ids(identities: set[tuple[str, str]]) -> tuple[str, ...]:
+            return tuple(chunk_id for _, chunk_id in sorted(identities))
+
         return {
-            "chunks": chunks, "rows": rows, "missing": tuple(sorted(missing)),
-            "orphan": tuple(sorted(orphan)), "stale": tuple(sorted(stale)),
-            "corrupt": tuple(sorted(corrupt)),
+            "chunks": chunks, "rows": rows, "missing": report_chunk_ids(missing),
+            "orphan": report_chunk_ids(orphan), "stale": report_chunk_ids(stale),
+            "corrupt": report_chunk_ids(corrupt),
             "affected_documents": tuple(sorted(affected_documents)),
             "documents_checked": len({chunk.document_id for chunk in chunks}),
         }
