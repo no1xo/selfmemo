@@ -1650,6 +1650,19 @@ class DBAPIStorageProvider:
         """Compare replica corpus to its SQL-staged bootstrap expectation without full scans in memory."""
         if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
             raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        text_difference = "d.text<>s.text" if self.dialect == "postgresql" else "BINARY d.text<>BINARY s.text"
+        metadata_difference = (
+            "d.metadata_json<>s.metadata_json" if self.dialect == "postgresql"
+            else "BINARY d.metadata_json<>BINARY s.metadata_json"
+        )
+        chunk_text_difference = (
+            "c.text<>s.text" if self.dialect == "postgresql"
+            else "BINARY c.text<>BINARY s.text"
+        )
+        chunk_metadata_difference = (
+            "c.metadata_json<>s.metadata_json" if self.dialect == "postgresql"
+            else "BINARY c.metadata_json<>BINARY s.metadata_json"
+        )
         checks = {
             "missing_documents": (
                 "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_documents s "
@@ -1662,7 +1675,7 @@ class DBAPIStorageProvider:
             "mismatched_documents": (
                 "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_documents s "
                 "JOIN selfmemo_documents d ON d.id=s.document_id WHERE s.run_id=%s "
-                "AND (d.text<>s.text OR d.metadata_json<>s.metadata_json)"),
+                f"AND ({text_difference} OR {metadata_difference})"),
             "missing_chunks": (
                 "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_chunks s "
                 "LEFT JOIN selfmemo_chunks c ON c.id=s.chunk_id "
@@ -1674,8 +1687,8 @@ class DBAPIStorageProvider:
             "mismatched_chunks": (
                 "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_chunks s "
                 "JOIN selfmemo_chunks c ON c.id=s.chunk_id WHERE s.run_id=%s AND "
-                "(c.document_id<>s.document_id OR c.text<>s.text OR c.ordinal<>s.ordinal "
-                "OR c.metadata_json<>s.metadata_json)"),
+                f"({ "c.document_id<>s.document_id" } OR {chunk_text_difference} "
+                f"OR c.ordinal<>s.ordinal OR {chunk_metadata_difference})"),
             "dangling_staged_chunks": (
                 "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_chunks c "
                 "LEFT JOIN selfmemo_replication_bootstrap_target_documents d "
