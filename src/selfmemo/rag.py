@@ -700,11 +700,15 @@ class RAGEngine:
             ("semantic", semantic, semantic_weight),
         ):
             seen: set[tuple[str, str]] = set()
-            for rank, result in enumerate(results, start=1):
+            rank = 0
+            for result in results:
                 key = (result.document_id, result.chunk_id)
                 if key in seen:
                     continue
                 seen.add(key)
+                # RRF ranks unique candidates, not raw backend rows. A repeated
+                # chunk must not consume a rank and penalize later candidates.
+                rank += 1
                 contribution = weight / (rrf_k + rank)
                 current = fused.get(key)
                 if current is None:
