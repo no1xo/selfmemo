@@ -50,9 +50,39 @@ class SQLiteVectorStore:
                     provider TEXT NOT NULL, model TEXT NOT NULL, version TEXT NOT NULL,
                     dimensions INTEGER NOT NULL, vector_json TEXT NOT NULL,
                     metadata_json TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
-                    PRIMARY KEY (chunk_id, provider, model, version, dimensions)
+                    PRIMARY KEY (document_id, chunk_id, provider, model, version, dimensions)
                 )
             """)
+            primary_key = [
+                row["name"] for row in sorted(
+                    self._connection.execute("PRAGMA table_info(vectors)").fetchall(),
+                    key=lambda item: int(item["pk"]) if item["pk"] else 999,
+                ) if row["pk"]
+            ]
+            expected_key = [
+                "document_id", "chunk_id", "provider", "model", "version", "dimensions"
+            ]
+            if primary_key != expected_key:
+                # Preserve existing rows while upgrading the former chunk-only identity.
+                self._connection.execute("""
+                    CREATE TABLE vectors_v2 (
+                        document_id TEXT NOT NULL, chunk_id TEXT NOT NULL,
+                        provider TEXT NOT NULL, model TEXT NOT NULL, version TEXT NOT NULL,
+                        dimensions INTEGER NOT NULL, vector_json TEXT NOT NULL,
+                        metadata_json TEXT NOT NULL, text TEXT NOT NULL DEFAULT '',
+                        PRIMARY KEY (document_id, chunk_id, provider, model, version, dimensions)
+                    )
+                """)
+                self._connection.execute("""
+                    INSERT INTO vectors_v2(
+                        document_id, chunk_id, provider, model, version, dimensions,
+                        vector_json, metadata_json, text
+                    )
+                    SELECT document_id, chunk_id, provider, model, version, dimensions,
+                           vector_json, metadata_json, text FROM vectors
+                """)
+                self._connection.execute("DROP TABLE vectors")
+                self._connection.execute("ALTER TABLE vectors_v2 RENAME TO vectors")
             self._connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_vectors_space
                 ON vectors(provider, model, version, dimensions)
@@ -62,7 +92,12 @@ class SQLiteVectorStore:
     def upsert_vectors(self, records: Sequence[VectorRecord]) -> None:
         prepared = []
         namespaces = set()
+        identities = set()
         for record in records:
+            identity = (record.document_id, record.chunk_id, record.space)
+            if identity in identities:
+                raise ValueError("upsert batch contains duplicate document/chunk identities")
+            identities.add(identity)
             values = _validated_vector(record.values, record.space.dimensions)
             namespaces.add((record.document_id, record.space.provider, record.space.model,
                             record.space.version, record.space.dimensions))
@@ -111,11 +146,14 @@ class SQLiteVectorStore:
             self._numpy_cache.move_to_end(key)
             return cached[1], cached[2], cached[3]
 
-        count, max_id_length = self._connection.execute("""
-            SELECT COUNT(*), COALESCE(MAX(LENGTH(chunk_id)), 0) FROM vectors
+        count, max_id_length, distinct_chunk_ids = self._connection.execute("""
+            SELECT COUNT(*), COALESCE(MAX(LENGTH(chunk_id)), 0),
+                   COUNT(DISTINCT chunk_id) FROM vectors
             WHERE provider=? AND model=? AND version=? AND dimensions=?
         """, key).fetchone()
-        if count == 0:
+        if count == 0 or int(distinct_chunk_ids) != int(count):
+            # The NumPy snapshot is chunk-keyed; composite identities use the
+            # dependency-free exact path until the cache can represent both keys.
             return None
         estimated_bytes = (
             int(count) * space.dimensions * 8
@@ -251,7 +289,7 @@ class SQLiteVectorStore:
         ranked = heapq.nsmallest(
             limit,
             scored_rows(),
-            key=lambda item: (-item[0], item[1]["chunk_id"]),
+            key=lambda item: (-item[0], item[1]["chunk_id"], item[1]["document_id"]),
         )
         return [SearchResult(document_id=row["document_id"], chunk_id=row["chunk_id"],
             text=row["text"], score=score, metadata=json.loads(row["metadata_json"]),
@@ -400,7 +438,7 @@ class SQLiteVectorStore:
                         ranked = heapq.nsmallest(
                             limit,
                             scored_rows(),
-                            key=lambda item: (-item[0], item[1]["chunk_id"]),
+                            key=lambda item: (-item[0], item[1]["chunk_id"], item[1]["document_id"]),
                         )
                         all_results.append([
                             SearchResult(
