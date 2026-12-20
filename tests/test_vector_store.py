@@ -1,3 +1,4 @@
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,3 +74,69 @@ class VectorPersistenceTests(unittest.TestCase):
                 self.assertEqual(results[0].text, "persisted")
 
 if __name__ == "__main__": unittest.main()
+
+class SQLiteNumpyCacheTests(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_cache_matches_exact_search_and_preserves_tie_order(self):
+        space = EmbeddingSpace("test", "cache-model", "1", 3)
+        records = [
+            VectorRecord("doc", chunk_id, space, vector, metadata={"id": chunk_id}, text=chunk_id)
+            for chunk_id, vector in (
+                ("zeta", (1, 0, 0)), ("alpha", (1, 0, 0)),
+                ("beta", (0, 1, 0)), ("gamma", (0.7, 0.7, 0)),
+            )
+        ]
+        with SQLiteVectorStore(numpy_cache_max_bytes=4096) as cached:
+            with SQLiteVectorStore() as baseline:
+                cached.upsert_vectors(records)
+                baseline.upsert_vectors(records)
+                expected = baseline.search_vectors((1, 0, 0), space=space, limit=3)
+                actual = cached.search_vectors((1, 0, 0), space=space, limit=3)
+                self.assertEqual([item.chunk_id for item in actual], [item.chunk_id for item in expected])
+                for left, right in zip(actual, expected):
+                    self.assertAlmostEqual(left.score, right.score, places=12)
+                self.assertGreater(cached._numpy_cache_bytes, 0)
+                self.assertLessEqual(cached._numpy_cache_bytes, 4096)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_cache_invalidates_after_upsert_and_delete(self):
+        space = EmbeddingSpace("test", "cache-model", "1", 2)
+        with SQLiteVectorStore(numpy_cache_max_bytes=4096) as store:
+            store.upsert_vectors([VectorRecord("doc", "old", space, (1, 0))])
+            self.assertEqual([r.chunk_id for r in store.search_vectors((1, 0), space=space)], ["old"])
+            self.assertGreater(store._numpy_cache_bytes, 0)
+            store.upsert_vectors([VectorRecord("doc", "new", space, (0, 1))])
+            self.assertEqual(store._numpy_cache_bytes, 0)
+            self.assertEqual([r.chunk_id for r in store.search_vectors((0, 1), space=space)], ["new"])
+            self.assertEqual(store.delete_document("doc", space=space), 1)
+            self.assertEqual(store._numpy_cache_bytes, 0)
+            self.assertEqual(store.search_vectors((0, 1), space=space), [])
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_cache_detects_commits_from_another_connection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "shared-vectors.db"
+            space = EmbeddingSpace("test", "cache-model", "1", 2)
+            with SQLiteVectorStore(path, numpy_cache_max_bytes=4096) as reader:
+                with SQLiteVectorStore(path) as writer:
+                    writer.upsert_vectors([VectorRecord("doc-a", "a", space, (1, 0))])
+                self.assertEqual([r.chunk_id for r in reader.search_vectors((1, 0), space=space)], ["a"])
+                with SQLiteVectorStore(path) as writer:
+                    writer.upsert_vectors([VectorRecord("doc-b", "b", space, (0, 1))])
+                self.assertEqual(
+                    [r.chunk_id for r in reader.search_vectors((0, 1), space=space)], ["b", "a"]
+                )
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_numpy_cache_respects_memory_budget_and_falls_back(self):
+        space = EmbeddingSpace("test", "cache-model", "1", 3)
+        with SQLiteVectorStore(numpy_cache_max_bytes=1) as store:
+            store.upsert_vectors([VectorRecord("doc", "chunk", space, (1, 0, 0))])
+            result = store.search_vectors((1, 0, 0), space=space)
+            self.assertEqual([item.chunk_id for item in result], ["chunk"])
+            self.assertEqual(store._numpy_cache_bytes, 0)
+
+    def test_numpy_cache_budget_must_be_non_negative_integer(self):
+        for value in (-1, 1.5, True):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                SQLiteVectorStore(numpy_cache_max_bytes=value)
