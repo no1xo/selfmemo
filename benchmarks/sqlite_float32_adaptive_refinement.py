@@ -187,7 +187,7 @@ def make_records(matrix: np.ndarray, space: EmbeddingSpace, *, prefix: str = "ch
     for start in range(0, len(matrix), 500):
         yield [
             VectorRecord(
-                document_id=f"doc-{i // 8:08d}",
+                document_id=f"doc-{i:08d}",
                 chunk_id=f"{prefix}-{i:08d}",
                 space=space,
                 values=tuple(float(v) for v in matrix[i]),
