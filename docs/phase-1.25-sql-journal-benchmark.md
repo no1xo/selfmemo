@@ -36,6 +36,24 @@ is the primary contention signal; the INSERT timings isolate journal persistence
 from the lock-acquisition statement. Warmup writes are excluded from measured samples.
 The JSON output includes the run ID and payload parameters for reproducibility.
 
+The harness also has a PostgreSQL-only comparison mode:
+
+```bash
+python benchmarks/sql_replication_journal.py \\
+  --dialect postgresql --clock-mode postgresql-update-returning \\
+  --workers 1,2,4,8,16 --iterations 200 --warmup 20 \\
+  --payload-bytes 256 --chunks 1
+```
+
+This benchmark-only candidate obtains the incremented value with
+`UPDATE ... RETURNING sequence_value` instead of issuing the subsequent
+`SELECT ... FOR UPDATE`. The UPDATE still acquires the same transactional row
+lock, which remains held through commit; this removes a round trip without
+changing the serialization point. It is not a production adapter change.
+CI runs baseline and candidate against the same PostgreSQL service and checks
+that candidate reports contain no clock SELECT samples and retain complete
+write/header/chunk sample counts.
+
 ## Data and safety policy
 
 Every measured operation creates a unique document and append-only journal
