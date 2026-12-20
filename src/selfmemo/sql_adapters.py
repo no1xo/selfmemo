@@ -680,8 +680,8 @@ class DBAPIStorageProvider:
         if any(not isinstance(item, Document) for item in page):
             raise TypeError("documents must contain only Document instances")
         ids = [item.id for item in page]
-        if ids != sorted(set(ids)):
-            raise ValueError("document page IDs must be unique and sorted")
+        if len(ids) != len(set(ids)):
+            raise ValueError("document page IDs must be unique")
         if page and next_cursor != page[-1].id:
             raise ValueError("next_cursor must equal the final document ID in the page")
         if not page and next_cursor is not None and (
@@ -698,8 +698,12 @@ class DBAPIStorageProvider:
             if bool(rows[0]["documents_complete"]):
                 raise RuntimeError("document baseline staging is already complete")
             current_cursor = rows[0]["document_cursor"]
-            if page and current_cursor is not None and page[0].id <= current_cursor:
-                raise ValueError("document page does not advance the durable keyset cursor")
+            if page and current_cursor is not None:
+                advances, _ = self._execute(connection,
+                    f"SELECT CASE WHEN {self._keyset_parameter()}>{self._keyset_parameter()} "
+                    "THEN 1 ELSE 0 END AS advances", (next_cursor, current_cursor))
+                if not advances or int(advances[0]["advances"]) != 1:
+                    raise ValueError("document page does not advance the durable keyset cursor")
             if not page and next_cursor != current_cursor:
                 raise ValueError("an empty document page must preserve its current cursor")
             if not page and not complete:
@@ -731,8 +735,8 @@ class DBAPIStorageProvider:
         if any(not isinstance(item, Chunk) for item in page):
             raise TypeError("chunks must contain only Chunk instances")
         ids = [item.id for item in page]
-        if ids != sorted(set(ids)):
-            raise ValueError("chunk page IDs must be unique and sorted")
+        if len(ids) != len(set(ids)):
+            raise ValueError("chunk page IDs must be unique")
         if page and next_cursor != page[-1].id:
             raise ValueError("next_cursor must equal the final chunk ID in the page")
         if not page and next_cursor is not None and (
@@ -749,8 +753,12 @@ class DBAPIStorageProvider:
             if bool(rows[0]["chunks_complete"]):
                 raise RuntimeError("chunk baseline staging is already complete")
             current_cursor = rows[0]["chunk_cursor"]
-            if page and current_cursor is not None and page[0].id <= current_cursor:
-                raise ValueError("chunk page does not advance the durable keyset cursor")
+            if page and current_cursor is not None:
+                advances, _ = self._execute(connection,
+                    f"SELECT CASE WHEN {self._keyset_parameter()}>{self._keyset_parameter()} "
+                    "THEN 1 ELSE 0 END AS advances", (next_cursor, current_cursor))
+                if not advances or int(advances[0]["advances"]) != 1:
+                    raise ValueError("chunk page does not advance the durable keyset cursor")
             if not page and next_cursor != current_cursor:
                 raise ValueError("an empty chunk page must preserve its current cursor")
             if not page and not complete:
@@ -976,9 +984,8 @@ class DBAPIStorageProvider:
             raise ValueError("next_cursor must be a non-empty string")
         if expected_cursor is not None and (
             not isinstance(expected_cursor, str) or not expected_cursor
-            or next_cursor <= expected_cursor
         ):
-            raise ValueError("next_cursor must advance the expected cursor")
+            raise ValueError("expected_cursor must be a non-empty string or None")
         with self._transaction() as connection:
             rows, _ = self._execute(connection,
                 "SELECT phase, status, replica_cursor FROM selfmemo_replication_bootstrap_runs "
@@ -988,6 +995,12 @@ class DBAPIStorageProvider:
             row = rows[0]
             if row["phase"] != phase or row["replica_cursor"] != expected_cursor:
                 return False
+            if expected_cursor is not None:
+                advances, _ = self._execute(connection,
+                    f"SELECT CASE WHEN {self._keyset_parameter()}>{self._keyset_parameter()} "
+                    "THEN 1 ELSE 0 END AS advances", (next_cursor, expected_cursor))
+                if not advances or int(advances[0]["advances"]) != 1:
+                    raise ValueError("next_cursor must advance the expected cursor")
             self._execute(connection,
                 "UPDATE selfmemo_replication_bootstrap_runs SET replica_cursor=%s, "
                 "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s",
@@ -1529,8 +1542,8 @@ class DBAPIStorageProvider:
         if any(not isinstance(item, Document) for item in page):
             raise TypeError("documents must contain only Document instances")
         ids = [item.id for item in page]
-        if ids != sorted(set(ids)):
-            raise ValueError("document page IDs must be unique and sorted")
+        if len(ids) != len(set(ids)):
+            raise ValueError("document page IDs must be unique")
         with self._transaction() as connection:
             self._accept_bootstrap_fence(connection, replication_group, fencing_token)
             for document in page:
@@ -1557,8 +1570,8 @@ class DBAPIStorageProvider:
         if any(not isinstance(item, Chunk) for item in page):
             raise TypeError("chunks must contain only Chunk instances")
         ids = [item.id for item in page]
-        if ids != sorted(set(ids)):
-            raise ValueError("chunk page IDs must be unique and sorted")
+        if len(ids) != len(set(ids)):
+            raise ValueError("chunk page IDs must be unique")
         with self._transaction() as connection:
             self._accept_bootstrap_fence(connection, replication_group, fencing_token)
             for chunk in page:
