@@ -115,6 +115,12 @@ def _validate_clock_mode(dialect: str, clock_mode: str) -> None:
         raise ValueError("postgresql-update-returning is supported only for PostgreSQL")
 
 
+def _validate_transaction_hold_ms(value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise ValueError("transaction_hold_ms must be finite and non-negative")
+    return float(value)
+
+
 def _record_replication_change_postgresql_returning(
     provider, connection, document_id: str, operation: str,
     payload: dict[str, object],
@@ -167,8 +173,10 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
 
     levels = parse_worker_levels(args.workers)
     _validate_clock_mode(args.dialect, args.clock_mode)
-    if args.iterations <= 0 or args.warmup < 0 or args.payload_bytes <= 0 or args.chunks < 0:
-        raise ValueError("iterations/payload_bytes must be positive; warmup/chunks must be non-negative")
+    args.transaction_hold_ms = _validate_transaction_hold_ms(args.transaction_hold_ms)
+    if (args.iterations <= 0 or args.warmup < 0 or args.payload_bytes <= 0
+            or args.chunks < 0 or args.transaction_hold_ms < 0):
+        raise ValueError("iterations/payload_bytes must be positive; warmup/chunks/transaction_hold_ms must be non-negative")
     provider = _provider(args.dialect, max(levels))
     journal_samples: list[int] = []
     statement_samples: dict[str, list[int]] = {
@@ -199,9 +207,15 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
     def timed_record(*record_args, **record_kwargs):
         started = time.perf_counter_ns()
         try:
-            return record_impl(*record_args, **record_kwargs)
+            result = record_impl(*record_args, **record_kwargs)
         finally:
             journal_samples.append(time.perf_counter_ns() - started)
+        # Deliberately extend the primary transaction after journal append to
+        # model application work performed before commit. This isolates the
+        # effect of lock-hold duration without changing production code.
+        if args.transaction_hold_ms:
+            time.sleep(args.transaction_hold_ms / 1000.0)
+        return result
 
     # Instrument only this benchmark instance; production code is untouched.
     # The clock UPDATE duration includes database-side row-lock waiting.
@@ -270,6 +284,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
         "warmup_writes_per_worker_level": args.warmup,
         "payload_bytes_per_document_and_chunk": args.payload_bytes,
         "chunks_per_document": args.chunks,
+        "post_journal_transaction_hold_ms": args.transaction_hold_ms,
         "worker_levels": list(levels),
         "results": results,
         "data_policy": (
@@ -289,6 +304,8 @@ def main() -> int:
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--payload-bytes", type=int, default=256)
     parser.add_argument("--chunks", type=int, default=0)
+    parser.add_argument("--transaction-hold-ms", type=float, default=0.0,
+                        help="artificial delay after journal append and before transaction commit")
     args = parser.parse_args()
     try:
         report = run_benchmark(args)

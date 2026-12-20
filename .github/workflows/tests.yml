@@ -113,6 +113,22 @@ jobs:
         run: |
           python benchmarks/sql_replication_journal.py --dialect postgresql --clock-mode postgresql-update-returning --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 > benchmark-results/postgresql-update-returning.json
           cat benchmark-results/postgresql-update-returning.json
+      - name: Benchmark PostgreSQL with 2ms post-journal transaction hold
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: postgres
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+        run: |
+          python benchmarks/sql_replication_journal.py --dialect postgresql --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 --transaction-hold-ms 2 > benchmark-results/postgresql-hold-2ms.json
+          cat benchmark-results/postgresql-hold-2ms.json
+      - name: Benchmark PostgreSQL with 10ms post-journal transaction hold
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: postgres
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+        run: |
+          python benchmarks/sql_replication_journal.py --dialect postgresql --workers 1,2,4,8,16 --iterations 200 --warmup 20 --payload-bytes 256 --chunks 1 --transaction-hold-ms 10 > benchmark-results/postgresql-hold-10ms.json
+          cat benchmark-results/postgresql-hold-10ms.json
       - name: Benchmark MySQL journal contention
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
@@ -143,16 +159,19 @@ jobs:
               "journal_chunk_insert",
           }
           reports = (
-              ("postgresql", "default", "postgresql.json"),
-              ("postgresql", "postgresql-update-returning", "postgresql-update-returning.json"),
-              ("mysql", "default", "mysql.json"),
-              ("mariadb", "default", "mariadb.json"),
+              ("postgresql", "default", 0.0, "postgresql.json"),
+              ("postgresql", "postgresql-update-returning", 0.0, "postgresql-update-returning.json"),
+              ("postgresql", "default", 2.0, "postgresql-hold-2ms.json"),
+              ("postgresql", "default", 10.0, "postgresql-hold-10ms.json"),
+              ("mysql", "default", 0.0, "mysql.json"),
+              ("mariadb", "default", 0.0, "mariadb.json"),
           )
-          for dialect, clock_mode, filename in reports:
+          for dialect, clock_mode, hold_ms, filename in reports:
               path = Path("benchmark-results") / filename
               report = json.loads(path.read_text(encoding="utf-8"))
               assert report["dialect"] == dialect, (path, report["dialect"])
               assert report["clock_mode"] == clock_mode, (path, report["clock_mode"])
+              assert report["post_journal_transaction_hold_ms"] == hold_ms, (path, report["post_journal_transaction_hold_ms"])
               assert set(report["worker_levels"]) == expected_workers, path
               assert len(report["results"]) == len(expected_workers), path
               for result in report["results"]:
