@@ -48,7 +48,8 @@ def _latency_summary(latencies: list[float]) -> dict[str, float]:
 
 
 def _run_case(*, vector_count: int, dimensions: int, query_count: int,
-              neighbors: int, ef_values: tuple[int, ...], seed: int) -> dict[str, object]:
+              neighbors: int, ef_values: tuple[int, ...], m_values: tuple[int, ...],
+              ef_construction_values: tuple[int, ...], seed: int) -> dict[str, object]:
     try:
         import hnswlib
         import numpy as np
@@ -89,38 +90,52 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
         exact_latencies.append(time.perf_counter() - started)
         exact_ids.append([int(result.chunk_id.removeprefix("chunk-")) for result in results])
 
-    index = hnswlib.Index(space="cosine", dim=dimensions)
-    index.init_index(
-        max_elements=vector_count, M=16, ef_construction=200, random_seed=seed,
-    )
-    started = time.perf_counter()
-    index.add_items(vectors, ids=np.arange(vector_count, dtype=np.int64), num_threads=1)
-    hnsw_build_seconds = time.perf_counter() - started
-    index.set_num_threads(1)
+    configurations = []
+    for m, ef_construction in zip(m_values, ef_construction_values):
+        index = hnswlib.Index(space="cosine", dim=dimensions)
+        index.init_index(
+            max_elements=vector_count, M=m,
+            ef_construction=ef_construction, random_seed=seed,
+        )
+        started = time.perf_counter()
+        index.add_items(vectors, ids=np.arange(vector_count, dtype=np.int64), num_threads=1)
+        hnsw_build_seconds = time.perf_counter() - started
+        index.set_num_threads(1)
 
-    hnsw_results = []
-    for ef in ef_values:
-        index.set_ef(max(ef, neighbors))
-        # Warm up native code paths outside the measured query sample.
-        index.knn_query(queries[:1], k=neighbors, num_threads=1)
-        latencies = []
-        recalls = []
-        for query_index, query in enumerate(queries):
-            started = time.perf_counter()
-            labels, _ = index.knn_query(query.reshape(1, -1), k=neighbors, num_threads=1)
-            latencies.append(time.perf_counter() - started)
-            returned = set(int(value) for value in labels[0])
-            recalls.append(len(returned.intersection(exact_ids[query_index])) / neighbors)
-        hnsw_results.append({
-            "ef_search": max(ef, neighbors),
-            **_latency_summary(latencies),
-            "recall_at_k": round(statistics.fmean(recalls), 6),
+        hnsw_results = []
+        for requested_ef in ef_values:
+            actual_ef = min(max(requested_ef, neighbors), vector_count)
+            index.set_ef(actual_ef)
+            # Warm up native code paths outside the measured query sample.
+            index.knn_query(queries[:1], k=neighbors, num_threads=1)
+            latencies = []
+            recalls = []
+            for query_index, query in enumerate(queries):
+                started = time.perf_counter()
+                labels, _ = index.knn_query(query.reshape(1, -1), k=neighbors, num_threads=1)
+                latencies.append(time.perf_counter() - started)
+                returned = set(int(value) for value in labels[0])
+                recalls.append(len(returned.intersection(exact_ids[query_index])) / neighbors)
+            hnsw_results.append({
+                "requested_ef_search": requested_ef,
+                "ef_search": actual_ef,
+                **_latency_summary(latencies),
+                "recall_at_k": round(statistics.fmean(recalls), 6),
+            })
+
+        with tempfile.TemporaryDirectory() as directory:
+            index_path = Path(directory) / "hnsw.index"
+            index.save_index(str(index_path))
+            hnsw_index_bytes = index_path.stat().st_size
+        configurations.append({
+            "M": m,
+            "ef_construction": ef_construction,
+            "build_seconds": round(hnsw_build_seconds, 6),
+            "serialized_index_bytes": hnsw_index_bytes,
+            "results_by_ef": hnsw_results,
         })
+        del index
 
-    with tempfile.TemporaryDirectory() as directory:
-        index_path = Path(directory) / "hnsw.index"
-        index.save_index(str(index_path))
-        hnsw_index_bytes = index_path.stat().st_size
     page_count = store._connection.execute("PRAGMA page_count").fetchone()[0]
     page_size = store._connection.execute("PRAGMA page_size").fetchone()[0]
     sqlite_storage_bytes = int(page_count) * int(page_size)
@@ -137,20 +152,21 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
             **exact_summary,
             "storage_bytes": sqlite_storage_bytes,
         },
-        "hnsw": {
-            "build_seconds": round(hnsw_build_seconds, 6),
-            "serialized_index_bytes": hnsw_index_bytes,
-            "results_by_ef": hnsw_results,
-        },
+        "hnsw_configurations": configurations,
         "estimated_raw_vector_bytes_float32": vector_count * dimensions * 4,
     }
-
 
 def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
     vector_counts = parse_int_list(
         args.vector_counts, name="vector_counts", minimum=100, maximum=100000,
     )
     ef_values = parse_int_list(args.ef_values, name="ef_values", minimum=1, maximum=100000)
+    m_values = parse_int_list(args.m_values, name="m_values", minimum=2, maximum=100)
+    ef_construction_values = parse_int_list(
+        args.ef_construction_values, name="ef_construction_values", minimum=10, maximum=1000,
+    )
+    if len(m_values) != len(ef_construction_values):
+        raise ValueError("m_values and ef_construction_values must contain the same number of entries")
     if isinstance(args.dimensions, bool) or not isinstance(args.dimensions, int) or not 2 <= args.dimensions <= 4096:
         raise ValueError("dimensions must be an integer from 2 to 4096")
     if isinstance(args.queries, bool) or not isinstance(args.queries, int) or not 5 <= args.queries <= 1000:
@@ -165,11 +181,16 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
         "benchmark": "sqlite-exact-vs-hnsw",
         "synthetic": True,
         "distance": "cosine",
-        "hnsw_parameters": {"M": 16, "ef_construction": 200, "ef_values": ef_values},
+        "hnsw_parameter_sweep": [
+            {"M": m, "ef_construction": ef}
+            for m, ef in zip(m_values, ef_construction_values)
+        ],
+        "ef_values": ef_values,
         "results": [
             _run_case(
                 vector_count=count, dimensions=args.dimensions, query_count=args.queries,
-                neighbors=args.k, ef_values=ef_values, seed=args.seed,
+                neighbors=args.k, ef_values=ef_values, m_values=m_values,
+                ef_construction_values=ef_construction_values, seed=args.seed,
             )
             for count in vector_counts
         ],
@@ -189,7 +210,9 @@ def main() -> int:
     parser.add_argument("--dimensions", type=int, default=384)
     parser.add_argument("--queries", type=int, default=20)
     parser.add_argument("--k", type=int, default=10)
-    parser.add_argument("--ef-values", default="32,64,128")
+    parser.add_argument("--ef-values", default="64,128,256,512,1024")
+    parser.add_argument("--m-values", default="16,32")
+    parser.add_argument("--ef-construction-values", default="200,400")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     try:
