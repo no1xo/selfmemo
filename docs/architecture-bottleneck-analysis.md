@@ -12,7 +12,7 @@ bottleneck; workload measurements are required before changing defaults.
 | Hybrid retrieval | Lexical search completes before semantic embedding and vector search begin. | Query latency is approximately lexical time plus embedding/vector time rather than their maximum. | Phase 1.27 adds opt-in two-branch concurrency for thread-safe adapters. Sequential remains the default. |
 | SQLite vector store | Reads every vector in the selected embedding space, JSON-decodes each vector, computes cosine similarity in Python, then sorts all candidates. | O(N*d + N log N) query work and allocation; suitable for small/local corpora, not large-scale ANN. | README already states the scale boundary. Use an ANN VectorStore adapter for large corpora; benchmark corpus-size crossover before adding complexity to core. |
 | Vector outbox reconciliation | Reads a bounded page, then embeds and upserts each document serially. | Repeated model invocation overhead and low accelerator utilization can dominate backlog drain. | Candidate for a bounded batch embed stage; preserve document-level replacement, per-item revision acknowledgement, and delete ordering. Not optimized yet. |
-| SQL replication reconciliation | Applies items serially per target and renews the lease before each item. | Per-item round trips can limit replica catch-up throughput. | Measure target apply latency, lease renewal overhead, batch size, and lag before introducing batch apply semantics. |
+| SQL replication reconciliation | Applies items serially per target and renews the lease before each item. | Per-item round trips can limit replica catch-up throughput. | Phase 1.32 adds live PostgreSQL-to-MySQL/MariaDB drain benchmarks with separate lease, fence, apply, and acknowledgement latency; use the evidence before changing per-item semantics. |
 | SQL connection pool | Bounded pool; default maximum size is five connections. | Pool acquisition wait can become the bottleneck before the database itself. | Phase 1.31 exposes capacity-blocked wait count/total/max and acquisition timeouts through pool stats; correlate with DB-side saturation before tuning. |
 
 ## Phase 1.27 change
@@ -163,3 +163,33 @@ application-side pool saturation; low pool wait with slow statements points
 elsewhere (database execution, lock contention, network, or provider latency).
 Do not raise max_size solely to reduce wait counters: correlate with database
 connection limits, active sessions, CPU, lock waits, and query latency first.
+
+
+## Phase 1.32 — live SQL replication drain benchmark
+
+`benchmarks/sql_replication_drain.py` exercises the production
+`SQLReplicationEngine.reconcile_pending` path using a PostgreSQL primary and
+a live MySQL or MariaDB replica. It queues uniquely identified documents,
+excludes queue population from the measured interval, then drains the exact
+expected number of intents.
+
+The report includes end-to-end documents/second and separate p50/p95/p99/mean
+latencies plus call counts for:
+- primary lease acquisition;
+- per-item primary lease renewal;
+- replica fencing-token advancement;
+- fenced replica document application;
+- primary outbox acknowledgement.
+
+CI runs 256-document PostgreSQL-to-MySQL and PostgreSQL-to-MariaDB scenarios
+and asserts exact operation counts and complete successful delivery. This
+makes the current per-item renewal round trip directly measurable instead of
+assuming it is the dominant cost.
+
+The benchmark retains generated documents and journal records, so it runs only
+against the disposable CI databases. It measures one worker and one target;
+it is not evidence of multi-worker throughput or a provider-independent
+performance guarantee. No production batching or lease policy is changed in
+this phase. A follow-up optimization must preserve per-target ordering,
+revision-checked acknowledgements, at-least-once replay, lease expiry behavior,
+and replica-side fencing under partial failures.
