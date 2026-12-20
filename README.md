@@ -1020,7 +1020,9 @@ The current `SQLiteVectorStore.search_vectors()` is an exact full scan: it reads
 Install the optional benchmark dependencies with `pip install numpy hnswlib`, then run:
 
 ```bash
-python benchmarks/sqlite_vector_search.py --vector-counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 --ef-values 32,64,128
+python benchmarks/sqlite_vector_search.py --vector-counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 --ef-values 64,128,256,512,1024 --m-values 16,32 --ef-construction-values 200,400
 ```
 
 The report includes exact and ANN p50/p95/p99 query latency, HNSW build time and serialized index size, and recall@k for each `ef_search`. This is benchmark-only: no ANN dependency or approximate behavior is added to the production SQLite vector store. An HNSW adapter would also need a durable rebuild/replay strategy because the SQLite rows and a separate native index cannot be committed atomically.
+
+The CI parameter sweep compares `(M=16, ef_construction=200)` and `(M=32, ef_construction=400)` at `ef_search=64,128,256,512,1024`. Higher `ef_search` improves recall at the cost of query latency; higher `M` and `ef_construction` trade build time and index size for graph quality. No single configuration is selected until it meets the required recall on representative embedding distributions.
