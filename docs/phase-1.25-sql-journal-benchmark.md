@@ -29,7 +29,11 @@ in the report. The default host/ports are localhost, PostgreSQL 5432, MySQL
 The harness invokes the real `upsert_document` transaction path, including
 document/chunk writes and journal append. It reports writes/second,
 end-to-end p50/p95/p99/mean latency, and journal-append p50/p95/p99 latency
-for each concurrency level. Warmup writes are excluded from measured samples.
+for each concurrency level. It also reports per-statement p50/p95/p99/count for
+the clock-row UPDATE, clock-row SELECT, journal-header INSERT, and journal-chunk
+INSERT. The clock UPDATE duration includes database-side row-lock waiting and
+is the primary contention signal; the INSERT timings isolate journal persistence
+from the lock-acquisition statement. Warmup writes are excluded from measured samples.
 The JSON output includes the run ID and payload parameters for reproducibility.
 
 ## Data and safety policy
