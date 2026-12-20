@@ -159,8 +159,12 @@ class RAGEngine:
         if (isinstance(claim_page_size, bool) or not isinstance(claim_page_size, int)
                 or claim_page_size <= 0):
             raise ValueError("claim_page_size must be a positive integer")
+        try:
+            lease_duration = float(lease_seconds)
+        except (OverflowError, TypeError, ValueError):
+            lease_duration = math.inf
         if (isinstance(lease_seconds, bool) or not isinstance(lease_seconds, (int, float))
-                or not math.isfinite(lease_seconds) or lease_seconds <= 0):
+                or not math.isfinite(lease_duration) or lease_duration <= 0):
             raise ValueError("lease_seconds must be a positive finite number")
         pending = getattr(self.store, "pending_vector_sync", None)
         complete = getattr(self.store, "complete_vector_sync", None)
@@ -188,7 +192,7 @@ class RAGEngine:
             for item in batch:
                 if renew(
                     item["id"], item["revision"], worker_id=item["claim_owner"],
-                    fencing_token=item["claim_token"], lease_seconds=lease_seconds,
+                    fencing_token=item["claim_token"], lease_seconds=lease_duration,
                 ):
                     renewed.append(item)
             if len(renewed) != len(batch):
@@ -305,7 +309,7 @@ class RAGEngine:
             page_limit = min(page_size, remaining)
             items = (
                 claim(worker_id=worker_id, limit=page_limit,
-                      lease_seconds=lease_seconds, space=space)
+                      lease_seconds=lease_duration, space=space)
                 if claimed else pending(limit=page_limit, space=space)
             )
             if not items:
@@ -314,7 +318,9 @@ class RAGEngine:
             failed_before = report["failed"]
             superseded_before = report["superseded"]
             process_page(items)
-            remaining -= len(items)
+            page_count = len(items)
+            del items
+            remaining -= page_count
             # Failed/superseded rows may become eligible again immediately.
             # Stop after this page rather than retrying the same intent in a
             # tight loop; the next scheduled invocation owns the retry.
