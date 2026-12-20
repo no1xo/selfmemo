@@ -1,6 +1,6 @@
 import unittest
 
-from selfmemo import Document, SQLiteStore
+from selfmemo import Document, SearchResult, SQLiteStore
 from selfmemo.chunking import chunk_document
 from selfmemo.external import normalize_external_results
 from selfmemo.hybrid import HybridStore
@@ -69,6 +69,29 @@ class HybridStoreTests(unittest.TestCase):
         results = self.hybrid.search("fallback retrieval")
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0].source, "sqlite-fts5")
+
+    def test_hybrid_search_orders_equal_scores_deterministically(self):
+        class ResultStore:
+            def __init__(self, results):
+                self.results = results
+
+            def search(self, query, *, limit=5):
+                return list(self.results[:limit])
+
+        local = ResultStore([
+            SearchResult("doc-z", "chunk-z", "Z", 0.8),
+            SearchResult("doc-b", "chunk-b", "B", 0.8),
+        ])
+        remote = ResultStore([
+            SearchResult("doc-a", "chunk-a", "A", 0.8),
+            SearchResult("doc-b", "chunk-b", "B remote", 0.9),
+        ])
+        results = HybridStore(local, remote).search("query", limit=3)
+        self.assertEqual(
+            [(item.score, item.chunk_id, item.document_id) for item in results],
+            [(0.9, "chunk-b", "doc-b"), (0.8, "chunk-a", "doc-a"),
+             (0.8, "chunk-z", "doc-z")],
+        )
 
     def test_remote_delete_failure_is_reported(self):
         document = Document("doc-1", "deletion test")
