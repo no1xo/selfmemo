@@ -336,6 +336,48 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertEqual(self.store.prune_replication_journal(through_sequence=2), 1)
         self.assertEqual(self.store.read_replication_journal(after_sequence=0), [])
 
+    def test_fenced_replica_bootstrap_staging_finalize_orphan_cleanup_and_replay(self):
+        group, run_id = "bootstrap-group", "target-run"
+        self.assertTrue(self.store.advance_replication_fence(group, 5))
+        document = Document("target-doc", "baseline target", {"v": 1})
+        chunk = Chunk("target-chunk", "target-doc", "baseline target chunk", 0)
+        self.store.stage_replication_bootstrap_documents_fenced(
+            group, 5, run_id, [document])
+        self.store.stage_replication_bootstrap_chunks_fenced(
+            group, 5, run_id, [chunk])
+        self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
+            group, 5, run_id, document.id))
+        self.assertEqual(self.store.get_document(document.id), document)
+        self.assertEqual(self.store.list_document_chunks(), [chunk])
+
+        self.store.upsert_document(Document("target-orphan", "orphan"), [])
+        cleanup = self.store.delete_replication_bootstrap_orphan_page_fenced(
+            group, 5, run_id, limit=10)
+        self.assertTrue(cleanup["complete"])
+        self.assertEqual(cleanup["deleted_document_ids"], ["target-orphan"])
+        self.assertIsNone(self.store.get_document("target-orphan"))
+
+        revised = Document("target-doc", "journal replay target", {"v": 2})
+        revised_chunk = Chunk("target-chunk-v2", "target-doc", "replayed chunk", 0)
+        self.assertTrue(self.store.begin_replication_bootstrap_document_fenced(
+            group, 5, run_id, revised.id, "upsert",
+            {"document": {"id": revised.id, "text": revised.text, "metadata": revised.metadata}}))
+        self.store.stage_replication_bootstrap_chunks_fenced(
+            group, 5, run_id, [revised_chunk])
+        self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
+            group, 5, run_id, revised.id))
+        self.assertEqual(self.store.get_document(revised.id), revised)
+        self.assertEqual(self.store.list_document_chunks(), [revised_chunk])
+
+        self.assertTrue(self.store.begin_replication_bootstrap_document_fenced(
+            group, 5, run_id, revised.id, "delete", {}))
+        self.assertIsNone(self.store.get_document(revised.id))
+        self.assertEqual(self.store.list_document_chunks(), [])
+        self.assertTrue(self.store.advance_replication_fence(group, 6))
+        with self.assertRaises(StaleReplicationTokenError):
+            self.store.stage_replication_bootstrap_documents_fenced(
+                group, 5, run_id, [document])
+
     def test_bootstrap_journal_checkpoint_rejects_gaps_and_invalid_completion(self):
         run = self.store.create_replication_bootstrap_run("run-gap", "replica-gap")
         event = {"sequence": run["start_sequence"] + 2, "document_id": "gap-doc",
