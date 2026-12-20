@@ -11,6 +11,16 @@ class SQLiteVectorSearchBenchmarkTests(unittest.TestCase):
             (1000, 5000, 10000),
         )
 
+    def test_preserves_order_for_paired_hnsw_parameters(self):
+        m_values = parse_int_list(
+            "32,16", name="m_values", minimum=2, maximum=100, sort_values=False,
+        )
+        ef_values = parse_int_list(
+            "400,200", name="ef_construction_values",
+            minimum=10, maximum=1000, sort_values=False,
+        )
+        self.assertEqual(list(zip(m_values, ef_values)), [(32, 400), (16, 200)])
+
     def test_rejects_invalid_integer_lists(self):
         for value in ("", "1,1", "99", "100001", "abc", "100,,200", ",100", "100,"):
             with self.subTest(value=value):
