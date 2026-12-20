@@ -360,6 +360,21 @@ class DBAPIStorageProvider:
                     PRIMARY KEY (run_id, chunk_id)
                 )
             """)
+            for table, index_name in (
+                ("selfmemo_replication_bootstrap_chunks", "selfmemo_bootstrap_chunks_doc_idx"),
+                ("selfmemo_replication_bootstrap_target_chunks", "selfmemo_bootstrap_target_chunks_doc_idx"),
+            ):
+                if self.dialect == "postgresql":
+                    self._execute(connection,
+                        f"CREATE INDEX IF NOT EXISTS {index_name} ON {table}(run_id, document_id)")
+                else:
+                    try:
+                        self._execute(connection,
+                            f"CREATE INDEX {index_name} ON {table}(run_id, document_id)")
+                    except Exception as exc:
+                        args = getattr(exc, "args", ())
+                        if not (args and args[0] == 1061):
+                            raise
             self._execute(connection, f"""
                 CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_chunks (
                     run_id VARCHAR(64) NOT NULL,
