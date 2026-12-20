@@ -1,9 +1,8 @@
 """Built-in RAG orchestration over pluggable lexical and semantic stores."""
 from __future__ import annotations
 
-import json
 from concurrent.futures import ThreadPoolExecutor
-
+import json
 import math
 from collections.abc import Callable, Sequence
 from numbers import Real
@@ -592,6 +591,10 @@ class RAGEngine:
         """Combine lexical FTS and vector rankings using weighted RRF.
 
         Set parallel=True only when the lexical store, embedding provider, and
+        An optional resolver can select (lexical_weight, semantic_weight) per query;
+        applications own and evaluate that query-dependent policy.
+
+        Set parallel=True only when the lexical store, embedding provider, and
         vector store are safe for concurrent calls. The lexical branch and the
         embedding-plus-vector branch then execute concurrently. Sequential
         execution remains the default for thread-affine adapters such as a
@@ -628,7 +631,9 @@ class RAGEngine:
         if parallel:
             # The two retrieval branches are independent. Keep the executor
             # query-scoped and bounded: one worker per branch, no global pool.
-            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="selfmemo-hybrid") as executor:
+            with ThreadPoolExecutor(
+                max_workers=2, thread_name_prefix="selfmemo-hybrid"
+            ) as executor:
                 lexical_future = executor.submit(
                     self.store.search, query, limit=candidate_limit
                 )
