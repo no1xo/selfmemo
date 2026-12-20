@@ -297,6 +297,30 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                     group, old_lease.fencing_token, "stale-" + doc_id, "delete", {},
                 )
 
+            # Full resumable bootstrap into a different SQL engine. The
+            # target-only orphan must disappear and all baseline rows converge.
+            bootstrap_documents = [
+                Document("bootstrap-a-" + doc_id, "bootstrap first document", {"v": 1}),
+                Document("bootstrap-b-" + doc_id, "bootstrap second document", {"v": 2}),
+            ]
+            for index, bootstrap_document in enumerate(bootstrap_documents):
+                engine.upsert(
+                    bootstrap_document,
+                    [Chunk(bootstrap_document.id + "-chunk", bootstrap_document.id,
+                           bootstrap_document.text, index)],
+                )
+            replica.upsert_document(Document(orphan_id, "bootstrap orphan"), [])
+            bootstrap_report = engine.bootstrap_replica(
+                "replica-mysql", "bootstrap-" + uuid.uuid4().hex, batch_size=1)
+            self.assertEqual(bootstrap_report.status, "complete")
+            self.assertTrue(bootstrap_report.consistent)
+            self.assertEqual(replica.get_document(bootstrap_documents[0].id), bootstrap_documents[0])
+            self.assertEqual(replica.get_document(bootstrap_documents[1].id), bootstrap_documents[1])
+            self.assertIsNone(replica.get_document(orphan_id))
+            # Outbox deliveries that accumulated during bootstrap are safe to replay.
+            bootstrap_replay = engine.reconcile_pending()
+            self.assertEqual(bootstrap_replay.failed, 0)
+
             deleted, _ = engine.delete(doc_id)
             self.assertTrue(deleted)
             report = engine.reconcile_pending()
