@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from uuid import NAMESPACE_URL, uuid5
 
 from .models import EmbeddingSpace, SearchResult, VectorRecord
+from .ranking import order_search_results
 
 
 class MilvusVectorStore:
@@ -319,7 +320,7 @@ class MilvusVectorStore:
                 metadata=json.loads(entity.get("metadata_json") or "{}"),
                 source="milvus-vector",
             ))
-        return results
+        return order_search_results(results)
 
     def search_vectors_batch(
         self,
@@ -369,7 +370,7 @@ class MilvusVectorStore:
                     metadata=json.loads(entity.get("metadata_json") or "{}"),
                     source="milvus-vector",
                 ))
-            output.append(results)
+            output.append(order_search_results(results))
         return output
 
     def delete_document(

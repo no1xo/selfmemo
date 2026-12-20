@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from uuid import NAMESPACE_URL, uuid5
 
 from .models import EmbeddingSpace, SearchResult, VectorRecord
+from .ranking import order_search_results
 
 
 class WeaviateVectorStore:
@@ -425,7 +426,7 @@ class WeaviateVectorStore:
                 metadata=json.loads(obj.properties.get("metadata_json") or "{}"),
                 source="weaviate-vector",
             ))
-        return results
+        return order_search_results(results)
 
     def delete_document(
         self, document_id: str, *, space: EmbeddingSpace | None = None,

@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 from uuid import NAMESPACE_URL, uuid5
 
 from .models import EmbeddingSpace, SearchResult, VectorRecord
+from .ranking import order_search_results
 
 
 class QdrantVectorStore:
@@ -333,7 +334,7 @@ class QdrantVectorStore:
                 metadata=json.loads(payload.get("metadata_json", "{}")),
                 source="qdrant-vector",
             ))
-        return results
+        return order_search_results(results)
 
     def search_vectors_batch(
         self, query_vectors: Sequence[Sequence[float]], *,
@@ -384,7 +385,7 @@ class QdrantVectorStore:
                     metadata=json.loads(payload.get("metadata_json", "{}")),
                     source="qdrant-vector",
                 ))
-            output.append(results)
+            output.append(order_search_results(results))
         return output
 
     def delete_document(self, document_id: str, *, space: EmbeddingSpace | None = None) -> int:
