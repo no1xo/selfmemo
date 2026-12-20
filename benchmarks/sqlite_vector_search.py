@@ -89,6 +89,34 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
         exact_latencies.append(time.perf_counter() - started)
         exact_ids.append([int(result.chunk_id.removeprefix("chunk-")) for result in results])
 
+    # Build an optional in-memory float64 matrix once. This preserves exact
+    # cosine ranking while moving the O(N*D) arithmetic from Python loops to
+    # optimized native matrix multiplication.
+    rows = store.list_vectors(space=space)
+    matrix_started = time.perf_counter()
+    matrix = np.asarray(
+        [json.loads(row["vector_json"]) for row in rows], dtype=np.float64,
+    )
+    matrix_norms = np.linalg.norm(matrix, axis=1)
+    chunk_ids = np.asarray(
+        [int(row["chunk_id"].removeprefix("chunk-")) for row in rows],
+        dtype=np.int64,
+    )
+    numpy_build_seconds = time.perf_counter() - matrix_started
+    numpy_exact_latencies = []
+    numpy_recalls = []
+    for query_index, query in enumerate(queries):
+        query64 = np.asarray(query, dtype=np.float64)
+        started = time.perf_counter()
+        scores = (matrix @ query64) / (matrix_norms * np.linalg.norm(query64))
+        candidates = np.argpartition(-scores, neighbors - 1)[:neighbors]
+        ordered = candidates[np.lexsort((chunk_ids[candidates], -scores[candidates]))]
+        returned_ids = [int(value) for value in chunk_ids[ordered]]
+        numpy_exact_latencies.append(time.perf_counter() - started)
+        numpy_recalls.append(
+            len(set(returned_ids).intersection(exact_ids[query_index])) / neighbors
+        )
+
     configurations = []
     for m, ef_construction in zip(m_values, ef_construction_values):
         index = hnswlib.Index(space="cosine", dim=dimensions)
@@ -150,6 +178,23 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
             "build_seconds": round(sqlite_build_seconds, 6),
             **exact_summary,
             "storage_bytes": sqlite_storage_bytes,
+        },
+        "numpy_exact": {
+            "matrix_build_seconds": round(numpy_build_seconds, 6),
+            **_latency_summary(numpy_exact_latencies),
+            "recall_at_k": round(statistics.fmean(numpy_recalls), 6),
+            "matrix_and_norms_bytes": int(matrix.nbytes + matrix_norms.nbytes + chunk_ids.nbytes),
+            "p50_speedup_vs_sqlite": round(
+                exact_summary["p50_ms"] / _latency_summary(numpy_exact_latencies)["p50_ms"], 3
+            ),
+            "break_even_queries": (
+                math.ceil(
+                    numpy_build_seconds /
+                    max(1e-12, statistics.fmean(exact_latencies) - statistics.fmean(numpy_exact_latencies))
+                )
+                if statistics.fmean(exact_latencies) > statistics.fmean(numpy_exact_latencies)
+                else None
+            ),
         },
         "hnsw_configurations": configurations,
         "estimated_raw_vector_bytes_float32": vector_count * dimensions * 4,
