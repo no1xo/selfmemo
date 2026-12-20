@@ -393,13 +393,26 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                     injected["done"] = True
                     engine.upsert(concurrent_document, [concurrent_chunk])
                 return result
+            original_apply_event = primary.apply_bootstrap_journal_event
+            failed_ack = {"done": False}
+            def fail_after_replica_event_commit(run_id, event):
+                if not failed_ack["done"]:
+                    failed_ack["done"] = True
+                    raise RuntimeError("simulated crash after replica event commit")
+                return original_apply_event(run_id, event)
+            primary.apply_bootstrap_journal_event = fail_after_replica_event_commit
             replica.stage_replication_bootstrap_chunks_fenced = stage_chunks_and_write
             try:
-                bootstrap_report = engine.bootstrap_replica(
-                    "replica-mysql", bootstrap_run_id, batch_size=1)
+                with self.assertRaisesRegex(RuntimeError, "replica event commit"):
+                    engine.bootstrap_replica(
+                        "replica-mysql", bootstrap_run_id, batch_size=1)
             finally:
                 replica.stage_replication_bootstrap_chunks_fenced = original_stage_chunks
+                primary.apply_bootstrap_journal_event = original_apply_event
             self.assertTrue(injected["done"])
+            self.assertTrue(failed_ack["done"])
+            bootstrap_report = engine.bootstrap_replica(
+                "replica-mysql", bootstrap_run_id, batch_size=1)
             self.assertEqual(bootstrap_report.status, "complete")
             self.assertTrue(bootstrap_report.consistent)
             self.assertEqual(replica.get_document(bootstrap_documents[0].id), bootstrap_documents[0])
