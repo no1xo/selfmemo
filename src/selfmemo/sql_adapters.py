@@ -943,7 +943,7 @@ class DBAPIStorageProvider:
             return True
 
     def fail_replication_bootstrap_run(self, run_id: str) -> bool:
-        """Mark a run failed but retain its target claim until explicit operator release."""
+        """Mark a run failed but retain its target claim until a replacement run takes over."""
         if not isinstance(run_id, str) or not run_id.strip():
             raise ValueError("run_id must be a non-empty string")
         with self._transaction() as connection:
