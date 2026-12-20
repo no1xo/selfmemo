@@ -559,6 +559,13 @@ jobs:
               assert result["sqlite_exact"]["build_seconds"] > 0
               assert result["sqlite_exact"]["storage_bytes"] > 0
               assert result["sqlite_exact"]["p50_ms"] > 0
+              numpy_exact = result["numpy_exact"]
+              assert numpy_exact["matrix_build_seconds"] > 0
+              assert numpy_exact["matrix_and_norms_bytes"] > 0
+              assert numpy_exact["recall_at_k"] == 1.0
+              assert numpy_exact["p50_ms"] > 0
+              assert numpy_exact["p50_speedup_vs_sqlite"] > 1.0
+              assert numpy_exact["break_even_queries"] is not None
               assert len(result["hnsw_configurations"]) == 2
               for config in result["hnsw_configurations"]:
                   assert config["build_seconds"] > 0
@@ -575,7 +582,9 @@ jobs:
                       for item in config["results_by_ef"]
                   )
               print(
-                  f"Validated N={result['vector_count']}: exact p50={result['sqlite_exact']['p50_ms']}ms; "
+                  f"Validated N={result['vector_count']}: exact p50={result['sqlite_exact']['p50_ms']}ms, "
+                  f"NumPy exact p50={numpy_exact['p50_ms']}ms recall@10={numpy_exact['recall_at_k']} "
+                  f"break-even={numpy_exact['break_even_queries']} queries; "
                   + "; ".join(
                       f"M={config['M']}/efC={config['ef_construction']} "
                       + ", ".join(
