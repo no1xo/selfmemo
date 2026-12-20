@@ -15,6 +15,11 @@ class DBAPIConnectionPool:
     leased operation raises, because transaction/connection state may be
     uncertain. Credentials and driver-specific TLS settings stay in the
     caller-supplied connection factory.
+
+    The stats property exposes instantaneous pool gauges plus cumulative
+    acquisition contention counters. Wait time measures time blocked because
+    every pool slot was occupied; connection-factory latency and SQL execution
+    time are deliberately excluded.
     """
 
     def __init__(
@@ -39,24 +44,43 @@ class DBAPIConnectionPool:
         self._created = 0
         self._leased: set[int] = set()
         self._closed = False
+        self._acquire_wait_count = 0
+        self._acquire_wait_seconds_total = 0.0
+        self._acquire_wait_seconds_max = 0.0
+        self._acquire_timeouts = 0
+
+    def _record_acquire_wait(self, started: float | None, *, timed_out: bool = False) -> None:
+        if started is None:
+            return
+        waited = max(0.0, monotonic() - started)
+        self._acquire_wait_count += 1
+        self._acquire_wait_seconds_total += waited
+        self._acquire_wait_seconds_max = max(self._acquire_wait_seconds_max, waited)
+        if timed_out:
+            self._acquire_timeouts += 1
 
     def _acquire(self) -> Any:
         deadline = monotonic() + self.acquire_timeout
+        blocked_since: float | None = None
         while True:
             create = False
             with self._condition:
                 if self._closed:
                     raise RuntimeError("connection pool is closed")
                 if self._idle:
+                    self._record_acquire_wait(blocked_since)
                     connection = self._idle.pop()
                     self._leased.add(id(connection))
                     return connection
                 if self._created < self.max_size:
-                    self._created += 1
+                    self._record_acquire_wait(blocked_since)
                     create = True
                 else:
+                    if blocked_since is None:
+                        blocked_since = monotonic()
                     remaining = deadline - monotonic()
                     if remaining <= 0:
+                        self._record_acquire_wait(blocked_since, timed_out=True)
                         raise TimeoutError("timed out waiting for a SQL connection")
                     self._condition.wait(remaining)
             if create:
@@ -123,7 +147,7 @@ class DBAPIConnectionPool:
                 pass
 
     @property
-    def stats(self) -> dict[str, int | bool]:
+    def stats(self) -> dict[str, int | float | bool]:
         with self._condition:
             return {
                 "max_size": self.max_size,
@@ -131,6 +155,10 @@ class DBAPIConnectionPool:
                 "idle": len(self._idle),
                 "leased": len(self._leased),
                 "closed": self._closed,
+                "acquire_wait_count": self._acquire_wait_count,
+                "acquire_wait_seconds_total": self._acquire_wait_seconds_total,
+                "acquire_wait_seconds_max": self._acquire_wait_seconds_max,
+                "acquire_timeouts": self._acquire_timeouts,
             }
 
     def __enter__(self) -> "DBAPIConnectionPool":
