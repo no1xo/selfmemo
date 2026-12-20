@@ -164,6 +164,16 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
             self.assertLessEqual(store._numpy_cache_bytes, 36)
             self.assertIn(("test", "second", "1", 2), store._numpy_cache)
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
+    def test_close_releases_numpy_cache_memory(self):
+        space = EmbeddingSpace("test", "close-cache", "1", 2)
+        store = SQLiteVectorStore(numpy_cache_max_bytes=4096)
+        store.upsert_vectors([VectorRecord("doc", "chunk", space, (1, 0))])
+        store.search_vectors((1, 0), space=space)
+        self.assertGreater(store._numpy_cache_bytes, 0)
+        store.close()
+        self.assertEqual(store._numpy_cache_bytes, 0)
+
     def test_numpy_cache_budget_must_be_non_negative_integer(self):
         for value in (-1, 1.5, True):
             with self.subTest(value=value), self.assertRaises(ValueError):
