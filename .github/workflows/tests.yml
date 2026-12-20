@@ -87,15 +87,25 @@ jobs:
           for item in report["results"]:
               assert item["exact_top_k_matches"] == item["exact_top_k_total"] == 12
               assert item["external_write_invalidation_parity"] is True
+              assert item["optimized_external_write_invalidation_parity"] is True
               assert item["all_queries_exact"] is True
               assert item["adaptive_candidate_count_p50"] >= 10
               assert item["adaptive_candidate_count_max"] <= item["vectors"]
               assert item["adaptive_cache_array_bytes"] < item["exact_numpy_cache_array_bytes"]
               assert item["adaptive_sqlite_end_to_end"]["p50_ms"] > 0
+              assert item["optimized_batched_vectorized_end_to_end"]["p50_ms"] > 0
               assert item["exact_numpy_cache_warm"]["p50_ms"] > 0
               assert item["external_write_rebuild_ms"] > 0
+              assert item["optimized_external_write_rebuild_ms"] > 0
+              assert item["optimized_candidate_rows_reused_for_hydration"] is True
+              assert item["baseline_candidate_fetch_queries_p50"] >= 1
+              assert item["optimized_candidate_fetch_queries_p50"] >= 1
+              assert item["baseline_hydration_queries_p50"] >= 1
+              assert item["optimized_hydration_queries_p50"] == 0
           assert report["adversarial_near_tie"]["exact_top_k_match"] is True
-          print("Validated SQLite end-to-end exact parity, external-write invalidation, and near-tie refinement.")
+          assert report["adversarial_near_tie"]["optimized_exact_top_k_match"] is True
+          assert report["adversarial_near_tie"]["exact_duplicate_tie_order"] is True
+          print("Validated baseline and optimized SQLite exact parity, invalidation, single-pass row reuse, and adversarial tie ordering.")
           PY
       - uses: actions/upload-artifact@v4
         with:
