@@ -356,6 +356,7 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             bootstrap_documents = [
                 Document("bootstrap-a-" + doc_id, "bootstrap first document", {"v": 1}),
                 Document("bootstrap-b-" + doc_id, "bootstrap second document", {"v": 2}),
+                Document("Bootstrap-c-" + doc_id, "mixed-case keyset document", {"v": 3}),
             ]
             for index, bootstrap_document in enumerate(bootstrap_documents):
                 engine.upsert(
@@ -421,6 +422,7 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertTrue(bootstrap_report.consistent)
             self.assertEqual(replica.get_document(bootstrap_documents[0].id), bootstrap_documents[0])
             self.assertEqual(replica.get_document(bootstrap_documents[1].id), bootstrap_documents[1])
+            self.assertEqual(replica.get_document(bootstrap_documents[2].id), bootstrap_documents[2])
             self.assertEqual(replica.get_document(concurrent_document.id), concurrent_document)
             self.assertIsNone(replica.get_document(orphan_id))
             # Outbox deliveries that accumulated during bootstrap are safe to replay.
