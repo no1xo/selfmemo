@@ -522,10 +522,15 @@ class DBAPIStorageProvider:
             raise ValueError("next_cursor must be a non-empty string or None")
         with self._transaction() as connection:
             rows, _ = self._execute(connection,
-                "SELECT status FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
-                (run_id.strip(),))
+                "SELECT status, document_cursor FROM selfmemo_replication_bootstrap_runs "
+                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
             if not rows or rows[0]["status"] != "active":
                 raise RuntimeError("bootstrap run is missing or inactive")
+            current_cursor = rows[0]["document_cursor"]
+            if page and current_cursor is not None and page[0].id <= current_cursor:
+                raise ValueError("document page does not advance the durable keyset cursor")
+            if not page and next_cursor != current_cursor:
+                raise ValueError("an empty document page must preserve its current cursor")
             for document in page:
                 if self.dialect == "postgresql":
                     sql = ("INSERT INTO selfmemo_replication_bootstrap_documents "
@@ -563,10 +568,15 @@ class DBAPIStorageProvider:
             raise ValueError("next_cursor must be a non-empty string or None")
         with self._transaction() as connection:
             rows, _ = self._execute(connection,
-                "SELECT status FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
-                (run_id.strip(),))
+                "SELECT status, chunk_cursor FROM selfmemo_replication_bootstrap_runs "
+                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
             if not rows or rows[0]["status"] != "active":
                 raise RuntimeError("bootstrap run is missing or inactive")
+            current_cursor = rows[0]["chunk_cursor"]
+            if page and current_cursor is not None and page[0].id <= current_cursor:
+                raise ValueError("chunk page does not advance the durable keyset cursor")
+            if not page and next_cursor != current_cursor:
+                raise ValueError("an empty chunk page must preserve its current cursor")
             for chunk in page:
                 if self.dialect == "postgresql":
                     sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
