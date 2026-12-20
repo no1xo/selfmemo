@@ -96,25 +96,14 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
     # cosine ranking while moving the O(N*D) arithmetic from Python loops to
     # optimized native matrix multiplication.
     matrix_started = time.perf_counter()
-    cursor = store._connection.execute(
-        """
-        SELECT chunk_id, vector_json FROM vectors
-        WHERE provider=? AND model=? AND version=? AND dimensions=?
-        ORDER BY document_id, chunk_id
-        """,
-        (space.provider, space.model, space.version, space.dimensions),
-    )
+    rows = store.list_vectors(space=space)
     matrix = np.empty((vector_count, dimensions), dtype=np.float64)
     chunk_ids = np.empty(vector_count, dtype=np.int64)
-    row_count = 0
-    for row in cursor:
-        if row_count >= vector_count:
-            raise RuntimeError("SQLite vector row count exceeded the expected benchmark size")
-        matrix[row_count, :] = json.loads(row["vector_json"])
-        chunk_ids[row_count] = int(row["chunk_id"].removeprefix("chunk-"))
-        row_count += 1
-    if row_count != vector_count:
+    if len(rows) != vector_count:
         raise RuntimeError("SQLite vector row count changed during benchmark matrix extraction")
+    for row_index, row in enumerate(rows):
+        matrix[row_index, :] = json.loads(row["vector_json"])
+        chunk_ids[row_index] = int(row["chunk_id"].removeprefix("chunk-"))
     matrix_norms = np.linalg.norm(matrix, axis=1)
     numpy_build_seconds = time.perf_counter() - matrix_started
     # Warm up BLAS dispatch and any one-time native initialization outside
