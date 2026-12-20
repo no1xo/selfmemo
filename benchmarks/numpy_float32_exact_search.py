@@ -45,13 +45,12 @@ def exact_topk(scores: np.ndarray, ids: np.ndarray, k: int) -> np.ndarray:
     return candidates[np.lexsort((ids[candidates], -scores[candidates]))][:take]
 
 
-def score64(matrix: np.ndarray, query: np.ndarray) -> np.ndarray:
-    return (matrix @ query) / (np.linalg.norm(matrix, axis=1) * np.linalg.norm(query))
+def score64(matrix: np.ndarray, norms: np.ndarray, query: np.ndarray) -> np.ndarray:
+    return (matrix @ query) / (norms * np.linalg.norm(query))
 
 
-def score32(matrix: np.ndarray, query: np.ndarray) -> np.ndarray:
-    qnorm = np.linalg.norm(query)
-    return (matrix @ query) / (np.linalg.norm(matrix, axis=1) * qnorm)
+def score32(matrix: np.ndarray, norms: np.ndarray, query: np.ndarray) -> np.ndarray:
+    return (matrix @ query) / (norms * np.linalg.norm(query))
 
 
 def run_case(count: int, dimensions: int, queries: int, k: int, repeats: int, seed: int):
@@ -74,8 +73,8 @@ def run_case(count: int, dimensions: int, queries: int, k: int, repeats: int, se
     exact_matches = 0
     max_abs_error = 0.0
     for q64, q32 in zip(query64, query32):
-        current_stats, reference = measure(lambda: score64(raw64, q64), repeats)
-        reduced_stats, candidate = measure(lambda: score32(raw32, q32), repeats)
+        current_stats, reference = measure(lambda: score64(raw64, norms64, q64), repeats)
+        reduced_stats, candidate = measure(lambda: score32(raw32, norms32, q32), repeats)
         current_samples.append(current_stats["p50_ms"] / 1000)
         reduced_samples.append(reduced_stats["p50_ms"] / 1000)
         max_abs_error = max(max_abs_error, float(np.max(np.abs(reference - candidate.astype(np.float64)))))
@@ -125,8 +124,10 @@ def near_tie_stress(dimensions: int, seed: int, k: int) -> dict[str, object]:
     matrix32 = matrix64.astype(np.float32)
     query32 = query64.astype(np.float32)
     ids = np.asarray([f"chunk-{i:08d}" for i in range(count)])
-    reference = score64(matrix64, query64)
-    candidate = score32(matrix32, query32)
+    norms64 = np.linalg.norm(matrix64, axis=1)
+    norms32 = np.linalg.norm(matrix32, axis=1)
+    reference = score64(matrix64, norms64, query64)
+    candidate = score32(matrix32, norms32, query32)
     return {
         "vectors": count,
         "dimensions": dimensions,
