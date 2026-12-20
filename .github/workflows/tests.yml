@@ -119,7 +119,11 @@ jobs:
       - name: Evaluate batched NumPy exact SQLite retrieval
         run: |
           mkdir -p benchmark-results
-          python benchmarks/sqlite_batched_numpy_exact_search.py --counts 1000,5000,10000 --batch-sizes 1,4,16,32 --dimensions 384 --k 10 --repeats 5 > benchmark-results/sqlite-batched-numpy-exact-search.json
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python benchmarks/sqlite_batched_numpy_exact_search.py --counts 1000 --batch-sizes 1,4,16,32 --dimensions 384 --k 10 --repeats 1 > benchmark-results/sqlite-batched-numpy-exact-search.json
+          else
+            python benchmarks/sqlite_batched_numpy_exact_search.py --counts 1000,5000,10000 --batch-sizes 1,4,16,32 --dimensions 384 --k 10 --repeats 5 > benchmark-results/sqlite-batched-numpy-exact-search.json
+          fi
           cat benchmark-results/sqlite-batched-numpy-exact-search.json
       - name: Validate batched NumPy exact SQLite retrieval
         run: |
@@ -130,7 +134,8 @@ jobs:
           report = json.loads(Path("benchmark-results/sqlite-batched-numpy-exact-search.json").read_text())
           assert report["benchmark"] == "sqlite-batched-numpy-exact-search"
           assert report["synthetic"] is True
-          assert [item["vectors"] for item in report["results"]] == [1000, 5000, 10000]
+          expected_counts = [1000] if "${{ github.event_name }}" == "pull_request" else [1000, 5000, 10000]
+          assert [item["vectors"] for item in report["results"]] == expected_counts
           for corpus in report["results"]:
               assert corpus["external_write_invalidation_parity"] is True
               assert corpus["all_batches_exact"] is True
@@ -148,6 +153,43 @@ jobs:
         with:
           name: sqlite-batched-numpy-exact-search-report
           path: benchmark-results/sqlite-batched-numpy-exact-search.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Sweep NumPy batch query block sizes
+        run: |
+          mkdir -p benchmark-results
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python benchmarks/sqlite_numpy_batch_block_sweep.py --counts 1000 --dimensions 384 --queries 16 --blocks 8,16,32 --repeats 1 --k 10 > benchmark-results/sqlite-numpy-batch-block-sweep.json
+          else
+            python benchmarks/sqlite_numpy_batch_block_sweep.py --counts 1000,5000,10000 --dimensions 384 --queries 64 --blocks 8,16,32,64 --repeats 3 --k 10 > benchmark-results/sqlite-numpy-batch-block-sweep.json
+          fi
+          cat benchmark-results/sqlite-numpy-batch-block-sweep.json
+      - name: Validate NumPy batch block-size sweep
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/sqlite-numpy-batch-block-sweep.json").read_text())
+          assert report["benchmark"] == "sqlite-numpy-batch-query-block-sweep"
+          assert report["synthetic"] is True
+          assert report["production_default_block_size"] == 32
+          assert len(report["results"]) in (1, 3)
+          for corpus in report["results"]:
+              assert corpus["dimensions"] == 384
+              assert corpus["queries"] > 0
+              assert [item["query_block_size"] for item in corpus["measurements"]] in ([8, 16, 32], [8, 16, 32, 64])
+              for item in corpus["measurements"]:
+                  assert item["exact_parity"] is True
+                  assert item["exact_top_k_matches"] == item["exact_top_k_total"] == corpus["queries"]
+                  assert item["p50_ms"] > 0 and item["p95_ms"] > 0 and item["p99_ms"] > 0
+                  assert item["score_matrix_bytes_upper_bound"] == corpus["vectors"] * min(corpus["queries"], item["query_block_size"]) * 8
+          print("Validated exact parity and bounded score-matrix estimates for every block size.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-numpy-batch-block-sweep-report
+          path: benchmark-results/sqlite-numpy-batch-block-sweep.json
           if-no-files-found: error
           retention-days: 14
       - name: Benchmark bounded SQLite snapshot probe
