@@ -106,10 +106,14 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
     )
     matrix = np.empty((vector_count, dimensions), dtype=np.float64)
     chunk_ids = np.empty(vector_count, dtype=np.int64)
-    for row_index, row in enumerate(cursor):
-        matrix[row_index, :] = json.loads(row["vector_json"])
-        chunk_ids[row_index] = int(row["chunk_id"].removeprefix("chunk-"))
-    if row_index + 1 != vector_count:
+    row_count = 0
+    for row in cursor:
+        if row_count >= vector_count:
+            raise RuntimeError("SQLite vector row count exceeded the expected benchmark size")
+        matrix[row_count, :] = json.loads(row["vector_json"])
+        chunk_ids[row_count] = int(row["chunk_id"].removeprefix("chunk-"))
+        row_count += 1
+    if row_count != vector_count:
         raise RuntimeError("SQLite vector row count changed during benchmark matrix extraction")
     matrix_norms = np.linalg.norm(matrix, axis=1)
     numpy_build_seconds = time.perf_counter() - matrix_started
