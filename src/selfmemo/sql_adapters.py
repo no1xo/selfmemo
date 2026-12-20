@@ -651,7 +651,7 @@ class DBAPIStorageProvider:
                 "documents_complete": False, "chunks_complete": False, "fencing_token": 0,
             }
 
-    def active_replication_bootstrap_run(self, target_backend_id: str) -> str | None:
+    def claimed_replication_bootstrap_run(self, target_backend_id: str) -> str | None:
         if not isinstance(target_backend_id, str) or not target_backend_id.strip():
             raise ValueError("target_backend_id must be a non-empty string")
         def query(connection: Any) -> str | None:
