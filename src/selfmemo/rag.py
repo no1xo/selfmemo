@@ -817,6 +817,80 @@ class RAGEngine:
             rrf_k=rrf_k,
         )
 
+    def search_hybrid_batch(
+        self,
+        queries: Sequence[str],
+        *,
+        limit: int = 5,
+        candidate_limit: int | None = None,
+        lexical_weight: float = 1.0,
+        semantic_weight: float = 1.0,
+        rrf_k: int = 60,
+        weight_resolver: Callable[[str], tuple[float, float]] | None = None,
+    ) -> list[list[SearchResult]]:
+        """Fuse lexical and semantic results for multiple queries.
+
+        Lexical retrieval remains query-scoped. Semantic embedding and any
+        batch-capable vector-store retrieval are performed through one batch API.
+        """
+        if self.embedding_provider is None or self.vector_store is None:
+            raise RuntimeError("hybrid search requires an embedding provider and vector store")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if candidate_limit is None:
+            candidate_limit = max(limit * 4, 20)
+        if (isinstance(candidate_limit, bool) or not isinstance(candidate_limit, int)
+                or candidate_limit < limit):
+            raise ValueError("candidate_limit must be an integer greater than or equal to limit")
+        if isinstance(rrf_k, bool) or not isinstance(rrf_k, int) or rrf_k <= 0:
+            raise ValueError("rrf_k must be a positive integer")
+        if isinstance(queries, (str, bytes)):
+            raise TypeError("queries must be a sequence of query strings")
+        raw_queries = list(queries)
+        for index, query in enumerate(raw_queries):
+            if not isinstance(query, str) or not query.strip():
+                raise ValueError(f"query at index {index} must be a non-empty string")
+        if not raw_queries:
+            return []
+        if weight_resolver is not None and not callable(weight_resolver):
+            raise TypeError("weight_resolver must be callable")
+
+        resolved_weights: list[tuple[float, float]] = []
+        for query in raw_queries:
+            weights: object = (
+                weight_resolver(query)
+                if weight_resolver is not None
+                else (lexical_weight, semantic_weight)
+            )
+            if not isinstance(weights, (tuple, list)) or len(weights) != 2:
+                raise TypeError("weight_resolver must return (lexical_weight, semantic_weight)")
+            converted = []
+            for name, weight in zip(("lexical_weight", "semantic_weight"), weights):
+                if isinstance(weight, bool) or not isinstance(weight, Real):
+                    raise TypeError(f"{name} must be a real number")
+                if not math.isfinite(weight) or weight <= 0:
+                    raise ValueError(f"{name} must be finite and positive")
+                converted.append(float(weight))
+            resolved_weights.append((converted[0], converted[1]))
+
+        lexical_results = [
+            self.store.search(query, limit=candidate_limit)
+            for query in raw_queries
+        ]
+        semantic_results = self.search_semantic_batch(
+            raw_queries, limit=candidate_limit
+        )
+        return [
+            self._rrf_fuse(
+                lexical, semantic, limit=limit,
+                lexical_weight=weights[0], semantic_weight=weights[1],
+                rrf_k=rrf_k,
+            )
+            for lexical, semantic, weights in zip(
+                lexical_results, semantic_results, resolved_weights
+            )
+        ]
+
     def search_semantic(self, query: str, *, limit: int = 5) -> list[SearchResult]:
         if self.embedding_provider is None or self.vector_store is None:
             raise RuntimeError("semantic search requires an embedding provider and vector store")
