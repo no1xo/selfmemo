@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -90,6 +91,62 @@ class OutboxTests(unittest.TestCase):
                 self.assertEqual(item["operation"], "upsert")
                 self.assertEqual(item["payload"]["chunks"][0]["text"], "persist this intent")
             vectors.close()
+
+    def test_claims_are_exclusive_and_expired_worker_is_fenced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "claimed-outbox.db"
+            with SQLiteStore(path) as first:
+                embedding = FlakyEmbedding(failures=1)
+                rag = RAGEngine(first, embedding_provider=embedding,
+                                vector_store=SQLiteVectorStore())
+                rag.add_document(Document("claimed-doc", "claim this durable intent"))
+                with SQLiteStore(path) as second:
+                    old = first.claim_vector_sync(
+                        worker_id="worker-old", limit=1, lease_seconds=0.05
+                    )
+                    self.assertEqual(len(old), 1)
+                    self.assertEqual(second.claim_vector_sync(
+                        worker_id="worker-new", limit=1, lease_seconds=1.0
+                    ), [])
+
+                    time.sleep(0.12)
+                    replacement = second.claim_vector_sync(
+                        worker_id="worker-new", limit=1, lease_seconds=1.0
+                    )
+                    self.assertEqual(len(replacement), 1)
+                    self.assertGreater(replacement[0]["claim_token"], old[0]["claim_token"])
+                    self.assertFalse(first.complete_claimed_vector_sync(
+                        old[0]["id"], old[0]["revision"], worker_id="worker-old",
+                        fencing_token=old[0]["claim_token"],
+                    ))
+                    self.assertTrue(second.complete_claimed_vector_sync(
+                        replacement[0]["id"], replacement[0]["revision"],
+                        worker_id="worker-new", fencing_token=replacement[0]["claim_token"],
+                    ))
+                    self.assertEqual(second.vector_sync_status()["pending"], 0)
+
+    def test_claim_renewal_extends_lease(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "renewed-outbox.db"
+            with SQLiteStore(path) as first:
+                embedding = FlakyEmbedding(failures=1)
+                vectors = SQLiteVectorStore()
+                rag = RAGEngine(first, embedding_provider=embedding, vector_store=vectors)
+                rag.add_document(Document("renewed-doc", "keep this claim alive"))
+                with SQLiteStore(path) as second:
+                    claim = first.claim_vector_sync(
+                        worker_id="worker-renew", limit=1, lease_seconds=0.05
+                    )[0]
+                    time.sleep(0.02)
+                    self.assertTrue(first.renew_vector_sync_claim(
+                        claim["id"], claim["revision"], worker_id="worker-renew",
+                        fencing_token=claim["claim_token"], lease_seconds=0.2,
+                    ))
+                    time.sleep(0.07)
+                    self.assertEqual(second.claim_vector_sync(
+                        worker_id="worker-contender", limit=1, lease_seconds=1.0
+                    ), [])
+                vectors.close()
 
     def test_delete_tombstone_retries_after_vector_failure(self):
         class DeleteFails:
@@ -204,6 +261,8 @@ class OutboxTests(unittest.TestCase):
             self.rag.reconcile_pending(batch_size=0)
         with self.assertRaisesRegex(ValueError, "batch_size"):
             self.rag.reconcile_pending(batch_size=True)
+        with self.assertRaisesRegex(ValueError, "lease_seconds"):
+            self.rag.reconcile_pending(lease_seconds=0)
 
 
 if __name__ == "__main__":
