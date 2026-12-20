@@ -297,6 +297,22 @@ class SQLAdapterTests(unittest.TestCase):
         next_run = self.store.create_replication_bootstrap_run("run-2", "replica-1")
         self.assertEqual(next_run["start_sequence"], 2)
 
+    def test_journal_retention_preserves_events_needed_by_active_bootstrap(self):
+        run = self.store.create_replication_bootstrap_run("retention-run", "retention-target")
+        first = Document("retention-a", "first")
+        second = Document("retention-b", "second")
+        self.store.upsert_document(first, [])
+        self.store.upsert_document(second, [])
+        first_event = self.store.read_replication_journal(
+            after_sequence=run["start_sequence"], limit=1)[0]
+        self.assertTrue(self.store.apply_bootstrap_journal_event("retention-run", first_event))
+        self.assertEqual(self.store.prune_replication_journal(through_sequence=2), 1)
+        remaining = self.store.read_replication_journal(after_sequence=0, limit=10)
+        self.assertEqual([event["sequence"] for event in remaining], [2])
+        self.assertTrue(self.store.fail_replication_bootstrap_run("retention-run"))
+        self.assertEqual(self.store.prune_replication_journal(through_sequence=2), 1)
+        self.assertEqual(self.store.read_replication_journal(after_sequence=0), [])
+
     def test_bootstrap_journal_checkpoint_rejects_gaps_and_invalid_completion(self):
         run = self.store.create_replication_bootstrap_run("run-gap", "replica-gap")
         event = {"sequence": run["start_sequence"] + 2, "document_id": "gap-doc",
