@@ -265,6 +265,21 @@ class DBAPIStorageProvider:
                 if name not in existing_columns:
                     self._execute(connection,
                         f"ALTER TABLE selfmemo_vector_sync_outbox ADD COLUMN {name} {declaration}")
+            if self.dialect == "postgresql":
+                index_rows, _ = self._execute(connection,
+                    "SELECT indexname AS index_name FROM pg_indexes "
+                    "WHERE schemaname=current_schema() AND tablename=%s",
+                    ("selfmemo_vector_sync_outbox",))
+            else:
+                index_rows, _ = self._execute(connection,
+                    "SELECT INDEX_NAME AS index_name FROM information_schema.statistics "
+                    "WHERE table_schema=DATABASE() AND table_name=%s",
+                    ("selfmemo_vector_sync_outbox",))
+            index_names = {str(row["index_name"]).lower() for row in index_rows}
+            if "idx_selfmemo_vector_sync_claim" not in index_names:
+                self._execute(connection,
+                    "CREATE INDEX idx_selfmemo_vector_sync_claim "
+                    "ON selfmemo_vector_sync_outbox(claim_owner, claim_until, updated_at, id)")
             self._execute(connection, """
                 CREATE TABLE IF NOT EXISTS selfmemo_active_embedding_space (
                     singleton INTEGER PRIMARY KEY,
