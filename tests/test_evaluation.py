@@ -51,6 +51,10 @@ class EvaluationModelTests(unittest.TestCase):
         evaluator = RetrievalEvaluator()
         with self.assertRaises(ValueError):
             evaluator.evaluate(dataset, lambda query, k: [], k=0)
+        with self.assertRaises(TypeError):
+            evaluator.evaluate(dataset, lambda query, k: [], k=True)
+        with self.assertRaises(TypeError):
+            evaluator.evaluate(dataset, lambda query, k: [], k=1.5)
         with self.assertRaises(ValueError):
             evaluator.evaluate(dataset, lambda query, k: [], provider_name=" ")
         with self.assertRaises(TypeError):
