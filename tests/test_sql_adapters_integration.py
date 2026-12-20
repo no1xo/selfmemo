@@ -315,6 +315,65 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                     store.delete_document(doc_id)
                 store.close()
 
+
+    def test_parallel_sql_replication_across_mysql_and_mariadb(self):
+        primary = PostgreSQLStore.connect_postgresql(
+            host="127.0.0.1", port=5432, database="selfmemo_test",
+            user="postgres", password="selfmemo-test-password", timeout_seconds=10,
+            connect_kwargs={"ssl_context": False},
+        )
+        mysql = MySQLStore.connect_mysql(
+            host="127.0.0.1", port=3306, database="selfmemo_test",
+            user="selfmemo", password="selfmemo-test-password", timeout_seconds=10,
+        )
+        mariadb = MariaDBStore.connect_mysql(
+            host="127.0.0.1", port=3307, database="selfmemo_test",
+            user="selfmemo", password="selfmemo-test-password", timeout_seconds=10,
+            dialect="mariadb",
+        )
+        registry = BackendRegistry()
+        registry.register(BackendDescriptor(
+            "primary-pg-parallel", "sql", "postgresql", "remote",
+            role="primary", priority=1,
+        ), primary)
+        registry.register(BackendDescriptor(
+            "replica-mysql-parallel", "sql", "mysql", "remote",
+            role="replica", priority=2,
+        ), mysql)
+        registry.register(BackendDescriptor(
+            "replica-mariadb-parallel", "sql", "mariadb", "remote",
+            role="replica", priority=3,
+        ), mariadb)
+        engine = SQLReplicationEngine(registry, worker_id="live-parallel-" + uuid.uuid4().hex)
+        document_ids = ["parallel-live-" + uuid.uuid4().hex for _ in range(4)]
+        try:
+            for index, document_id in enumerate(document_ids):
+                engine.upsert(
+                    Document(document_id, f"parallel SQL replication payload {index}"),
+                    [Chunk(document_id + "-chunk", document_id,
+                           f"parallel SQL replication payload {index}", 0)],
+                    target_backend_ids=("replica-mysql-parallel", "replica-mariadb-parallel"),
+                )
+            report = engine.reconcile_pending(
+                limit=len(document_ids) * 2, parallel_targets=True, max_target_workers=2,
+            )
+            self.assertEqual(
+                (report.scanned, report.replicated, report.failed, report.lease_skipped),
+                (len(document_ids) * 2, len(document_ids) * 2, 0, 0),
+            )
+            for document_id in document_ids:
+                self.assertIsNotNone(mysql.get_document(document_id))
+                self.assertIsNotNone(mariadb.get_document(document_id))
+            self.assertEqual(primary.pending_replication(limit=100), [])
+        finally:
+            for document_id in document_ids:
+                primary.delete_document(document_id)
+                mysql.delete_document(document_id)
+                mariadb.delete_document(document_id)
+            primary.close()
+            mysql.close()
+            mariadb.close()
+
     def test_durable_sql_replication_and_native_fulltext(self):
         primary = PostgreSQLStore.connect_postgresql(
             host="127.0.0.1", port=5432, database="selfmemo_test",
