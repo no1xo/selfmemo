@@ -97,6 +97,68 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_sql_adapters_integration.py' -v
       - name: Prepare SQL benchmark result directory
         run: mkdir -p benchmark-results
+      - name: Benchmark PostgreSQL to MySQL replication drain
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: postgres
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+          SELFMEMO_REPLICA_DATABASE: selfmemo_test
+          SELFMEMO_REPLICA_USER: selfmemo
+          SELFMEMO_REPLICA_PASSWORD: selfmemo-test-password
+        run: |
+          python benchmarks/sql_replication_drain.py --replica-dialect mysql --documents 256 --chunks-per-document 2 --payload-bytes 256 --pool-size 8 > benchmark-results/replication-postgresql-mysql.json
+          cat benchmark-results/replication-postgresql-mysql.json
+      - name: Benchmark PostgreSQL to MariaDB replication drain
+        env:
+          SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
+          SELFMEMO_BENCHMARK_USER: postgres
+          SELFMEMO_BENCHMARK_PASSWORD: selfmemo-test-password
+          SELFMEMO_REPLICA_DATABASE: selfmemo_test
+          SELFMEMO_REPLICA_USER: selfmemo
+          SELFMEMO_REPLICA_PASSWORD: selfmemo-test-password
+        run: |
+          python benchmarks/sql_replication_drain.py --replica-dialect mariadb --documents 256 --chunks-per-document 2 --payload-bytes 256 --pool-size 8 > benchmark-results/replication-postgresql-mariadb.json
+          cat benchmark-results/replication-postgresql-mariadb.json
+      - name: Validate SQL replication drain benchmark reports
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          expected_counts = {
+              "lease_acquire": 1,
+              "lease_renew": 256,
+              "replica_fence": 1,
+              "replica_apply": 256,
+              "primary_ack": 256,
+          }
+          for filename, dialect in (
+              ("replication-postgresql-mysql.json", "mysql"),
+              ("replication-postgresql-mariadb.json", "mariadb"),
+          ):
+              report = json.loads((Path("benchmark-results") / filename).read_text())
+              result = report["result"]
+              assert report["primary_dialect"] == "postgresql"
+              assert report["replica_dialect"] == dialect
+              assert report["configuration"]["documents"] == 256
+              assert report["configuration"]["chunks_per_document"] == 2
+              assert result["scanned"] == result["replicated"] == 256
+              assert result["failed"] == result["superseded"] == result["lease_skipped"] == 0
+              assert result["operation_counts"] == expected_counts
+              for name, metrics in result["operation_latency_ms"].items():
+                  assert metrics["count"] == expected_counts[name], (filename, name, metrics)
+                  assert metrics["p50"] is not None and metrics["p95"] is not None and metrics["p99"] is not None
+              assert result["elapsed_seconds"] > 0
+              assert result["documents_per_second"] > 0
+              print(f"Validated PostgreSQL -> {dialect}: {result['documents_per_second']} docs/sec")
+          PY
+      - name: Upload SQL replication drain benchmark reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: sql-replication-drain-benchmark-reports
+          path: benchmark-results/replication-*.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Benchmark PostgreSQL journal contention
         env:
           SELFMEMO_BENCHMARK_DATABASE: selfmemo_test
