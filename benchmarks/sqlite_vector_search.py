@@ -16,7 +16,9 @@ from pathlib import Path
 from selfmemo import EmbeddingSpace, SQLiteVectorStore, VectorRecord
 
 
-def parse_int_list(raw: str, *, name: str, minimum: int, maximum: int) -> tuple[int, ...]:
+def parse_int_list(
+    raw: str, *, name: str, minimum: int, maximum: int, sort_values: bool = True,
+) -> tuple[int, ...]:
     parts = raw.split(",")
     if not parts or any(not part.strip() for part in parts):
         raise ValueError(f"{name} must be comma-separated integers without empty entries")
@@ -28,7 +30,7 @@ def parse_int_list(raw: str, *, name: str, minimum: int, maximum: int) -> tuple[
         raise ValueError(f"{name} values must be from {minimum} to {maximum}")
     if len(values) != len(set(values)):
         raise ValueError(f"{name} must not contain duplicates")
-    return tuple(sorted(values))
+    return tuple(sorted(values) if sort_values else values)
 
 
 def _percentile(values: list[float], quantile: float) -> float:
@@ -216,9 +218,14 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
         args.vector_counts, name="vector_counts", minimum=100, maximum=100000,
     )
     ef_values = parse_int_list(args.ef_values, name="ef_values", minimum=1, maximum=100000)
-    m_values = parse_int_list(args.m_values, name="m_values", minimum=2, maximum=100)
+    # These two lists are positional pairs; preserve user order rather than
+    # sorting each independently and silently changing (M, ef_construction).
+    m_values = parse_int_list(
+        args.m_values, name="m_values", minimum=2, maximum=100, sort_values=False,
+    )
     ef_construction_values = parse_int_list(
-        args.ef_construction_values, name="ef_construction_values", minimum=10, maximum=1000,
+        args.ef_construction_values, name="ef_construction_values",
+        minimum=10, maximum=1000, sort_values=False,
     )
     if len(m_values) != len(ef_construction_values):
         raise ValueError("m_values and ef_construction_values must contain the same number of entries")
