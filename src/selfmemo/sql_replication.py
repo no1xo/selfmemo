@@ -47,6 +47,16 @@ class SQLReplicationReport:
 
 
 @dataclass(frozen=True, slots=True)
+class SQLReplicationBootstrapReport:
+    run_id: str
+    target_backend_id: str
+    status: str
+    phase: str
+    verification_watermark: int | None
+    consistent: bool
+
+
+@dataclass(frozen=True, slots=True)
 class SQLReplicaConsistencyStatus:
     target_backend_id: str
     checked_documents: int
@@ -199,6 +209,10 @@ class SQLReplicationEngine:
                 target = self.registry.require("sql", target_id)
                 if target.descriptor.role != "replica":
                     raise ValueError("outbox target is no longer registered as a replica")
+                active_bootstrap = getattr(self.primary, "claimed_replication_bootstrap_run", None)
+                if callable(active_bootstrap) and active_bootstrap(target_id) is not None:
+                    lease_skipped += len(items)
+                    continue
                 lease = coordinator.acquire(
                     self._lease_name(target_id), ttl_seconds=self.lease_ttl_seconds
                 )
@@ -250,6 +264,421 @@ class SQLReplicationEngine:
         return SQLReplicationReport(
             len(pending), replicated, failed, superseded, tuple(failures), lease_skipped
         )
+
+    def bootstrap_replica(
+        self, target_backend_id: str, run_id: str, *, batch_size: int = 100,
+    ) -> SQLReplicationBootstrapReport:
+        """Create or resume a fenced, bounded-memory SQL replica bootstrap."""
+        if not isinstance(target_backend_id, str) or not target_backend_id.strip():
+            raise ValueError("target_backend_id must be a non-empty string")
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 10000:
+            raise ValueError("batch_size must be an integer from 1 to 10000")
+        target_backend_id, run_id = target_backend_id.strip(), run_id.strip()
+        target = self.registry.require("sql", target_backend_id)
+        if target_backend_id == self.primary_backend_id or target.descriptor.role != "replica":
+            raise ValueError("target_backend_id must identify a distinct registered SQL replica")
+
+        primary_methods = (
+            "create_replication_bootstrap_run", "get_replication_bootstrap_run",
+            "claimed_replication_bootstrap_run",
+            "list_documents_page", "list_document_chunks_page",
+            "stage_bootstrap_document_page", "stage_bootstrap_chunk_page",
+            "list_bootstrap_documents_page", "list_bootstrap_chunks_page",
+            "record_bootstrap_fencing_token", "transition_replication_bootstrap_phase",
+            "advance_replication_bootstrap_replica_cursor",
+            "set_replication_bootstrap_verification_watermark",
+            "replication_journal_high_watermark", "read_replication_journal_headers",
+            "read_replication_journal_chunks_page", "apply_bootstrap_journal_event",
+            "finish_replication_bootstrap_run",
+        )
+        target_methods = (
+            "advance_replication_fence", "stage_replication_bootstrap_documents_fenced",
+            "stage_replication_bootstrap_chunks_fenced",
+            "finalize_replication_bootstrap_document_fenced",
+            "delete_replication_bootstrap_orphan_page_fenced",
+            "begin_replication_bootstrap_document_fenced",
+            "audit_replication_bootstrap_staging_fenced",
+            "clear_replication_bootstrap_target_staging_fenced",
+            "repair_replication_bootstrap_chunk_drift_fenced",
+            "list_replication_bootstrap_target_documents_page",
+            "list_replication_bootstrap_target_chunks_page",
+        )
+        for name in primary_methods:
+            if not callable(getattr(self.primary, name, None)):
+                raise TypeError(f"primary backend does not support {name}")
+        for name in target_methods:
+            if not callable(getattr(target.provider, name, None)):
+                raise TypeError(f"replica backend does not support {name}")
+
+        run = self.primary.get_replication_bootstrap_run(run_id)
+        if run is None:
+            run = self.primary.create_replication_bootstrap_run(run_id, target_backend_id)
+        elif run["target_backend_id"] != target_backend_id:
+            raise ValueError("bootstrap run belongs to a different replica")
+        elif run["status"] == "complete":
+            return SQLReplicationBootstrapReport(
+                run_id, target_backend_id, "complete", "complete",
+                run["verification_watermark"], True,
+            )
+        elif run["status"] != "active":
+            raise RuntimeError("bootstrap run is not active and cannot be resumed")
+        if self.primary.claimed_replication_bootstrap_run(target_backend_id) != run_id:
+            raise RuntimeError("bootstrap run does not own the durable target claim")
+
+        coordinator = SQLLeaseCoordinator(
+            self.primary, owner_id=(self.worker_id[:190] + "-bootstrap-" + uuid4().hex)
+        )
+        lease = coordinator.acquire(
+            self._lease_name(target_backend_id), ttl_seconds=self.lease_ttl_seconds
+        )
+        if lease is None:
+            raise RuntimeError("replica is currently leased by another replication worker")
+
+        group = self._replication_group(target_backend_id)
+        try:
+            if not target.provider.advance_replication_fence(group, lease.fencing_token):
+                raise RuntimeError("replica rejected the bootstrap fencing token")
+            if not self.primary.record_bootstrap_fencing_token(run_id, lease.fencing_token):
+                raise RuntimeError("primary rejected a stale bootstrap fencing token")
+
+            def renew() -> None:
+                if not coordinator.renew(lease, ttl_seconds=self.lease_ttl_seconds):
+                    raise TimeoutError("bootstrap lease renewal failed; resume with a new worker")
+
+            run = self.primary.get_replication_bootstrap_run(run_id)
+            while run["phase"] == "baseline":
+                if not run["documents_complete"]:
+                    renew()
+                    cursor = run["document_cursor"]
+                    page = self.primary.list_documents_page(
+                        after_document_id=cursor, limit=batch_size
+                    )
+                    next_cursor = page[-1].id if page else cursor
+                    self.primary.stage_bootstrap_document_page(
+                        run_id, page, next_cursor, complete=len(page) < batch_size
+                    )
+                    run = self.primary.get_replication_bootstrap_run(run_id)
+                    continue
+                if not run["chunks_complete"]:
+                    renew()
+                    cursor = run["chunk_cursor"]
+                    page = self.primary.list_document_chunks_page(
+                        after_chunk_id=cursor, limit=batch_size
+                    )
+                    next_cursor = page[-1].id if page else cursor
+                    self.primary.stage_bootstrap_chunk_page(
+                        run_id, page, next_cursor, complete=len(page) < batch_size
+                    )
+                    run = self.primary.get_replication_bootstrap_run(run_id)
+                    continue
+                self.primary.transition_replication_bootstrap_phase(
+                    run_id, "baseline", "target-documents"
+                )
+                run = self.primary.get_replication_bootstrap_run(run_id)
+
+            while run["phase"] == "target-documents":
+                renew()
+                cursor = run["replica_cursor"]
+                page = self.primary.list_bootstrap_documents_page(
+                    run_id, after_document_id=cursor, limit=batch_size
+                )
+                if not page:
+                    self.primary.transition_replication_bootstrap_phase(
+                        run_id, "target-documents", "target-chunks"
+                    )
+                    run = self.primary.get_replication_bootstrap_run(run_id)
+                    continue
+                target.provider.stage_replication_bootstrap_documents_fenced(
+                    group, lease.fencing_token, run_id, page
+                )
+                if not self.primary.advance_replication_bootstrap_replica_cursor(
+                    run_id, "target-documents", cursor, page[-1].id
+                ):
+                    raise RuntimeError("document transfer checkpoint changed concurrently")
+                run = self.primary.get_replication_bootstrap_run(run_id)
+
+            while run["phase"] == "target-chunks":
+                renew()
+                cursor = run["replica_cursor"]
+                page = self.primary.list_bootstrap_chunks_page(
+                    run_id, after_chunk_id=cursor, limit=batch_size
+                )
+                if not page:
+                    self.primary.transition_replication_bootstrap_phase(
+                        run_id, "target-chunks", "target-finalize"
+                    )
+                    run = self.primary.get_replication_bootstrap_run(run_id)
+                    continue
+                target.provider.stage_replication_bootstrap_chunks_fenced(
+                    group, lease.fencing_token, run_id, page
+                )
+                if not self.primary.advance_replication_bootstrap_replica_cursor(
+                    run_id, "target-chunks", cursor, page[-1].id
+                ):
+                    raise RuntimeError("chunk transfer checkpoint changed concurrently")
+                run = self.primary.get_replication_bootstrap_run(run_id)
+
+            while run["phase"] == "target-finalize":
+                renew()
+                cursor = run["replica_cursor"]
+                page = self.primary.list_bootstrap_documents_page(
+                    run_id, after_document_id=cursor, limit=batch_size
+                )
+                if not page:
+                    self.primary.transition_replication_bootstrap_phase(
+                        run_id, "target-finalize", "target-orphans"
+                    )
+                    run = self.primary.get_replication_bootstrap_run(run_id)
+                    continue
+                for document in page:
+                    renew()
+                    applied = target.provider.finalize_replication_bootstrap_document_fenced(
+                        group, lease.fencing_token, run_id, document.id
+                    )
+                    if applied is not True:
+                        raise RuntimeError("replica did not confirm bootstrap document finalization")
+                if not self.primary.advance_replication_bootstrap_replica_cursor(
+                    run_id, "target-finalize", cursor, page[-1].id
+                ):
+                    raise RuntimeError("document finalization checkpoint changed concurrently")
+                run = self.primary.get_replication_bootstrap_run(run_id)
+
+            while run["phase"] == "target-orphans":
+                renew()
+                cursor = run["replica_cursor"]
+                result = target.provider.delete_replication_bootstrap_orphan_page_fenced(
+                    group, lease.fencing_token, run_id,
+                    after_document_id=cursor, limit=batch_size,
+                )
+                next_cursor = result["next_cursor"]
+                if next_cursor != cursor and next_cursor is not None:
+                    if not self.primary.advance_replication_bootstrap_replica_cursor(
+                        run_id, "target-orphans", cursor, next_cursor
+                    ):
+                        raise RuntimeError("orphan cleanup checkpoint changed concurrently")
+                    run = self.primary.get_replication_bootstrap_run(run_id)
+                if result["complete"]:
+                    watermark = self.primary.replication_journal_high_watermark()
+                    self.primary.set_replication_bootstrap_verification_watermark(
+                        run_id, watermark
+                    )
+                    run = self.primary.get_replication_bootstrap_run(run_id)
+
+            while run["phase"] == "journal-replay":
+                watermark = int(run["verification_watermark"])
+                renew()
+                events = self.primary.read_replication_journal_headers(
+                    after_sequence=int(run["journal_cursor"]),
+                    through_sequence=watermark,
+                    limit=batch_size,
+                )
+                if not events:
+                    self.primary.transition_replication_bootstrap_phase(
+                        run_id, "journal-replay", "verify"
+                    )
+                    run = self.primary.get_replication_bootstrap_run(run_id)
+                    continue
+                for event in events:
+                    renew()
+                    if event["operation"] == "delete":
+                        applied = target.provider.begin_replication_bootstrap_document_fenced(
+                            group, lease.fencing_token, run_id,
+                            str(event["document_id"]), "delete", {},
+                        )
+                        if applied is not True:
+                            raise RuntimeError("replica did not confirm journal delete")
+                    else:
+                        applied = target.provider.begin_replication_bootstrap_document_fenced(
+                            group, lease.fencing_token, run_id,
+                            str(event["document_id"]), "upsert", event["payload"],
+                        )
+                        if applied is not True:
+                            raise RuntimeError("replica did not begin journal upsert")
+                        chunk_cursor = None
+                        while True:
+                            renew()
+                            chunks = self.primary.read_replication_journal_chunks_page(
+                                int(event["sequence"]), after_chunk_id=chunk_cursor,
+                                limit=batch_size,
+                            )
+                            if not chunks:
+                                break
+                            target.provider.stage_replication_bootstrap_chunks_fenced(
+                                group, lease.fencing_token, run_id, chunks
+                            )
+                            chunk_cursor = chunks[-1].id
+                            if len(chunks) < batch_size:
+                                break
+                        applied = target.provider.finalize_replication_bootstrap_document_fenced(
+                            group, lease.fencing_token, run_id, str(event["document_id"])
+                        )
+                        if applied is not True:
+                            raise RuntimeError("replica did not finalize journal upsert")
+                    if not self.primary.apply_bootstrap_journal_event(run_id, event):
+                        refreshed = self.primary.get_replication_bootstrap_run(run_id)
+                        if int(refreshed["journal_cursor"]) < int(event["sequence"]):
+                            raise RuntimeError("bootstrap journal checkpoint did not advance")
+                    run = self.primary.get_replication_bootstrap_run(run_id)
+
+            if run["phase"] == "verify":
+                def compare_staging() -> bool:
+                    document_cursor = None
+                    while True:
+                        renew()
+                        expected_documents = self.primary.list_bootstrap_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        target_documents = target.provider.list_replication_bootstrap_target_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        if expected_documents != target_documents:
+                            return False
+                        if not expected_documents:
+                            break
+                        document_cursor = expected_documents[-1].id
+
+                    chunk_cursor = None
+                    while True:
+                        renew()
+                        expected_chunks = self.primary.list_bootstrap_chunks_page(
+                            run_id, after_chunk_id=chunk_cursor, limit=batch_size
+                        )
+                        target_chunks = target.provider.list_replication_bootstrap_target_chunks_page(
+                            run_id, after_chunk_id=chunk_cursor, limit=batch_size
+                        )
+                        if expected_chunks != target_chunks:
+                            return False
+                        if not expected_chunks:
+                            break
+                        chunk_cursor = expected_chunks[-1].id
+                    return True
+
+                def rebuild_target_from_primary_staging() -> None:
+                    renew()
+                    target.provider.clear_replication_bootstrap_target_staging_fenced(
+                        group, lease.fencing_token, run_id
+                    )
+                    document_cursor = None
+                    while True:
+                        renew()
+                        page = self.primary.list_bootstrap_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        if not page:
+                            break
+                        target.provider.stage_replication_bootstrap_documents_fenced(
+                            group, lease.fencing_token, run_id, page
+                        )
+                        document_cursor = page[-1].id
+
+                    chunk_cursor = None
+                    while True:
+                        renew()
+                        page = self.primary.list_bootstrap_chunks_page(
+                            run_id, after_chunk_id=chunk_cursor, limit=batch_size
+                        )
+                        if not page:
+                            break
+                        target.provider.stage_replication_bootstrap_chunks_fenced(
+                            group, lease.fencing_token, run_id, page
+                        )
+                        chunk_cursor = page[-1].id
+
+                    document_cursor = None
+                    while True:
+                        renew()
+                        page = self.primary.list_bootstrap_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        if not page:
+                            break
+                        for document in page:
+                            renew()
+                            target.provider.finalize_replication_bootstrap_document_fenced(
+                                group, lease.fencing_token, run_id, document.id
+                            )
+                        document_cursor = page[-1].id
+
+                    orphan_cursor = None
+                    while True:
+                        renew()
+                        orphan_result = target.provider.delete_replication_bootstrap_orphan_page_fenced(
+                            group, lease.fencing_token, run_id,
+                            after_document_id=orphan_cursor, limit=batch_size,
+                        )
+                        orphan_cursor = orphan_result["next_cursor"]
+                        if orphan_result["complete"]:
+                            break
+
+                if not compare_staging():
+                    rebuild_target_from_primary_staging()
+                    if not compare_staging():
+                        raise RuntimeError(
+                            "replica bootstrap staging still differs from primary after rebuild"
+                        )
+
+                renew()
+                audit = target.provider.audit_replication_bootstrap_staging_fenced(
+                    group, lease.fencing_token, run_id
+                )
+                if audit.get("consistent") is not True:
+                    if int(audit.get("dangling_staged_chunks", 0)):
+                        raise RuntimeError(
+                            f"primary expected staging is internally inconsistent: {audit}"
+                        )
+                    target.provider.repair_replication_bootstrap_chunk_drift_fenced(
+                        group, lease.fencing_token, run_id
+                    )
+                    orphan_cursor = None
+                    while True:
+                        renew()
+                        orphan_result = target.provider.delete_replication_bootstrap_orphan_page_fenced(
+                            group, lease.fencing_token, run_id,
+                            after_document_id=orphan_cursor, limit=batch_size,
+                        )
+                        orphan_cursor = orphan_result["next_cursor"]
+                        if orphan_result["complete"]:
+                            break
+                    document_cursor = None
+                    while True:
+                        renew()
+                        expected_documents = self.primary.list_bootstrap_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        if not expected_documents:
+                            break
+                        for expected_document in expected_documents:
+                            renew()
+                            target.provider.finalize_replication_bootstrap_document_fenced(
+                                group, lease.fencing_token, run_id, expected_document.id
+                            )
+                        document_cursor = expected_documents[-1].id
+                    renew()
+                    audit = target.provider.audit_replication_bootstrap_staging_fenced(
+                        group, lease.fencing_token, run_id
+                    )
+                    if audit.get("consistent") is not True:
+                        raise RuntimeError(
+                            f"replica bootstrap consistency verification failed after repair: {audit}"
+                        )
+                watermark = int(run["verification_watermark"])
+                renew()
+                self.primary.finish_replication_bootstrap_run(
+                    run_id, watermark, consistent=True, fencing_token=lease.fencing_token
+                )
+                run = self.primary.get_replication_bootstrap_run(run_id)
+
+            return SQLReplicationBootstrapReport(
+                run_id, target_backend_id, str(run["status"]), str(run["phase"]),
+                run["verification_watermark"], run["status"] == "complete",
+            )
+        finally:
+            try:
+                coordinator.release(lease)
+            except Exception:
+                pass
 
     @staticmethod
     def _document_inventory(provider):

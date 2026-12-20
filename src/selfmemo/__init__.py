@@ -22,7 +22,7 @@ from .sqlite_store import SQLiteStore
 from .sql_adapters import DBAPIStorageProvider, MariaDBStore, MySQLStore, PostgreSQLStore, StaleReplicationTokenError
 from .sql_pool import DBAPIConnectionPool
 from .sql_federation import (FederatedSQLSearch, FederatedSQLSearchError, FederatedSQLSearchReport, SQLBackendRouter, SQLLease, SQLLeaseCoordinator, SQLQueryFailure)
-from .sql_replication import (SQLReplicaConsistencyReport, SQLReplicaConsistencyStatus, SQLReplicationEngine, SQLReplicationFailure, SQLReplicationReport, SQLReplicationTargetStatus)
+from .sql_replication import (SQLReplicaConsistencyReport, SQLReplicaConsistencyStatus, SQLReplicationBootstrapReport, SQLReplicationEngine, SQLReplicationFailure, SQLReplicationReport, SQLReplicationTargetStatus)
 from .qdrant_vector_store import QdrantVectorStore
 from .lancedb_vector_store import LanceDBVectorStore
 from .milvus_vector_store import MilvusVectorStore
@@ -45,7 +45,7 @@ __all__ = [
     "ProviderCapability", "ProviderDescriptor", "ProviderExecutionError",
     "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry", "Provenance", "ReplicaSyncError", "ReplicatedVectorStore",
     "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore",
-    "SQLBackendRouter", "SQLLease", "SQLLeaseCoordinator", "SQLQueryFailure", "SQLReplicationEngine", "SQLReplicationFailure", "SQLReplicationReport", "SQLReplicationTargetStatus", "StaleReplicationTokenError", "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
+    "SQLBackendRouter", "SQLLease", "SQLLeaseCoordinator", "SQLQueryFailure", "SQLReplicationBootstrapReport", "SQLReplicationEngine", "SQLReplicationFailure", "SQLReplicationReport", "SQLReplicationTargetStatus", "StaleReplicationTokenError", "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
     "VectorBackendRouter", "VectorRecord", "VectorStore", "VectorStoreInspection",
 ]
 __version__ = "0.11.0"

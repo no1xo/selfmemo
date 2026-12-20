@@ -3,6 +3,7 @@ import os
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Thread
 
 from selfmemo import (BackendDescriptor, BackendRegistry, Chunk, Document, EmbeddingSpace, FederatedSQLSearch, MariaDBStore, MySQLStore, PostgreSQLStore, SQLLeaseCoordinator, SQLReplicationEngine, StaleReplicationTokenError)
 
@@ -72,6 +73,103 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertEqual((tombstones[0]["id"], tombstones[0]["revision"]),
                              (tombstone_id, tombstone_revision))
             self.assertTrue(store.complete_vector_sync(tombstone_id, tombstone_revision))
+            # The primary change journal must retain every concurrent mutation.
+            journal_start = store.replication_journal_high_watermark()
+            journal_ids = ["journal-" + uuid.uuid4().hex + "-" + str(index) for index in range(12)]
+            def write_journal_document(doc_id):
+                store.upsert_document(Document(doc_id, "concurrent journal write"), [])
+            with ThreadPoolExecutor(max_workers=6) as executor:
+                list(executor.map(write_journal_document, journal_ids))
+            journal_events = peer.read_replication_journal(after_sequence=journal_start, limit=100)
+            selected = [event for event in journal_events if event["document_id"] in set(journal_ids)]
+            self.assertEqual(len(selected), len(journal_ids))
+            sequences = [event["sequence"] for event in selected]
+            self.assertEqual(sequences, sorted(sequences))
+            self.assertEqual(len(set(sequences)), len(journal_ids))
+            self.assertTrue(all(event["operation"] == "upsert" for event in selected))
+            for doc_id in journal_ids:
+                store.delete_document(doc_id)
+
+            # Hold the first clock-row reservation open while a second writer
+            # reaches journal allocation. The second sequence cannot overtake it.
+            ordered_start = store.replication_journal_high_watermark()
+            first_reserved, second_ready, release_first = Event(), Event(), Event()
+            reserved_sequences, thread_errors = [], []
+            def first_writer():
+                try:
+                    with store._transaction() as connection:
+                        first_doc = Document("ordered-first-" + uuid.uuid4().hex, "first")
+                        store._write_document(connection, first_doc, [])
+                        reserved_sequences.append(store._record_replication_change(
+                            connection, first_doc.id,
+                            "upsert", {"document": {"id": first_doc.id, "text": "first",
+                                                     "metadata": {}}, "chunks": []}))
+                        first_reserved.set()
+                        if not release_first.wait(10):
+                            raise TimeoutError("test did not release first journal writer")
+                except Exception as exc:
+                    thread_errors.append(exc)
+            def second_writer():
+                try:
+                    with store._transaction() as connection:
+                        second_doc = Document("ordered-second-" + uuid.uuid4().hex, "second")
+                        store._write_document(connection, second_doc, [])
+                        second_ready.set()
+                        reserved_sequences.append(store._record_replication_change(
+                            connection, second_doc.id,
+                            "upsert", {"document": {"id": second_doc.id, "text": "second",
+                                                     "metadata": {}}, "chunks": []}))
+                except Exception as exc:
+                    thread_errors.append(exc)
+            first_thread = Thread(target=first_writer)
+            second_thread = Thread(target=second_writer)
+            first_thread.start()
+            self.assertTrue(first_reserved.wait(5))
+            second_thread.start()
+            self.assertTrue(second_ready.wait(5))
+            release_first.set()
+            first_thread.join(10)
+            second_thread.join(10)
+            self.assertFalse(first_thread.is_alive())
+            self.assertFalse(second_thread.is_alive())
+            self.assertEqual(thread_errors, [])
+            self.assertEqual(len(reserved_sequences), 2)
+            self.assertEqual(reserved_sequences, sorted(reserved_sequences))
+            self.assertEqual(
+                [item["sequence"] for item in peer.read_replication_journal_headers(
+                    after_sequence=ordered_start, limit=10)],
+                reserved_sequences,
+            )
+
+            # Durable bootstrap metadata and staging use native SQL on each dialect.
+            bootstrap_run_id = "bootstrap-" + uuid.uuid4().hex
+            bootstrap_target = "bootstrap-target-" + uuid.uuid4().hex
+            bootstrap = store.create_replication_bootstrap_run(bootstrap_run_id, bootstrap_target)
+            self.assertEqual(bootstrap["journal_cursor"], bootstrap["start_sequence"])
+            staged_doc = Document("staged-" + uuid.uuid4().hex, "staged baseline")
+            staged_chunk = Chunk(staged_doc.id + "-chunk", staged_doc.id, "staged baseline", 0)
+            store.stage_bootstrap_document_page(
+                bootstrap_run_id, [staged_doc], staged_doc.id, complete=True)
+            store.stage_bootstrap_chunk_page(
+                bootstrap_run_id, [staged_chunk], staged_chunk.id, complete=True)
+            self.assertTrue(store.record_bootstrap_fencing_token(bootstrap_run_id, 7))
+            persisted = peer.get_replication_bootstrap_run(bootstrap_run_id)
+            self.assertEqual(persisted["fencing_token"], 7)
+            self.assertEqual(store.list_bootstrap_documents_page(bootstrap_run_id), [staged_doc])
+            self.assertEqual(store.list_bootstrap_chunks_page(bootstrap_run_id), [staged_chunk])
+            target_group = "bootstrap-target-group-" + uuid.uuid4().hex
+            self.assertTrue(peer.advance_replication_fence(target_group, 9))
+            peer.stage_replication_bootstrap_documents_fenced(
+                target_group, 9, bootstrap_run_id, [staged_doc])
+            peer.stage_replication_bootstrap_chunks_fenced(
+                target_group, 9, bootstrap_run_id, [staged_chunk])
+            self.assertTrue(peer.finalize_replication_bootstrap_document_fenced(
+                target_group, 9, bootstrap_run_id, staged_doc.id))
+            self.assertEqual(peer.get_document(staged_doc.id), staged_doc)
+            self.assertTrue(peer.begin_replication_bootstrap_document_fenced(
+                target_group, 9, bootstrap_run_id, staged_doc.id, "delete", {}))
+            self.assertTrue(store.fail_replication_bootstrap_run(bootstrap_run_id))
+
             # Separate provider instances contend through the shared database row.
             lease_name = "integration-" + uuid.uuid4().hex
             first = SQLLeaseCoordinator(store, owner_id="worker-a")
@@ -180,6 +278,8 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
         document = Document(doc_id, "transactional durable replication architecture")
         chunks = [Chunk(doc_id + "-chunk", doc_id,
                         "transactional durable replication architecture", 0)]
+        bootstrap_documents = []
+        concurrent_document = None
         try:
             queued = engine.upsert(document, chunks)
             self.assertEqual([item[0] for item in queued], ["replica-mysql"])
@@ -251,6 +351,84 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                     group, old_lease.fencing_token, "stale-" + doc_id, "delete", {},
                 )
 
+            # Full resumable bootstrap into a different SQL engine. The
+            # target-only orphan must disappear and all baseline rows converge.
+            bootstrap_documents = [
+                Document("bootstrap-a-" + doc_id, "bootstrap first document", {"v": 1}),
+                Document("bootstrap-b-" + doc_id, "bootstrap second document", {"v": 2}),
+                Document("Bootstrap-c-" + doc_id, "mixed-case keyset document", {"v": 3}),
+            ]
+            for index, bootstrap_document in enumerate(bootstrap_documents):
+                engine.upsert(
+                    bootstrap_document,
+                    [Chunk(bootstrap_document.id + "-chunk", bootstrap_document.id,
+                           bootstrap_document.text, index)],
+                )
+            replica.upsert_document(Document(orphan_id, "bootstrap orphan"), [])
+            concurrent_document = Document(
+                "bootstrap-concurrent-" + doc_id, "write during bootstrap", {"v": 3})
+            concurrent_chunk = Chunk(
+                concurrent_document.id + "-chunk", concurrent_document.id,
+                concurrent_document.text, 0)
+            bootstrap_run_id = "bootstrap-" + uuid.uuid4().hex
+            original_advance_cursor = primary.advance_replication_bootstrap_replica_cursor
+            failed_once = {"done": False}
+            def fail_after_target_document_commit(run_id, phase, expected_cursor, next_cursor):
+                if phase == "target-documents" and not failed_once["done"]:
+                    failed_once["done"] = True
+                    raise RuntimeError("simulated crash after target page commit")
+                return original_advance_cursor(run_id, phase, expected_cursor, next_cursor)
+            primary.advance_replication_bootstrap_replica_cursor = fail_after_target_document_commit
+            try:
+                with self.assertRaisesRegex(RuntimeError, "simulated crash"):
+                    engine.bootstrap_replica(
+                        "replica-mysql", bootstrap_run_id, batch_size=1)
+            finally:
+                primary.advance_replication_bootstrap_replica_cursor = original_advance_cursor
+            blocked_outbox = engine.reconcile_pending()
+            self.assertEqual(blocked_outbox.replicated, 0)
+            self.assertGreater(blocked_outbox.lease_skipped, 0)
+            self.assertIsNone(replica.get_document(bootstrap_documents[0].id))
+
+            original_stage_chunks = replica.stage_replication_bootstrap_chunks_fenced
+            injected = {"done": False}
+            def stage_chunks_and_write(group, token, run_id, chunks):
+                result = original_stage_chunks(group, token, run_id, chunks)
+                if not injected["done"]:
+                    injected["done"] = True
+                    engine.upsert(concurrent_document, [concurrent_chunk])
+                return result
+            original_apply_event = primary.apply_bootstrap_journal_event
+            failed_ack = {"done": False}
+            def fail_after_replica_event_commit(run_id, event):
+                if not failed_ack["done"]:
+                    failed_ack["done"] = True
+                    raise RuntimeError("simulated crash after replica event commit")
+                return original_apply_event(run_id, event)
+            primary.apply_bootstrap_journal_event = fail_after_replica_event_commit
+            replica.stage_replication_bootstrap_chunks_fenced = stage_chunks_and_write
+            try:
+                with self.assertRaisesRegex(RuntimeError, "replica event commit"):
+                    engine.bootstrap_replica(
+                        "replica-mysql", bootstrap_run_id, batch_size=1)
+            finally:
+                replica.stage_replication_bootstrap_chunks_fenced = original_stage_chunks
+                primary.apply_bootstrap_journal_event = original_apply_event
+            self.assertTrue(injected["done"])
+            self.assertTrue(failed_ack["done"])
+            bootstrap_report = engine.bootstrap_replica(
+                "replica-mysql", bootstrap_run_id, batch_size=1)
+            self.assertEqual(bootstrap_report.status, "complete")
+            self.assertTrue(bootstrap_report.consistent)
+            self.assertEqual(replica.get_document(bootstrap_documents[0].id), bootstrap_documents[0])
+            self.assertEqual(replica.get_document(bootstrap_documents[1].id), bootstrap_documents[1])
+            self.assertEqual(replica.get_document(bootstrap_documents[2].id), bootstrap_documents[2])
+            self.assertEqual(replica.get_document(concurrent_document.id), concurrent_document)
+            self.assertIsNone(replica.get_document(orphan_id))
+            # Outbox deliveries that accumulated during bootstrap are safe to replay.
+            bootstrap_replay = engine.reconcile_pending()
+            self.assertEqual(bootstrap_replay.failed, 0)
+
             deleted, _ = engine.delete(doc_id)
             self.assertTrue(deleted)
             report = engine.reconcile_pending()
@@ -261,6 +439,12 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             primary.delete_document(doc_id)
             replica.delete_document(doc_id)
             replica.delete_document(orphan_id)
+            for bootstrap_document in bootstrap_documents:
+                primary.delete_document(bootstrap_document.id)
+                replica.delete_document(bootstrap_document.id)
+            if concurrent_document is not None:
+                primary.delete_document(concurrent_document.id)
+                replica.delete_document(concurrent_document.id)
             primary_peer.close()
             primary.close()
             replica.close()

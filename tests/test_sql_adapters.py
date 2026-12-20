@@ -12,6 +12,7 @@ class SQLiteCursor:
 
     def execute(self, sql, params=()):
         sql = sql.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
+        sql = sql.replace(' COLLATE "C"', " COLLATE BINARY")
         sql = sql.replace("LONGTEXT", "TEXT").replace(" FOR UPDATE", "").replace("%s", "?")
         self._cursor.execute(sql, params)
         return self
@@ -82,6 +83,50 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertEqual(
             self.store.list_document_chunks(),
             [Chunk("a-chunk", "a-doc", "has chunks", 0, {"ordinal": 0})],
+        )
+
+    def test_inventory_keyset_pages_are_bounded_and_deterministic(self):
+        for document_id in ("page-a", "page-b", "page-c"):
+            self.store.upsert_document(
+                Document(document_id, document_id),
+                [Chunk(document_id + "-chunk", document_id, document_id, 0)],
+            )
+        first_docs = self.store.list_documents_page(limit=2)
+        second_docs = self.store.list_documents_page(after_document_id=first_docs[-1].id, limit=2)
+        self.assertEqual([item.id for item in first_docs], ["page-a", "page-b"])
+        self.assertEqual([item.id for item in second_docs], ["page-c"])
+        first_chunks = self.store.list_document_chunks_page(limit=2)
+        second_chunks = self.store.list_document_chunks_page(after_chunk_id=first_chunks[-1].id, limit=2)
+        self.assertEqual(len(first_chunks), 2)
+        self.assertEqual([item.id for item in second_chunks], ["page-c-chunk"])
+        with self.assertRaises(ValueError):
+            self.store.list_documents_page(limit=True)
+        with self.assertRaises(ValueError):
+            self.store.list_document_chunks_page(after_chunk_id="")
+
+    def test_keyset_pages_use_database_bytewise_order_not_python_collation(self):
+        for document_id in ("a", "B", "c"):
+            self.store.upsert_document(
+                Document(document_id, document_id),
+                [Chunk(document_id + "-chunk", document_id, document_id, 0)],
+            )
+        first = self.store.list_documents_page(limit=2)
+        second = self.store.list_documents_page(after_document_id=first[-1].id, limit=2)
+        self.assertEqual([item.id for item in first], ["B", "a"])
+        self.assertEqual([item.id for item in second], ["c"])
+        first_chunks = self.store.list_document_chunks_page(limit=2)
+        second_chunks = self.store.list_document_chunks_page(
+            after_chunk_id=first_chunks[-1].id, limit=2)
+        self.assertEqual([item.id for item in first_chunks], ["B-chunk", "a-chunk"])
+        self.assertEqual([item.id for item in second_chunks], ["c-chunk"])
+        run = self.store.create_replication_bootstrap_run("binary-run", "binary-target")
+        self.store.stage_bootstrap_document_page(
+            "binary-run", first, first[-1].id, complete=False)
+        self.store.stage_bootstrap_document_page(
+            "binary-run", second, second[-1].id, complete=True)
+        self.assertEqual(
+            [item.id for item in self.store.list_bootstrap_documents_page("binary-run")],
+            ["B", "a", "c"],
         )
 
     def test_upsert_replaces_chunks_atomically(self):
@@ -179,6 +224,237 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertEqual(self.store.vector_sync_status(), {"pending": 1, "attempts": 1})
         self.assertTrue(self.store.complete_vector_sync(item_id, newer_revision))
         self.assertEqual(self.store.vector_sync_status(), {"pending": 0, "attempts": 0})
+
+    def test_replication_journal_is_immutable_ordered_and_covers_document_mutations(self):
+        first = Document("journal-a", "first state", {"version": 1})
+        first_chunks = [Chunk("journal-a-1", "journal-a", "first state", 0)]
+        self.store.upsert_document(first, first_chunks)
+        initial = self.store.replication_journal_high_watermark()
+        self.assertEqual(initial, 1)
+
+        revised = Document("journal-a", "revised state", {"version": 2})
+        revised_chunks = [Chunk("journal-a-2", "journal-a", "revised state", 0)]
+        self.store.upsert_document_with_replication_outbox(
+            revised, revised_chunks, ["replica-a"])
+        self.assertEqual(self.store.replication_journal_high_watermark(), 2)
+
+        self.assertTrue(self.store.delete_document("journal-a"))
+        self.assertEqual(self.store.replication_journal_high_watermark(), 3)
+        page = self.store.read_replication_journal(after_sequence=0, limit=2)
+        self.assertEqual([item["sequence"] for item in page], [1, 2])
+        self.assertEqual(page[0]["operation"], "upsert")
+        self.assertEqual(page[0]["payload"]["chunks"][0]["id"], "journal-a-1")
+        self.assertEqual(page[1]["payload"]["document"]["metadata"], {"version": 2})
+        tail = self.store.read_replication_journal(after_sequence=2, limit=10)
+        self.assertEqual([(item["sequence"], item["operation"]) for item in tail],
+                         [(3, "delete")])
+
+        space = EmbeddingSpace("journal", "test-model", "v1", 3)
+        self.store.upsert_document_with_outbox(
+            Document("journal-vector", "vector outbox state"), [], space)
+        self.store.delete_document_with_outbox("journal-vector", space)
+        all_events = self.store.read_replication_journal(after_sequence=3, limit=10)
+        self.assertEqual([(item["sequence"], item["operation"]) for item in all_events],
+                         [(4, "upsert"), (5, "delete")])
+        self.assertEqual(self.store.replication_journal_high_watermark(), 5)
+        self.assertEqual(self.store.read_replication_journal(after_sequence=5), [])
+
+    def test_failed_document_transaction_does_not_advance_replication_journal(self):
+        start = self.store.replication_journal_high_watermark()
+        with self.assertRaises(Exception):
+            self.store.upsert_document(
+                Document("journal-rollback", "must roll back"),
+                [Chunk("duplicate-chunk", "journal-rollback", "first", 0),
+                 Chunk("duplicate-chunk", "journal-rollback", "duplicate", 1)],
+            )
+        self.assertEqual(self.store.replication_journal_high_watermark(), start)
+        self.assertIsNone(self.store.get_document("journal-rollback"))
+
+    def test_replication_journal_validation(self):
+        with self.assertRaises(ValueError):
+            self.store.read_replication_journal(after_sequence=-1)
+        with self.assertRaises(ValueError):
+            self.store.read_replication_journal(limit=0)
+        with self.assertRaises(ValueError):
+            self.store.read_replication_journal(limit=10001)
+        with self.assertRaises(ValueError):
+            self.store.read_replication_journal(after_sequence=True)
+
+    def test_durable_bootstrap_run_staging_replay_and_completion(self):
+        base = Document("bootstrap-base", "baseline document", {"version": 1})
+        base_chunk = Chunk("bootstrap-base-chunk", "bootstrap-base", "baseline chunk", 0)
+        self.store.upsert_document(base, [base_chunk])
+        run = self.store.create_replication_bootstrap_run("run-1", "replica-1")
+        self.assertEqual(run["start_sequence"], 1)
+        self.assertEqual(run["journal_cursor"], 1)
+        self.assertTrue(self.store.record_bootstrap_fencing_token("run-1", 7))
+        with self.assertRaisesRegex(RuntimeError, "already active"):
+            self.store.create_replication_bootstrap_run("run-2", "replica-1")
+        self.assertIsNone(self.store.get_replication_bootstrap_run("run-2"))
+
+        self.store.stage_bootstrap_document_page("run-1", [base], "bootstrap-base", complete=True)
+        self.store.stage_bootstrap_chunk_page("run-1", [base_chunk],
+                                              "bootstrap-base-chunk", complete=True)
+        self.assertEqual(self.store.list_bootstrap_documents_page("run-1"), [base])
+        self.assertEqual(self.store.list_bootstrap_chunks_page("run-1"), [base_chunk])
+        with self.assertRaises(ValueError):
+            self.store.finish_replication_bootstrap_run(
+                "run-1", 0, consistent=True, fencing_token=7)
+        with self.assertRaisesRegex(RuntimeError, "already complete"):
+            self.store.stage_bootstrap_document_page(
+                "run-1", [base], "bootstrap-base", complete=True)
+
+        changed = Document("bootstrap-new", "new after baseline", {"version": 2})
+        changed_chunk = Chunk("bootstrap-new-chunk", "bootstrap-new", "new chunk", 0)
+        self.store.upsert_document(changed, [changed_chunk])
+        event = self.store.read_replication_journal_headers(after_sequence=1, limit=1)[0]
+        self.assertEqual(event["sequence"], 2)
+        journal_chunks = self.store.read_replication_journal_chunks_page(2, limit=1)
+        self.assertEqual([item.id for item in journal_chunks], ["bootstrap-new-chunk"])
+        self.assertTrue(self.store.apply_bootstrap_journal_event("run-1", event))
+        self.assertFalse(self.store.apply_bootstrap_journal_event("run-1", event))
+        self.assertEqual(self.store.get_replication_bootstrap_run("run-1")["journal_cursor"], 2)
+        self.assertEqual(
+            {item.id for item in self.store.list_bootstrap_documents_page("run-1")},
+            {"bootstrap-base", "bootstrap-new"},
+        )
+        self.assertEqual(
+            {item.id for item in self.store.list_bootstrap_chunks_page("run-1")},
+            {"bootstrap-base-chunk", "bootstrap-new-chunk"},
+        )
+
+        self.assertTrue(self.store.transition_replication_bootstrap_phase(
+            "run-1", "baseline", "target-documents"))
+        self.assertTrue(self.store.advance_replication_bootstrap_replica_cursor(
+            "run-1", "target-documents", None, "bootstrap-base"))
+        self.assertFalse(self.store.advance_replication_bootstrap_replica_cursor(
+            "run-1", "target-documents", None, "bootstrap-base"))
+        for current, following in (
+            ("target-documents", "target-chunks"),
+            ("target-chunks", "target-finalize"),
+            ("target-finalize", "target-orphans"),
+        ):
+            self.assertTrue(self.store.transition_replication_bootstrap_phase(
+                "run-1", current, following))
+        self.assertTrue(self.store.set_replication_bootstrap_verification_watermark("run-1", 2))
+        self.assertTrue(self.store.transition_replication_bootstrap_phase(
+            "run-1", "journal-replay", "verify"))
+        with self.assertRaises(StaleReplicationTokenError):
+            self.store.finish_replication_bootstrap_run(
+                "run-1", 2, consistent=True, fencing_token=6)
+        self.assertTrue(self.store.finish_replication_bootstrap_run(
+            "run-1", 2, consistent=True, fencing_token=7))
+        self.assertEqual(self.store.get_replication_bootstrap_run("run-1")["status"], "complete")
+        with self.assertRaisesRegex(RuntimeError, "inactive"):
+            self.store.stage_bootstrap_document_page(
+                "run-1", [base], "bootstrap-base", complete=True)
+        next_run = self.store.create_replication_bootstrap_run("run-2", "replica-1")
+        self.assertEqual(next_run["start_sequence"], 2)
+
+    def test_journal_retention_preserves_events_needed_by_active_bootstrap(self):
+        run = self.store.create_replication_bootstrap_run("retention-run", "retention-target")
+        first = Document("retention-a", "first")
+        second = Document("retention-b", "second")
+        self.store.upsert_document(first, [])
+        self.store.upsert_document(second, [])
+        first_event = self.store.read_replication_journal(
+            after_sequence=run["start_sequence"], limit=1)[0]
+        self.assertTrue(self.store.apply_bootstrap_journal_event("retention-run", first_event))
+        self.assertEqual(self.store.prune_replication_journal(through_sequence=2), 1)
+        remaining = self.store.read_replication_journal(after_sequence=0, limit=10)
+        self.assertEqual([event["sequence"] for event in remaining], [2])
+        self.assertTrue(self.store.fail_replication_bootstrap_run("retention-run"))
+        self.assertEqual(self.store.claimed_replication_bootstrap_run("retention-target"), "retention-run")
+        replacement = self.store.create_replication_bootstrap_run(
+            "retention-replacement", "retention-target")
+        self.assertEqual(replacement["start_sequence"], 2)
+        self.assertEqual(
+            self.store.claimed_replication_bootstrap_run("retention-target"),
+            "retention-replacement",
+        )
+        self.assertEqual(self.store.prune_replication_journal(through_sequence=2), 1)
+        self.assertEqual(self.store.read_replication_journal(after_sequence=0), [])
+
+    def test_fenced_replica_bootstrap_staging_finalize_orphan_cleanup_and_replay(self):
+        group, run_id = "bootstrap-group", "target-run"
+        self.assertTrue(self.store.advance_replication_fence(group, 5))
+        document = Document("target-doc", "baseline target", {"v": 1})
+        chunk = Chunk("target-chunk", "target-doc", "baseline target chunk", 0)
+        self.store.stage_replication_bootstrap_documents_fenced(
+            group, 5, run_id, [document])
+        self.store.upsert_document(
+            Document("target-conflict", "stale chunk owner"),
+            [Chunk("target-chunk", "target-conflict", "stale chunk", 0)],
+        )
+        self.store.stage_replication_bootstrap_chunks_fenced(
+            group, 5, run_id, [chunk])
+        self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
+            group, 5, run_id, document.id))
+        self.assertEqual(self.store.get_document(document.id), document)
+        self.assertEqual(self.store.list_document_chunks(), [chunk])
+        initial_audit = self.store.audit_replication_bootstrap_staging_fenced(
+            group, 5, run_id)
+        # The conflicting chunk owner remains an extra target document until
+        # the bounded orphan cleanup phase, so the full-corpus audit must flag it.
+        self.assertFalse(initial_audit["consistent"])
+        self.assertEqual(initial_audit["orphan_documents"], 1)
+        self.store.upsert_document(Document("target-doc", "out-of-band drift"), [])
+        drift = self.store.audit_replication_bootstrap_staging_fenced(group, 5, run_id)
+        self.assertFalse(drift["consistent"])
+        self.assertEqual(drift["mismatched_documents"], 1)
+        self.store.repair_replication_bootstrap_chunk_drift_fenced(group, 5, run_id)
+        self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
+            group, 5, run_id, document.id))
+
+        self.store.upsert_document(Document("target-orphan", "orphan"), [])
+        cleanup = self.store.delete_replication_bootstrap_orphan_page_fenced(
+            group, 5, run_id, limit=10)
+        self.assertTrue(cleanup["complete"])
+        self.assertEqual(set(cleanup["deleted_document_ids"]),
+                         {"target-conflict", "target-orphan"})
+        self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
+            group, 5, run_id)["consistent"])
+        self.assertIsNone(self.store.get_document("target-orphan"))
+        self.assertIsNone(self.store.get_document("target-conflict"))
+        self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
+            group, 5, run_id)["consistent"])
+
+        revised = Document("target-doc", "journal replay target", {"v": 2})
+        revised_chunk = Chunk("target-chunk-v2", "target-doc", "replayed chunk", 0)
+        self.assertTrue(self.store.begin_replication_bootstrap_document_fenced(
+            group, 5, run_id, revised.id, "upsert",
+            {"document": {"id": revised.id, "text": revised.text, "metadata": revised.metadata}}))
+        self.store.stage_replication_bootstrap_chunks_fenced(
+            group, 5, run_id, [revised_chunk])
+        self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
+            group, 5, run_id, revised.id))
+        self.assertEqual(self.store.get_document(revised.id), revised)
+        self.assertEqual(self.store.list_document_chunks(), [revised_chunk])
+        self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
+            group, 5, run_id)["consistent"])
+
+        self.assertTrue(self.store.begin_replication_bootstrap_document_fenced(
+            group, 5, run_id, revised.id, "delete", {}))
+        self.assertIsNone(self.store.get_document(revised.id))
+        self.assertEqual(self.store.list_document_chunks(), [])
+        self.assertTrue(self.store.advance_replication_fence(group, 6))
+        with self.assertRaises(StaleReplicationTokenError):
+            self.store.stage_replication_bootstrap_documents_fenced(
+                group, 5, run_id, [document])
+
+    def test_bootstrap_journal_checkpoint_rejects_gaps_and_invalid_completion(self):
+        run = self.store.create_replication_bootstrap_run("run-gap", "replica-gap")
+        self.assertTrue(self.store.record_bootstrap_fencing_token("run-gap", 1))
+        event = {"sequence": run["start_sequence"] + 2, "document_id": "gap-doc",
+                 "operation": "delete", "payload": {}}
+        with self.assertRaisesRegex(ValueError, "not contiguous"):
+            self.store.apply_bootstrap_journal_event("run-gap", event)
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            self.store.finish_replication_bootstrap_run(
+                "run-gap", 0, consistent=False, fencing_token=1)
+        with self.assertRaisesRegex(RuntimeError, "staging is incomplete"):
+            self.store.finish_replication_bootstrap_run(
+                "run-gap", 0, consistent=True, fencing_token=1)
 
     def test_delete_tombstone_and_active_embedding_space(self):
         space = EmbeddingSpace("test", "model", "v2", 3)
