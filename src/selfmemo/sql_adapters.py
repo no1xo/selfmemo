@@ -1562,6 +1562,52 @@ class DBAPIStorageProvider:
                     chunk.text, chunk.ordinal, json.dumps(chunk.metadata, ensure_ascii=False)))
             return len(page)
 
+    def list_replication_bootstrap_target_documents_page(
+        self, run_id: str, *, after_document_id: str | None = None, limit: int = 100,
+    ) -> list[Document]:
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        def query(connection: Any) -> list[Document]:
+            if after_document_id is None:
+                rows, _ = self._execute(connection,
+                    "SELECT document_id, text, metadata_json "
+                    "FROM selfmemo_replication_bootstrap_target_documents "
+                    "WHERE run_id=%s ORDER BY document_id LIMIT %s", (run_id.strip(), limit))
+            else:
+                rows, _ = self._execute(connection,
+                    "SELECT document_id, text, metadata_json "
+                    "FROM selfmemo_replication_bootstrap_target_documents "
+                    "WHERE run_id=%s AND document_id>%s ORDER BY document_id LIMIT %s",
+                    (run_id.strip(), after_document_id, limit))
+            return [Document(row["document_id"], row["text"], json.loads(row["metadata_json"]))
+                    for row in rows]
+        return self._read(query)
+
+    def list_replication_bootstrap_target_chunks_page(
+        self, run_id: str, *, after_chunk_id: str | None = None, limit: int = 100,
+    ) -> list[Chunk]:
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        def query(connection: Any) -> list[Chunk]:
+            if after_chunk_id is None:
+                rows, _ = self._execute(connection,
+                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    "FROM selfmemo_replication_bootstrap_target_chunks "
+                    "WHERE run_id=%s ORDER BY chunk_id LIMIT %s", (run_id.strip(), limit))
+            else:
+                rows, _ = self._execute(connection,
+                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    "FROM selfmemo_replication_bootstrap_target_chunks "
+                    "WHERE run_id=%s AND chunk_id>%s ORDER BY chunk_id LIMIT %s",
+                    (run_id.strip(), after_chunk_id, limit))
+            return [Chunk(row["chunk_id"], row["document_id"], row["text"], int(row["ordinal"]),
+                          json.loads(row["metadata_json"])) for row in rows]
+        return self._read(query)
+
     def begin_replication_bootstrap_document_fenced(
         self, replication_group: str, fencing_token: int, run_id: str,
         document_id: str, operation: str, payload: dict[str, object] | None = None,
