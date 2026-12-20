@@ -92,6 +92,17 @@ class MemorySQL:
                     return True
             return False
 
+    def complete_replication_batch(self, items):
+        with self._lock:
+            completed = 0
+            for item_id, revision in items:
+                for item in list(self.outbox):
+                    if item["id"] == item_id and item["revision"] == revision:
+                        self.outbox.remove(item)
+                        completed += 1
+                        break
+            return completed
+
     def fail_replication(self, item_id, revision, error):
         with self._lock:
             for item in self.outbox:
@@ -158,6 +169,37 @@ class MemorySQL:
                 self.upsert_document(document, chunks)
             else:
                 raise ValueError("unsupported operation")
+            return True
+
+    def apply_replication_fenced_batch(self, replication_group, fencing_token, mutations):
+        with self._lock:
+            current = self._fences.get(replication_group, 0)
+            if fencing_token < current:
+                raise StaleReplicationTokenError(
+                    f"stale fencing token {fencing_token}; replica has accepted token {current}"
+                )
+            prepared = []
+            for document_id, operation, payload in mutations:
+                if operation == "delete":
+                    prepared.append((document_id, operation, None, []))
+                elif operation == "upsert":
+                    raw = payload["document"]
+                    if raw["id"] != document_id:
+                        raise ValueError("document ID mismatch")
+                    document = Document(raw["id"], raw["text"], raw.get("metadata", {}))
+                    chunks = [Chunk(
+                        item["id"], item["document_id"], item["text"], item["ordinal"],
+                        item.get("metadata", {}),
+                    ) for item in payload["chunks"]]
+                    prepared.append((document_id, operation, document, chunks))
+                else:
+                    raise ValueError("unsupported operation")
+            self._fences[replication_group] = max(current, fencing_token)
+            for document_id, operation, document, chunks in prepared:
+                if operation == "delete":
+                    self.delete_document(document_id)
+                else:
+                    self.upsert_document(document, chunks)
             return True
 
     def replication_status(self):
@@ -400,6 +442,60 @@ class SQLReplicationTests(unittest.TestCase):
             with self.subTest(workers=workers):
                 with self.assertRaisesRegex(ValueError, "max_target_workers"):
                     self.engine.reconcile_pending(max_target_workers=workers)
+
+
+
+    def test_batched_reconciliation_preserves_event_order_and_acknowledges_as_a_group(self):
+        document = Document("batch-order", "before delete")
+        self.engine.upsert(document, [], target_backend_ids=("replica",))
+        self.engine.delete("batch-order", target_backend_ids=("replica",))
+
+        report = self.engine.reconcile_pending(batch_size=8)
+
+        self.assertEqual((report.scanned, report.replicated, report.failed), (2, 2, 0))
+        self.assertIsNone(self.replica.get_document("batch-order"))
+        self.assertEqual(self.primary.outbox, [])
+
+    def test_failed_batch_falls_back_to_ordered_items_and_isolates_poison_event(self):
+        class PoisonBatchReplica(MemorySQL):
+            def apply_replication_fenced_batch(self, group, token, mutations):
+                if any(item[0] == "poison-doc" for item in mutations):
+                    raise ValueError("poison event")
+                return super().apply_replication_fenced_batch(group, token, mutations)
+
+            def apply_replication_fenced(self, group, token, document_id, operation, payload):
+                if document_id == "poison-doc":
+                    raise ValueError("poison event")
+                return super().apply_replication_fenced(
+                    group, token, document_id, operation, payload
+                )
+
+        poison_replica = PoisonBatchReplica()
+        self.registry.unregister("sql", "replica")
+        self.registry.register(BackendDescriptor(
+            "replica", "sql", "mysql", "remote", role="replica", priority=2,
+        ), poison_replica)
+        self.engine = SQLReplicationEngine(self.registry, worker_id="poison-batch-test")
+        for document_id in ("good-before", "poison-doc", "good-after"):
+            self.engine.upsert(Document(document_id, document_id), [])
+
+        report = self.engine.reconcile_pending(batch_size=3)
+
+        self.assertEqual((report.scanned, report.replicated, report.failed), (3, 2, 1))
+        self.assertEqual(len(self.primary.outbox), 1)
+        self.assertEqual(self.primary.outbox[0]["document_id"], "poison-doc")
+        self.assertIsNotNone(poison_replica.get_document("good-before"))
+        self.assertIsNone(poison_replica.get_document("poison-doc"))
+        self.assertIsNotNone(poison_replica.get_document("good-after"))
+
+    def test_batch_size_is_bounded_and_incomplete_batch_contract_is_rejected(self):
+        for value in (True, 0, 257, 1.5):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "batch_size"):
+                    self.engine.reconcile_pending(batch_size=value)
+        self.replica.apply_replication_fenced_batch = None
+        with self.assertRaisesRegex(TypeError, "incomplete batch contract"):
+            self.engine.reconcile_pending(batch_size=2)
 
 
 
