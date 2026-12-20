@@ -317,6 +317,77 @@ class SQLReplicationTests(unittest.TestCase):
         status = self.engine.status()[0]
         self.assertEqual((status.pending_count, status.failed_count, status.max_attempts), (1, 1, 1))
 
+    def test_bounded_batch_reconciliation_reduces_lease_renewals(self):
+        documents = [
+            Document(f"batch-{index}", f"batch replication {index}")
+            for index in range(5)
+        ]
+        for document in documents:
+            self.engine.upsert(document, [])
+        report = self.engine.reconcile_pending(limit=5, batch_size=2)
+        self.assertEqual((report.scanned, report.replicated, report.failed), (5, 5, 0))
+        self.assertEqual(self.replica.batch_calls, 3)
+        self.assertEqual(self.primary.renew_calls, 3)
+        self.assertEqual(self.primary.ack_calls, 5)
+        self.assertEqual(self.primary.outbox, [])
+        for document in documents:
+            self.assertEqual(self.replica.get_document(document.id), document)
+
+    def test_batch_reconciliation_falls_back_for_legacy_replica_provider(self):
+        self.replica.apply_replication_fenced_batch = None
+        documents = [Document(f"legacy-batch-{index}", "legacy provider") for index in range(3)]
+        for document in documents:
+            self.engine.upsert(document, [])
+        report = self.engine.reconcile_pending(limit=3, batch_size=2)
+        self.assertEqual((report.replicated, report.failed), (3, 0))
+        self.assertEqual(self.replica.batch_calls, 0)
+        self.assertEqual(self.replica.single_apply_calls, 3)
+        self.assertEqual(self.primary.renew_calls, 3)
+
+    def test_batch_failure_rolls_back_replica_batch_and_retries(self):
+        documents = [Document(f"atomic-batch-{index}", f"atomic payload {index}") for index in range(3)]
+        for document in documents:
+            self.engine.upsert(document, [])
+        self.replica.batch_failure_after = 1
+        first = self.engine.reconcile_pending(limit=3, batch_size=2)
+        self.assertEqual((first.replicated, first.failed), (1, 2))
+        self.assertEqual(len(self.primary.outbox), 2)
+        self.assertIsNone(self.replica.get_document(documents[0].id))
+        self.assertIsNone(self.replica.get_document(documents[1].id))
+        self.assertEqual(self.replica.get_document(documents[2].id), documents[2])
+
+        self.replica.batch_failure_after = None
+        retry = self.engine.reconcile_pending(limit=3, batch_size=2)
+        self.assertEqual((retry.replicated, retry.failed), (2, 0))
+        self.assertEqual(self.primary.outbox, [])
+        for document in documents:
+            self.assertEqual(self.replica.get_document(document.id), document)
+
+    def test_batch_lease_renewal_failure_skips_unprocessed_tail(self):
+        documents = [Document(f"lease-batch-{index}", "lease batch") for index in range(5)]
+        for document in documents:
+            self.engine.upsert(document, [])
+        original_renew = self.primary.renew_coordination_lease
+        calls = {"count": 0}
+
+        def fail_second_renewal(*args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == 2:
+                return False
+            return original_renew(*args, **kwargs)
+
+        self.primary.renew_coordination_lease = fail_second_renewal
+        report = self.engine.reconcile_pending(limit=5, batch_size=2)
+        self.assertEqual((report.replicated, report.lease_skipped, report.failed), (2, 3, 0))
+        self.assertEqual(self.replica.batch_calls, 1)
+        self.assertEqual(len(self.primary.outbox), 3)
+
+    def test_reconcile_batch_size_validation(self):
+        for value in (0, -1, True, 10_001):
+            with self.subTest(batch_size=value):
+                with self.assertRaises(ValueError):
+                    self.engine.reconcile_pending(batch_size=value)
+
     def test_primary_cannot_be_selected_as_replica(self):
         with self.assertRaisesRegex(ValueError, "not a distinct SQL replica"):
             self.engine.upsert(Document("doc-3", "invalid"), [], target_backend_ids=["primary"])
