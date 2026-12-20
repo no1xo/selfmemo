@@ -136,12 +136,17 @@ def run_case(count: int, dimensions: int, queries: int, k: int, repeats: int, se
         roundoff = 8.0 * gamma_n(dimensions + 2) + 16.0 * _FLOAT32_UNIT_ROUNDOFF
         bounds = np.nextafter(row_quantization_bound + query_quantization_bound + roundoff, np.inf)
 
-        approx_stats, approx_scores = timing(lambda: cosine32(raw32, norms32, query32), repeats)
-        exact_stats, exact_scores = timing(lambda: cosine64(raw64, norms64, query64), repeats)
+        exact_stats, _ = timing(
+            lambda: topk(cosine64(raw64, norms64, query64), ids, k), repeats
+        )
+        exact_scores = cosine64(raw64, norms64, query64)
         exact_times.append(exact_stats["p50_ms"] / 1000)
 
         def adaptive():
-            return adaptive_refine(approx_scores, bounds, raw64, norms64, query64, ids, k)
+            approximate_scores = cosine32(raw32, norms32, query32)
+            return adaptive_refine(
+                approximate_scores, bounds, raw64, norms64, query64, ids, k
+            )
 
         adaptive_stats, (selected, candidate_count, kth_lower) = timing(adaptive, repeats)
         adaptive_times.append(adaptive_stats["p50_ms"] / 1000)
