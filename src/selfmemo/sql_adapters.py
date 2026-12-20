@@ -420,6 +420,326 @@ class DBAPIStorageProvider:
                     for row in rows]
         return self._read(query)
 
+    @staticmethod
+    def _bootstrap_run_value(row: dict[str, Any]) -> dict[str, object]:
+        return {
+            "run_id": row["run_id"], "target_backend_id": row["target_backend_id"],
+            "start_sequence": int(row["start_sequence"]), "phase": row["phase"],
+            "status": row["status"], "document_cursor": row["document_cursor"],
+            "chunk_cursor": row["chunk_cursor"], "journal_cursor": int(row["journal_cursor"]),
+            "replica_cursor": row["replica_cursor"],
+            "verify_document_cursor": row["verify_document_cursor"],
+            "documents_complete": bool(row["documents_complete"]),
+            "chunks_complete": bool(row["chunks_complete"]),
+            "fencing_token": int(row["fencing_token"]),
+        }
+
+    def create_replication_bootstrap_run(self, run_id: str,
+                                         target_backend_id: str) -> dict[str, object]:
+        """Create one durable bootstrap run and atomically capture its journal watermark."""
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        if (not isinstance(target_backend_id, str) or not target_backend_id.strip()
+                or len(target_backend_id) > 255):
+            raise ValueError("target_backend_id must be a non-empty string of at most 255 characters")
+        run_id, target_backend_id = run_id.strip(), target_backend_id.strip()
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT sequence_value FROM selfmemo_replication_clock WHERE singleton=1 FOR UPDATE")
+            if not rows:
+                raise RuntimeError("replication journal clock row is missing")
+            watermark = int(rows[0]["sequence_value"])
+            claimed, _ = self._execute(connection,
+                "SELECT run_id FROM selfmemo_replication_bootstrap_claims WHERE target_backend_id=%s",
+                (target_backend_id,))
+            if claimed:
+                raise RuntimeError("a bootstrap run is already active for this target")
+            self._execute(connection,
+                "INSERT INTO selfmemo_replication_bootstrap_runs "
+                "(run_id, target_backend_id, start_sequence, phase, status, journal_cursor) "
+                "VALUES (%s, %s, %s, 'baseline', 'active', %s)",
+                (run_id, target_backend_id, watermark, watermark))
+            self._execute(connection,
+                "INSERT INTO selfmemo_replication_bootstrap_claims(target_backend_id, run_id) "
+                "VALUES (%s, %s)", (target_backend_id, run_id))
+            return {
+                "run_id": run_id, "target_backend_id": target_backend_id,
+                "start_sequence": watermark, "phase": "baseline", "status": "active",
+                "document_cursor": None, "chunk_cursor": None, "journal_cursor": watermark,
+                "replica_cursor": None, "verify_document_cursor": None,
+                "documents_complete": False, "chunks_complete": False, "fencing_token": 0,
+            }
+
+    def get_replication_bootstrap_run(self, run_id: str) -> dict[str, object] | None:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        def query(connection: Any) -> dict[str, object] | None:
+            rows, _ = self._execute(connection,
+                "SELECT run_id, target_backend_id, start_sequence, phase, status, document_cursor, "
+                "chunk_cursor, journal_cursor, replica_cursor, verify_document_cursor, "
+                "documents_complete, chunks_complete, fencing_token "
+                "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s", (run_id.strip(),))
+            return self._bootstrap_run_value(rows[0]) if rows else None
+        return self._read(query)
+
+    def record_bootstrap_fencing_token(self, run_id: str, fencing_token: int) -> bool:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT fencing_token, status FROM selfmemo_replication_bootstrap_runs "
+                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
+            if not rows or rows[0]["status"] != "active":
+                raise RuntimeError("bootstrap run is missing or inactive")
+            current = int(rows[0]["fencing_token"])
+            if fencing_token < current:
+                return False
+            self._execute(connection,
+                "UPDATE selfmemo_replication_bootstrap_runs SET fencing_token=%s, "
+                "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s",
+                (fencing_token, run_id.strip()))
+            return True
+
+    def stage_bootstrap_document_page(self, run_id: str, documents: Sequence[Document],
+                                      next_cursor: str | None, *, complete: bool = False) -> None:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        if type(complete) is not bool:
+            raise TypeError("complete must be a boolean")
+        page = list(documents)
+        if any(not isinstance(item, Document) for item in page):
+            raise TypeError("documents must contain only Document instances")
+        ids = [item.id for item in page]
+        if ids != sorted(set(ids)):
+            raise ValueError("document page IDs must be unique and sorted")
+        if page and next_cursor != page[-1].id:
+            raise ValueError("next_cursor must equal the final document ID in the page")
+        if not page and next_cursor is not None and (
+            not isinstance(next_cursor, str) or not next_cursor
+        ):
+            raise ValueError("next_cursor must be a non-empty string or None")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT status FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
+                (run_id.strip(),))
+            if not rows or rows[0]["status"] != "active":
+                raise RuntimeError("bootstrap run is missing or inactive")
+            for document in page:
+                if self.dialect == "postgresql":
+                    sql = ("INSERT INTO selfmemo_replication_bootstrap_documents "
+                           "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
+                           "ON CONFLICT(run_id, document_id) DO UPDATE SET "
+                           "text=EXCLUDED.text, metadata_json=EXCLUDED.metadata_json")
+                else:
+                    sql = ("INSERT INTO selfmemo_replication_bootstrap_documents "
+                           "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
+                           "ON DUPLICATE KEY UPDATE text=VALUES(text), metadata_json=VALUES(metadata_json)")
+                self._execute(connection, sql, (run_id.strip(), document.id, document.text,
+                    json.dumps(document.metadata, ensure_ascii=False)))
+            self._execute(connection,
+                "UPDATE selfmemo_replication_bootstrap_runs SET document_cursor=%s, "
+                "documents_complete=%s, updated_at=CURRENT_TIMESTAMP WHERE run_id=%s",
+                (next_cursor, int(complete), run_id.strip()))
+
+    def stage_bootstrap_chunk_page(self, run_id: str, chunks: Sequence[Chunk],
+                                   next_cursor: str | None, *, complete: bool = False) -> None:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        if type(complete) is not bool:
+            raise TypeError("complete must be a boolean")
+        page = list(chunks)
+        if any(not isinstance(item, Chunk) for item in page):
+            raise TypeError("chunks must contain only Chunk instances")
+        ids = [item.id for item in page]
+        if ids != sorted(set(ids)):
+            raise ValueError("chunk page IDs must be unique and sorted")
+        if page and next_cursor != page[-1].id:
+            raise ValueError("next_cursor must equal the final chunk ID in the page")
+        if not page and next_cursor is not None and (
+            not isinstance(next_cursor, str) or not next_cursor
+        ):
+            raise ValueError("next_cursor must be a non-empty string or None")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT status FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
+                (run_id.strip(),))
+            if not rows or rows[0]["status"] != "active":
+                raise RuntimeError("bootstrap run is missing or inactive")
+            for chunk in page:
+                if self.dialect == "postgresql":
+                    sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
+                           "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
+                           "VALUES (%s, %s, %s, %s, %s, %s) "
+                           "ON CONFLICT(run_id, chunk_id) DO UPDATE SET "
+                           "document_id=EXCLUDED.document_id, text=EXCLUDED.text, "
+                           "ordinal=EXCLUDED.ordinal, metadata_json=EXCLUDED.metadata_json")
+                else:
+                    sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
+                           "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
+                           "VALUES (%s, %s, %s, %s, %s, %s) "
+                           "ON DUPLICATE KEY UPDATE document_id=VALUES(document_id), "
+                           "text=VALUES(text), ordinal=VALUES(ordinal), metadata_json=VALUES(metadata_json)")
+                self._execute(connection, sql, (run_id.strip(), chunk.id, chunk.document_id,
+                    chunk.text, chunk.ordinal, json.dumps(chunk.metadata, ensure_ascii=False)))
+            self._execute(connection,
+                "UPDATE selfmemo_replication_bootstrap_runs SET chunk_cursor=%s, "
+                "chunks_complete=%s, updated_at=CURRENT_TIMESTAMP WHERE run_id=%s",
+                (next_cursor, int(complete), run_id.strip()))
+
+    def list_bootstrap_documents_page(self, run_id: str, *, after_document_id: str | None = None,
+                                      limit: int = 100) -> list[Document]:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        def query(connection: Any) -> list[Document]:
+            if after_document_id is None:
+                rows, _ = self._execute(connection,
+                    "SELECT document_id, text, metadata_json FROM selfmemo_replication_bootstrap_documents "
+                    "WHERE run_id=%s ORDER BY document_id LIMIT %s", (run_id.strip(), limit))
+            else:
+                rows, _ = self._execute(connection,
+                    "SELECT document_id, text, metadata_json FROM selfmemo_replication_bootstrap_documents "
+                    "WHERE run_id=%s AND document_id>%s ORDER BY document_id LIMIT %s",
+                    (run_id.strip(), after_document_id, limit))
+            return [Document(row["document_id"], row["text"], json.loads(row["metadata_json"]))
+                    for row in rows]
+        return self._read(query)
+
+    def list_bootstrap_chunks_page(self, run_id: str, *, after_chunk_id: str | None = None,
+                                   limit: int = 100) -> list[Chunk]:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        def query(connection: Any) -> list[Chunk]:
+            if after_chunk_id is None:
+                rows, _ = self._execute(connection,
+                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    "FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s "
+                    "ORDER BY chunk_id LIMIT %s", (run_id.strip(), limit))
+            else:
+                rows, _ = self._execute(connection,
+                    "SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                    "FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s AND chunk_id>%s "
+                    "ORDER BY chunk_id LIMIT %s", (run_id.strip(), after_chunk_id, limit))
+            return [Chunk(row["chunk_id"], row["document_id"], row["text"], int(row["ordinal"]),
+                          json.loads(row["metadata_json"])) for row in rows]
+        return self._read(query)
+
+    def apply_bootstrap_journal_event(self, run_id: str,
+                                      event: dict[str, object]) -> bool:
+        """Atomically advance expected staging state and its replay checkpoint."""
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        if not isinstance(event, dict):
+            raise TypeError("event must be a dictionary")
+        sequence = event.get("sequence")
+        document_id = event.get("document_id")
+        operation = event.get("operation")
+        payload = event.get("payload")
+        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence <= 0:
+            raise ValueError("event sequence must be a positive integer")
+        if not isinstance(document_id, str) or not document_id:
+            raise ValueError("event document_id must be a non-empty string")
+        if operation not in {"upsert", "delete"} or not isinstance(payload, dict):
+            raise ValueError("event operation or payload is invalid")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT journal_cursor, status FROM selfmemo_replication_bootstrap_runs "
+                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
+            if not rows or rows[0]["status"] != "active":
+                raise RuntimeError("bootstrap run is missing or inactive")
+            cursor = int(rows[0]["journal_cursor"])
+            if sequence <= cursor:
+                return False
+            if sequence != cursor + 1:
+                raise ValueError("journal event sequence is not contiguous with the bootstrap checkpoint")
+            if operation == "delete":
+                self._execute(connection,
+                    "DELETE FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s AND document_id=%s",
+                    (run_id.strip(), document_id))
+                self._execute(connection,
+                    "DELETE FROM selfmemo_replication_bootstrap_documents WHERE run_id=%s AND document_id=%s",
+                    (run_id.strip(), document_id))
+            else:
+                raw_document, raw_chunks = payload.get("document"), payload.get("chunks")
+                if not isinstance(raw_document, dict) or raw_document.get("id") != document_id:
+                    raise ValueError("journal upsert document ID does not match event")
+                if not isinstance(raw_chunks, list):
+                    raise ValueError("journal upsert chunks must be a list")
+                document = Document(raw_document["id"], raw_document["text"],
+                                    raw_document.get("metadata", {}))
+                chunks = [Chunk(raw["id"], raw["document_id"], raw["text"], raw["ordinal"],
+                                raw.get("metadata", {})) for raw in raw_chunks]
+                prepared = self._validate_chunks(document, chunks)
+                if self.dialect == "postgresql":
+                    doc_sql = ("INSERT INTO selfmemo_replication_bootstrap_documents "
+                               "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
+                               "ON CONFLICT(run_id, document_id) DO UPDATE SET "
+                               "text=EXCLUDED.text, metadata_json=EXCLUDED.metadata_json")
+                else:
+                    doc_sql = ("INSERT INTO selfmemo_replication_bootstrap_documents "
+                               "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
+                               "ON DUPLICATE KEY UPDATE text=VALUES(text), metadata_json=VALUES(metadata_json)")
+                self._execute(connection, doc_sql, (run_id.strip(), document.id, document.text,
+                    json.dumps(document.metadata, ensure_ascii=False)))
+                self._execute(connection,
+                    "DELETE FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s AND document_id=%s",
+                    (run_id.strip(), document_id))
+                for chunk in prepared:
+                    if self.dialect == "postgresql":
+                        chunk_sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
+                                     "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
+                                     "VALUES (%s, %s, %s, %s, %s, %s) "
+                                     "ON CONFLICT(run_id, chunk_id) DO UPDATE SET "
+                                     "document_id=EXCLUDED.document_id, text=EXCLUDED.text, "
+                                     "ordinal=EXCLUDED.ordinal, metadata_json=EXCLUDED.metadata_json")
+                    else:
+                        chunk_sql = ("INSERT INTO selfmemo_replication_bootstrap_chunks "
+                                     "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
+                                     "VALUES (%s, %s, %s, %s, %s, %s) "
+                                     "ON DUPLICATE KEY UPDATE document_id=VALUES(document_id), "
+                                     "text=VALUES(text), ordinal=VALUES(ordinal), metadata_json=VALUES(metadata_json)")
+                    self._execute(connection, chunk_sql, (run_id.strip(), chunk.id, chunk.document_id,
+                        chunk.text, chunk.ordinal, json.dumps(chunk.metadata, ensure_ascii=False)))
+            self._execute(connection,
+                "UPDATE selfmemo_replication_bootstrap_runs SET journal_cursor=%s, "
+                "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s", (sequence, run_id.strip()))
+            return True
+
+    def finish_replication_bootstrap_run(self, run_id: str, verified_watermark: int,
+                                         *, consistent: bool) -> bool:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise ValueError("run_id must be a non-empty string")
+        if isinstance(verified_watermark, bool) or not isinstance(verified_watermark, int) or verified_watermark < 0:
+            raise ValueError("verified_watermark must be a non-negative integer")
+        if type(consistent) is not bool:
+            raise TypeError("consistent must be a boolean")
+        if not consistent:
+            raise ValueError("cannot finish an inconsistent bootstrap run")
+        with self._transaction() as connection:
+            rows, _ = self._execute(connection,
+                "SELECT target_backend_id, journal_cursor, documents_complete, chunks_complete, status "
+                "FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s FOR UPDATE",
+                (run_id.strip(),))
+            if not rows or rows[0]["status"] != "active":
+                raise RuntimeError("bootstrap run is missing or inactive")
+            row = rows[0]
+            if not bool(row["documents_complete"]) or not bool(row["chunks_complete"]):
+                raise RuntimeError("bootstrap baseline staging is incomplete")
+            if int(row["journal_cursor"]) < verified_watermark:
+                raise RuntimeError("bootstrap journal has not reached the verification watermark")
+            self._execute(connection,
+                "UPDATE selfmemo_replication_bootstrap_runs SET phase='complete', status='complete', "
+                "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s", (run_id.strip(),))
+            self._execute(connection,
+                "DELETE FROM selfmemo_replication_bootstrap_claims WHERE target_backend_id=%s AND run_id=%s",
+                (row["target_backend_id"], run_id.strip()))
+            return True
+
     def upsert_document(self, document: Document, chunks: Sequence[Chunk]) -> None:
         prepared = self._validate_chunks(document, chunks)
         payload = {"document": {"id": document.id, "text": document.text,
