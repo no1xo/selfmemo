@@ -192,9 +192,18 @@ class SQLAdapterTests(unittest.TestCase):
             item_id, revision, worker_id="sql-worker-b",
             fencing_token=first[0]["claim_token"],
         ))
-        self.assertTrue(self.store.complete_claimed_vector_sync(
+        self.assertTrue(self.store.release_claimed_vector_sync(
             item_id, revision, worker_id="sql-worker-a",
             fencing_token=first[0]["claim_token"],
+        ))
+        replacement = self.store.claim_vector_sync(
+            worker_id="sql-worker-b", limit=10, lease_seconds=30
+        )
+        self.assertEqual(len(replacement), 1)
+        self.assertGreater(replacement[0]["claim_token"], first[0]["claim_token"])
+        self.assertTrue(self.store.complete_claimed_vector_sync(
+            item_id, revision, worker_id="sql-worker-b",
+            fencing_token=replacement[0]["claim_token"],
         ))
         self.assertEqual(self.store.vector_sync_status()["pending"], 0)
 
