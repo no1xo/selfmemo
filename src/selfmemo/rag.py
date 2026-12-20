@@ -126,40 +126,101 @@ class RAGEngine:
         self.vector_store.delete_document(document_id)
         return deleted
 
-    def reconcile_pending(self, *, limit: int = 100, space: EmbeddingSpace | None = None) -> dict[str, int]:
-        """Replay durable vector-sync intents with at-least-once delivery semantics."""
+    def reconcile_pending(
+        self, *, limit: int = 100, space: EmbeddingSpace | None = None,
+        batch_size: int = 1,
+    ) -> dict[str, int]:
+        """Replay durable vector intents; optionally batch adjacent upserts.
+
+        batch_size bounds the number of outbox documents embedded and sent
+        to the vector adapter in one upsert call. Deletes are ordering barriers:
+        an upsert batch is flushed before each delete, and upserts after that
+        delete are never moved ahead of it. A batch failure leaves every member
+        pending for at-least-once retry. Revision-checked acknowledgements still
+        decide which exact intents may be removed.
+        """
         if self.embedding_provider is None or self.vector_store is None:
             raise RuntimeError("reconciliation requires an embedding provider and vector store")
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
+            raise ValueError("batch_size must be a positive integer")
         pending = getattr(self.store, "pending_vector_sync", None)
         complete = getattr(self.store, "complete_vector_sync", None)
         fail = getattr(self.store, "fail_vector_sync", None)
         if not all(callable(method) for method in (pending, complete, fail)):
             raise RuntimeError("the configured document store does not provide a durable outbox")
-        report = {"attempted": 0, "succeeded": 0, "failed": 0, "superseded": 0}
-        for item in pending(limit=limit, space=space):
-            report["attempted"] += 1
+        items = pending(limit=limit, space=space)
+        report = {"attempted": len(items), "succeeded": 0, "failed": 0, "superseded": 0}
+
+        def acknowledge(item: dict[str, object]) -> None:
+            if complete(item["id"], item["revision"]):
+                report["succeeded"] += 1
+            else:
+                report["superseded"] += 1
+
+        def fail_items(batch: list[dict[str, object]], exc: Exception) -> None:
+            message = f"{type(exc).__name__}: {exc}"
+            for item in batch:
+                fail(item["id"], item["revision"], message)
+                report["failed"] += 1
+
+        def apply_upsert_batch(batch: list[dict[str, object]]) -> None:
+            if not batch:
+                return
+            try:
+                if any(item["space"] != self.embedding_provider.space for item in batch):
+                    raise ValueError("outbox embedding space does not match configured provider")
+                flattened: list[Chunk] = []
+                for item in batch:
+                    flattened.extend(
+                        Chunk(id=entry["id"], document_id=entry["document_id"],
+                              text=entry["text"], ordinal=entry["ordinal"],
+                              metadata=entry.get("metadata", {}))
+                        for entry in item["payload"]["chunks"]
+                    )
+                records = self._build_vector_records(flattened)
+                self.vector_store.upsert_vectors(records)
+            except Exception as exc:
+                fail_items(batch, exc)
+            else:
+                for item in batch:
+                    acknowledge(item)
+
+        batch: list[dict[str, object]] = []
+        for item in items:
+            if item["operation"] == "upsert":
+                if item["space"] != self.embedding_provider.space:
+                    if batch:
+                        apply_upsert_batch(batch)
+                        batch = []
+                    fail_items([item], ValueError(
+                        "outbox embedding space does not match configured provider"
+                    ))
+                    continue
+                batch.append(item)
+                if len(batch) >= batch_size:
+                    apply_upsert_batch(batch)
+                    batch = []
+                continue
+
+            # A delete (or unknown operation) is an ordering barrier. Never let
+            # an upsert after it overtake this operation.
+            if batch:
+                apply_upsert_batch(batch)
+                batch = []
             try:
                 if item["space"] != self.embedding_provider.space:
                     raise ValueError("outbox embedding space does not match configured provider")
                 if item["operation"] == "delete":
                     self.vector_store.delete_document(item["document_id"], space=item["space"])
-                elif item["operation"] == "upsert":
-                    chunks = [Chunk(id=entry["id"], document_id=entry["document_id"],
-                                    text=entry["text"], ordinal=entry["ordinal"],
-                                    metadata=entry.get("metadata", {}))
-                              for entry in item["payload"]["chunks"]]
-                    records = self._build_vector_records(chunks)
-                    self.vector_store.upsert_vectors(records)
                 else:
                     raise ValueError(f"unsupported outbox operation: {item['operation']}")
             except Exception as exc:
-                fail(item["id"], item["revision"], f"{type(exc).__name__}: {exc}")
-                report["failed"] += 1
+                fail_items([item], exc)
             else:
-                if complete(item["id"], item["revision"]):
-                    report["succeeded"] += 1
-                else:
-                    report["superseded"] += 1
+                acknowledge(item)
+
+        if batch:
+            apply_upsert_batch(batch)
         return report
 
     def migrate_embedding_space(self, target_provider: EmbeddingProvider, *,
