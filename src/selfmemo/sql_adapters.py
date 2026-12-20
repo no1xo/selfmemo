@@ -1655,6 +1655,7 @@ class DBAPIStorageProvider:
             "d.metadata_json<>s.metadata_json" if self.dialect == "postgresql"
             else "BINARY d.metadata_json<>BINARY s.metadata_json"
         )
+        chunk_document_difference = "c.document_id<>s.document_id"
         chunk_text_difference = (
             "c.text<>s.text" if self.dialect == "postgresql"
             else "BINARY c.text<>BINARY s.text"
@@ -1687,7 +1688,7 @@ class DBAPIStorageProvider:
             "mismatched_chunks": (
                 "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_chunks s "
                 "JOIN selfmemo_chunks c ON c.id=s.chunk_id WHERE s.run_id=%s AND "
-                f"({ "c.document_id<>s.document_id" } OR {chunk_text_difference} "
+                f"({chunk_document_difference} OR {chunk_text_difference} "
                 f"OR c.ordinal<>s.ordinal OR {chunk_metadata_difference})"),
             "dangling_staged_chunks": (
                 "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_chunks c "
