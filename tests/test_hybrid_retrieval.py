@@ -174,3 +174,67 @@ class HybridRetrievalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_hybrid_batch_matches_individual_searches(self):
+        self.rag.add_document(Document("db", "A database stores records with SQL."))
+        self.rag.add_document(Document("garden", "A garden contains flowers."))
+        queries = ["database SQL", "garden flowers"]
+        actual = self.rag.search_hybrid_batch(queries, limit=3)
+        expected = [self.rag.search_hybrid(query, limit=3) for query in queries]
+        self.assertEqual(len(actual), len(expected))
+        for actual_row, expected_row in zip(actual, expected):
+            self.assertEqual(
+                [(item.document_id, item.chunk_id, item.source) for item in actual_row],
+                [(item.document_id, item.chunk_id, item.source) for item in expected_row],
+            )
+            for left, right in zip(actual_row, expected_row):
+                self.assertAlmostEqual(left.score, right.score, places=12)
+
+    def test_hybrid_batch_uses_one_semantic_embedding_batch(self):
+        class CountingEmbedding:
+            space = EmbeddingSpace("test", "batch-hybrid", "1", 2)
+            def __init__(self):
+                self.calls = []
+            def embed(self, texts):
+                self.calls.append(list(texts))
+                return [(1.0, 0.0) for _ in texts]
+
+        class BatchVectorStore:
+            def __init__(self):
+                self.calls = []
+            def upsert_vectors(self, records):
+                pass
+            def search_vectors(self, query_vector, *, space, limit=5):
+                raise AssertionError("single vector search should not be used")
+            def search_vectors_batch(self, query_vectors, *, space, limit=5):
+                self.calls.append((list(query_vectors), limit))
+                return [[] for _ in query_vectors]
+            def delete_document(self, document_id, *, space=None):
+                return 0
+
+        embedding = CountingEmbedding()
+        vectors = BatchVectorStore()
+        rag = RAGEngine(self.store, embedding_provider=embedding, vector_store=vectors)
+        results = rag.search_hybrid_batch(["first", "second"], limit=2)
+        self.assertEqual(len(results), 2)
+        self.assertEqual(embedding.calls, [["first", "second"]])
+        self.assertEqual(len(vectors.calls), 1)
+        self.assertEqual(vectors.calls[0][1], 20)
+
+    def test_hybrid_batch_resolves_weights_per_query_and_validates(self):
+        self.rag.add_document(Document("db", "database SQL records"))
+        calls = []
+        def resolver(query):
+            calls.append(query)
+            return (3.0, 1.0) if "SQL" in query else (1.0, 3.0)
+        self.rag.search_hybrid_batch(["SQL database", "garden"], weight_resolver=resolver)
+        self.assertEqual(calls, ["SQL database", "garden"])
+        with self.assertRaisesRegex(ValueError, "query"):
+            self.rag.search_hybrid_batch(["valid", "  "])
+        with self.assertRaisesRegex(ValueError, "candidate_limit"):
+            self.rag.search_hybrid_batch(["valid"], limit=5, candidate_limit=4)
+        with self.assertRaisesRegex(ValueError, "rrf_k"):
+            self.rag.search_hybrid_batch(["valid"], rrf_k=True)
+        with self.assertRaisesRegex(ValueError, "weight"):
+            self.rag.search_hybrid_batch(["valid"], lexical_weight=0)
