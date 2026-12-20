@@ -293,10 +293,11 @@ jobs:
               "deterministic_chunk_id_order": True,
           }
           expected = [1000] if "${{ github.event_name }}" == "pull_request" else [1000, 5000, 10000]
+          expected_repeats = 3 if "${{ github.event_name }}" == "pull_request" else 9
           assert [item["vectors"] for item in report["results"]] == expected
           for item in report["results"]:
               assert item["exact_ids_and_scores_match"] is True
-              assert item["candidate_fast_path_queries"] == item["queries"] * 9
+              assert item["candidate_fast_path_queries"] == item["queries"] * expected_repeats
               assert item["candidate_tie_fallback_queries"] == 0
               assert item["baseline_production_path"]["p50_ms"] > 0
               assert item["candidate_count_first_path"]["p50_ms"] > 0
