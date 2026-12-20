@@ -11,9 +11,17 @@ class SQLiteCursor:
         self._cursor = cursor
 
     def execute(self, sql, params=()):
+        if "FROM information_schema.columns" in sql:
+            sql = ("SELECT name AS column_name FROM pragma_table_info("
+                   "'selfmemo_vector_sync_outbox')")
+            params = ()
         sql = sql.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
         sql = sql.replace(' COLLATE "C"', " COLLATE BINARY")
         sql = sql.replace("LONGTEXT", "TEXT").replace(" FOR UPDATE", "").replace("%s", "?")
+        sql = sql.replace(
+            "CURRENT_TIMESTAMP + (? * INTERVAL '1 second')",
+            "strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds')",
+        )
         self._cursor.execute(sql, params)
         return self
 
@@ -128,6 +136,35 @@ class SQLAdapterTests(unittest.TestCase):
             [item.id for item in self.store.list_bootstrap_documents_page("binary-run")],
             ["B", "a", "c"],
         )
+
+    def test_sql_vector_outbox_claims_are_fenced(self):
+        document = Document("sql-claim-doc", "durable SQL vector intent")
+        chunks = [Chunk("sql-claim-chunk", document.id, document.text, 0)]
+        item_id, revision = self.store.upsert_document_with_outbox(
+            document, chunks, EmbeddingSpace("test", "model", "1", 2)
+        )
+        first = self.store.claim_vector_sync(
+            worker_id="sql-worker-a", limit=10, lease_seconds=30
+        )
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]["id"], item_id)
+        self.assertEqual(first[0]["revision"], revision)
+        self.assertEqual(self.store.claim_vector_sync(
+            worker_id="sql-worker-b", limit=10, lease_seconds=30
+        ), [])
+        self.assertTrue(self.store.renew_vector_sync_claim(
+            item_id, revision, worker_id="sql-worker-a",
+            fencing_token=first[0]["claim_token"], lease_seconds=30,
+        ))
+        self.assertFalse(self.store.complete_claimed_vector_sync(
+            item_id, revision, worker_id="sql-worker-b",
+            fencing_token=first[0]["claim_token"],
+        ))
+        self.assertTrue(self.store.complete_claimed_vector_sync(
+            item_id, revision, worker_id="sql-worker-a",
+            fencing_token=first[0]["claim_token"],
+        ))
+        self.assertEqual(self.store.vector_sync_status()["pending"], 0)
 
     def test_upsert_replaces_chunks_atomically(self):
         self.store.upsert_document(
