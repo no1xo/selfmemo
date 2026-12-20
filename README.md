@@ -52,7 +52,7 @@ MySQL, and MariaDB SQL adapters. These built-in stores claim pending rows with
 database-clock leases and per-row fencing tokens, preventing concurrent workers
 from acknowledging work claimed by a newer worker. Other `StorageProvider`
 implementations retain their existing behavior unless they implement the
-outbox claim/renew/fenced-ack methods; deployments using those custom stores
+outbox claim/renew/release/fenced-ack methods; deployments using those custom stores
 must enforce single-worker ownership. Reconciliation requires the same
 embedding-space identity (provider, model, version, dimensions) used when the
 intent was recorded. A database fencing token cannot fence a late side effect
@@ -488,8 +488,8 @@ The SQL stores also implement the durable vector-sync outbox contract used by
   one SQL transaction.
 - `pending_vector_sync`, `complete_vector_sync`, and `fail_vector_sync`
   support at-least-once replay with revision-checked acknowledgements.
-- `claim_vector_sync`, `renew_vector_sync_claim`, and the claimed
-  completion/failure methods provide database-clock leases and monotonically
+- `claim_vector_sync`, `renew_vector_sync_claim`, `release_claimed_vector_sync`,
+  and the claimed completion/failure methods provide database-clock leases and monotonically
   increasing per-row fencing tokens for concurrent workers.
 - Newer intents coalesce older pending intents for the same document and
   embedding space.
