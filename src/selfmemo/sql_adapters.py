@@ -294,6 +294,51 @@ class DBAPIStorageProvider:
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_runs (
+                    run_id VARCHAR(64) PRIMARY KEY,
+                    target_backend_id VARCHAR(255) NOT NULL,
+                    start_sequence BIGINT NOT NULL,
+                    phase VARCHAR(32) NOT NULL,
+                    status VARCHAR(16) NOT NULL,
+                    document_cursor VARCHAR(255),
+                    chunk_cursor VARCHAR(255),
+                    journal_cursor BIGINT NOT NULL DEFAULT 0,
+                    replica_cursor VARCHAR(255),
+                    verify_document_cursor VARCHAR(255),
+                    documents_complete INTEGER NOT NULL DEFAULT 0,
+                    chunks_complete INTEGER NOT NULL DEFAULT 0,
+                    fencing_token BIGINT NOT NULL DEFAULT 0,
+                    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            self._execute(connection, """
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_claims (
+                    target_backend_id VARCHAR(255) PRIMARY KEY,
+                    run_id VARCHAR(64) NOT NULL UNIQUE
+                )
+            """)
+            self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_documents (
+                    run_id VARCHAR(64) NOT NULL,
+                    document_id VARCHAR(255) NOT NULL,
+                    text {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    metadata_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    PRIMARY KEY (run_id, document_id)
+                )
+            """)
+            self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_chunks (
+                    run_id VARCHAR(64) NOT NULL,
+                    chunk_id VARCHAR(255) NOT NULL,
+                    document_id VARCHAR(255) NOT NULL,
+                    text {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    ordinal INTEGER NOT NULL,
+                    metadata_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    PRIMARY KEY (run_id, chunk_id)
+                )
+            """)
             if self.enable_native_fts:
                 if self.dialect == "postgresql":
                     self._execute(connection, """
