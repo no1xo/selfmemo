@@ -28,6 +28,23 @@ use from a worker thread; therefore callers must not enable parallel mode for
 thread-affine adapters unless those adapters provide their own safe connection
 management.
 
+## Phase 1.28 change
+
+Vector outbox reconciliation can opt into bounded batching with
+reconcile_pending(batch_size=N). Adjacent upsert intents are embedded together
+and submitted through one vector-store upsert call. The default batch size is
+one, preserving isolated retries. Delete tombstones flush the current batch and
+act as ordering barriers; later upserts are never moved ahead of a delete.
+A failed batch leaves every member pending, and each successful member is
+removed only through its own revision-checked acknowledgement. This preserves
+at-least-once replay; it does not provide cross-document atomicity in remote
+vector databases. Applications should increase batch size only after validating
+their adapter's batch and retry behavior under the target workload. Only one
+active reconciler per outbox is supported today: this path does not yet claim
+work through a cross-process lease. Concurrent reconcilers can race on the
+same pending intent, so deployment orchestration must enforce single ownership
+until a durable claim protocol is implemented and tested.
+
 ## Measurement priorities
 
 1. **Retrieval latency decomposition:** record lexical, embedding, vector, and
