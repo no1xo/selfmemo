@@ -96,7 +96,14 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
     # cosine ranking while moving the O(N*D) arithmetic from Python loops to
     # optimized native matrix multiplication.
     matrix_started = time.perf_counter()
-    rows = store.list_vectors(space=space)
+    rows = store._connection.execute(
+        """
+        SELECT chunk_id, vector_json FROM vectors
+        WHERE provider=? AND model=? AND version=? AND dimensions=?
+        ORDER BY document_id, chunk_id
+        """,
+        (space.provider, space.model, space.version, space.dimensions),
+    ).fetchall()
     matrix = np.asarray(
         [json.loads(row["vector_json"]) for row in rows], dtype=np.float64,
     )
