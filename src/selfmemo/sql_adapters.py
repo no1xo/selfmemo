@@ -244,7 +244,7 @@ class DBAPIStorageProvider:
                     attempts BIGINT NOT NULL DEFAULT 0,
                     last_error {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"},
                     claim_owner VARCHAR(255),
-                    claim_until TIMESTAMP(6),
+                    claim_until {"TIMESTAMPTZ(6)" if self.dialect == "postgresql" else "TIMESTAMP(6)"},
                     claim_token BIGINT NOT NULL DEFAULT 0,
                     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -263,7 +263,7 @@ class DBAPIStorageProvider:
             existing_columns = {str(row["column_name"]).lower() for row in column_rows}
             for name, declaration in (
                 ("claim_owner", "VARCHAR(255)"),
-                ("claim_until", "TIMESTAMP(6)"),
+                ("claim_until", "TIMESTAMPTZ(6)" if self.dialect == "postgresql" else "TIMESTAMP(6)"),
                 ("claim_token", "BIGINT NOT NULL DEFAULT 0"),
             ):
                 if name not in existing_columns:
