@@ -170,7 +170,8 @@ def _benchmark_packed_and_vec1(vectors, queries, exact_ids, neighbors, np, vec1_
 
 def _run_case(*, vector_count: int, dimensions: int, query_count: int,
               neighbors: int, ef_values: tuple[int, ...], m_values: tuple[int, ...],
-              ef_construction_values: tuple[int, ...], seed: int) -> dict[str, object]:
+              ef_construction_values: tuple[int, ...], seed: int,
+              vec1_extension: str | None) -> dict[str, object]:
     try:
         import hnswlib
         import numpy as np
@@ -248,7 +249,7 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
         )
 
     packed_report, vec1_report = _benchmark_packed_and_vec1(
-        vectors, queries, exact_ids, neighbors, np, getattr(args, "vec1_extension", None)
+        vectors, queries, exact_ids, neighbors, np, vec1_extension
     )
 
     configurations = []
@@ -381,6 +382,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
                 vector_count=count, dimensions=args.dimensions, query_count=args.queries,
                 neighbors=args.k, ef_values=ef_values, m_values=m_values,
                 ef_construction_values=ef_construction_values, seed=args.seed,
+                vec1_extension=args.vec1_extension,
             )
             for count in vector_counts
         ],
