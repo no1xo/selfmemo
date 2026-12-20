@@ -99,6 +99,7 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
     chunks_per_document = _positive_int(args.chunks_per_document, "chunks_per_document", 10_000)
     payload_bytes = _positive_int(args.payload_bytes, "payload_bytes", 1_000_000)
     pool_size = _positive_int(args.pool_size, "pool_size", 128)
+    batch_size = _positive_int(args.batch_size, "batch_size", 1000)
     if args.replica_dialect not in {"mysql", "mariadb"}:
         raise ValueError("replica_dialect must be mysql or mariadb")
 
@@ -122,10 +123,12 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
 
     samples: dict[str, list[int]] = {
         "lease_acquire": [], "lease_renew": [], "replica_fence": [],
-        "replica_apply": [], "primary_ack": [],
+        "replica_apply_single": [], "replica_apply_batch": [], "primary_ack": [],
     }
     counters = {name: 0 for name in samples}
-    def instrument(provider, method_name, metric_name):
+    counters["replica_mutations_applied"] = 0
+
+    def instrument(provider, method_name, metric_name, *, mutation_count=False):
         original = getattr(provider, method_name)
 
         def measured(*call_args, **call_kwargs):
@@ -135,6 +138,8 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
             finally:
                 samples[metric_name].append(time.perf_counter_ns() - started)
                 counters[metric_name] += 1
+                if mutation_count:
+                    counters["replica_mutations_applied"] += len(call_args[2])
 
         setattr(provider, method_name, measured)
 
@@ -142,7 +147,9 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
     instrument(primary, "renew_coordination_lease", "lease_renew")
     instrument(primary, "complete_replication", "primary_ack")
     instrument(replica, "advance_replication_fence", "replica_fence")
-    instrument(replica, "apply_replication_fenced", "replica_apply")
+    instrument(replica, "apply_replication_fenced", "replica_apply_single")
+    instrument(replica, "apply_replication_fenced_batch", "replica_apply_batch",
+               mutation_count=True)
 
     text = "x" * payload_bytes
     try:
@@ -169,7 +176,7 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
             )
 
         started = time.perf_counter()
-        report = engine.reconcile_pending(limit=documents)
+        report = engine.reconcile_pending(limit=documents, batch_size=batch_size)
         elapsed = time.perf_counter() - started
         if (report.scanned != documents or report.replicated != documents
                 or report.failed or report.superseded or report.lease_skipped):
@@ -185,6 +192,7 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
                 "chunks_per_document": chunks_per_document,
                 "payload_bytes_per_document_and_chunk": payload_bytes,
                 "pool_size_per_database": pool_size,
+                "batch_size_documents": batch_size,
                 "lease_ttl_seconds": 120.0,
             },
             "result": {
@@ -203,7 +211,7 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
             "measurement_notes": [
                 "Uses the real SQLReplicationEngine and live PostgreSQL plus replica SQL adapters.",
                 "Queue population is excluded; drain includes primary lease acquisition, per-item lease renewals, fenced replica mutations, and primary acknowledgements.",
-                "The current worker renews its lease before every item; this benchmark makes that round-trip cost visible.",
+                "With batch_size=1, the compatibility path renews the lease and applies one fenced mutation per item; larger sizes use one lease renewal and one atomic replica transaction per bounded batch when supported.",
                 "Benchmark documents and journal records are retained. Use disposable databases and do not run against production data.",
                 "This is a single-worker drain measurement; it does not claim parallel replication throughput.",
             ],
@@ -220,6 +228,7 @@ def main() -> int:
     parser.add_argument("--chunks-per-document", type=int, default=2)
     parser.add_argument("--payload-bytes", type=int, default=256)
     parser.add_argument("--pool-size", type=int, default=8)
+    parser.add_argument("--batch-size", type=int, default=1)
     args = parser.parse_args()
     try:
         report = run_benchmark(args)
