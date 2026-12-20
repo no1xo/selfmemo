@@ -3,6 +3,7 @@ import os
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Thread
 
 from selfmemo import (BackendDescriptor, BackendRegistry, Chunk, Document, EmbeddingSpace, FederatedSQLSearch, MariaDBStore, MySQLStore, PostgreSQLStore, SQLLeaseCoordinator, SQLReplicationEngine, StaleReplicationTokenError)
 
@@ -88,6 +89,57 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertTrue(all(event["operation"] == "upsert" for event in selected))
             for doc_id in journal_ids:
                 store.delete_document(doc_id)
+
+            # Hold the first clock-row reservation open while a second writer
+            # reaches journal allocation. The second sequence cannot overtake it.
+            ordered_start = store.replication_journal_high_watermark()
+            first_reserved, second_ready, release_first = Event(), Event(), Event()
+            reserved_sequences, thread_errors = [], []
+            def first_writer():
+                try:
+                    with store._transaction() as connection:
+                        first_doc = Document("ordered-first-" + uuid.uuid4().hex, "first")
+                        store._write_document(connection, first_doc, [])
+                        reserved_sequences.append(store._record_replication_change(
+                            connection, first_doc.id,
+                            "upsert", {"document": {"id": first_doc.id, "text": "first",
+                                                     "metadata": {}}, "chunks": []}))
+                        first_reserved.set()
+                        if not release_first.wait(10):
+                            raise TimeoutError("test did not release first journal writer")
+                except Exception as exc:
+                    thread_errors.append(exc)
+            def second_writer():
+                try:
+                    with store._transaction() as connection:
+                        second_doc = Document("ordered-second-" + uuid.uuid4().hex, "second")
+                        store._write_document(connection, second_doc, [])
+                        second_ready.set()
+                        reserved_sequences.append(store._record_replication_change(
+                            connection, second_doc.id,
+                            "upsert", {"document": {"id": second_doc.id, "text": "second",
+                                                     "metadata": {}}, "chunks": []}))
+                except Exception as exc:
+                    thread_errors.append(exc)
+            first_thread = Thread(target=first_writer)
+            second_thread = Thread(target=second_writer)
+            first_thread.start()
+            self.assertTrue(first_reserved.wait(5))
+            second_thread.start()
+            self.assertTrue(second_ready.wait(5))
+            release_first.set()
+            first_thread.join(10)
+            second_thread.join(10)
+            self.assertFalse(first_thread.is_alive())
+            self.assertFalse(second_thread.is_alive())
+            self.assertEqual(thread_errors, [])
+            self.assertEqual(len(reserved_sequences), 2)
+            self.assertEqual(reserved_sequences, sorted(reserved_sequences))
+            self.assertEqual(
+                [item["sequence"] for item in peer.read_replication_journal_headers(
+                    after_sequence=ordered_start, limit=10)],
+                reserved_sequences,
+            )
 
             # Durable bootstrap metadata and staging use native SQL on each dialect.
             bootstrap_run_id = "bootstrap-" + uuid.uuid4().hex
