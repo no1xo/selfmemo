@@ -254,6 +254,60 @@ class SQLAdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.read_replication_journal(after_sequence=True)
 
+    def test_durable_bootstrap_run_staging_replay_and_completion(self):
+        base = Document("bootstrap-base", "baseline document", {"version": 1})
+        base_chunk = Chunk("bootstrap-base-chunk", "bootstrap-base", "baseline chunk", 0)
+        self.store.upsert_document(base, [base_chunk])
+        run = self.store.create_replication_bootstrap_run("run-1", "replica-1")
+        self.assertEqual(run["start_sequence"], 1)
+        self.assertEqual(run["journal_cursor"], 1)
+        with self.assertRaisesRegex(RuntimeError, "already active"):
+            self.store.create_replication_bootstrap_run("run-2", "replica-1")
+        self.assertIsNone(self.store.get_replication_bootstrap_run("run-2"))
+
+        self.store.stage_bootstrap_document_page("run-1", [base], "bootstrap-base", complete=True)
+        self.store.stage_bootstrap_chunk_page("run-1", [base_chunk],
+                                              "bootstrap-base-chunk", complete=True)
+        self.assertEqual(self.store.list_bootstrap_documents_page("run-1"), [base])
+        self.assertEqual(self.store.list_bootstrap_chunks_page("run-1"), [base_chunk])
+        with self.assertRaises(ValueError):
+            self.store.stage_bootstrap_document_page(
+                "run-1", [base], "bootstrap-base", complete=True)
+
+        changed = Document("bootstrap-new", "new after baseline", {"version": 2})
+        changed_chunk = Chunk("bootstrap-new-chunk", "bootstrap-new", "new chunk", 0)
+        self.store.upsert_document(changed, [changed_chunk])
+        event = self.store.read_replication_journal(after_sequence=1, limit=1)[0]
+        self.assertEqual(event["sequence"], 2)
+        self.assertTrue(self.store.apply_bootstrap_journal_event("run-1", event))
+        self.assertFalse(self.store.apply_bootstrap_journal_event("run-1", event))
+        self.assertEqual(self.store.get_replication_bootstrap_run("run-1")["journal_cursor"], 2)
+        self.assertEqual(
+            {item.id for item in self.store.list_bootstrap_documents_page("run-1")},
+            {"bootstrap-base", "bootstrap-new"},
+        )
+        self.assertEqual(
+            {item.id for item in self.store.list_bootstrap_chunks_page("run-1")},
+            {"bootstrap-base-chunk", "bootstrap-new-chunk"},
+        )
+
+        self.assertTrue(self.store.finish_replication_bootstrap_run(
+            "run-1", 2, consistent=True))
+        self.assertEqual(self.store.get_replication_bootstrap_run("run-1")["status"], "complete")
+        next_run = self.store.create_replication_bootstrap_run("run-2", "replica-1")
+        self.assertEqual(next_run["start_sequence"], 2)
+
+    def test_bootstrap_journal_checkpoint_rejects_gaps_and_invalid_completion(self):
+        run = self.store.create_replication_bootstrap_run("run-gap", "replica-gap")
+        event = {"sequence": run["start_sequence"] + 2, "document_id": "gap-doc",
+                 "operation": "delete", "payload": {}}
+        with self.assertRaisesRegex(ValueError, "not contiguous"):
+            self.store.apply_bootstrap_journal_event("run-gap", event)
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            self.store.finish_replication_bootstrap_run("run-gap", 0, consistent=False)
+        with self.assertRaisesRegex(RuntimeError, "staging is incomplete"):
+            self.store.finish_replication_bootstrap_run("run-gap", 0, consistent=True)
+
     def test_delete_tombstone_and_active_embedding_space(self):
         space = EmbeddingSpace("test", "model", "v2", 3)
         self.store.upsert_document(
