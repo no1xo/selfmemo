@@ -72,6 +72,23 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertEqual((tombstones[0]["id"], tombstones[0]["revision"]),
                              (tombstone_id, tombstone_revision))
             self.assertTrue(store.complete_vector_sync(tombstone_id, tombstone_revision))
+            # The primary change journal must retain every concurrent mutation.
+            journal_start = store.replication_journal_high_watermark()
+            journal_ids = ["journal-" + uuid.uuid4().hex + "-" + str(index) for index in range(12)]
+            def write_journal_document(doc_id):
+                store.upsert_document(Document(doc_id, "concurrent journal write"), [])
+            with ThreadPoolExecutor(max_workers=6) as executor:
+                list(executor.map(write_journal_document, journal_ids))
+            journal_events = peer.read_replication_journal(after_sequence=journal_start, limit=100)
+            selected = [event for event in journal_events if event["document_id"] in set(journal_ids)]
+            self.assertEqual(len(selected), len(journal_ids))
+            sequences = [event["sequence"] for event in selected]
+            self.assertEqual(sequences, sorted(sequences))
+            self.assertEqual(len(set(sequences)), len(journal_ids))
+            self.assertTrue(all(event["operation"] == "upsert" for event in selected))
+            for doc_id in journal_ids:
+                store.delete_document(doc_id)
+
             # Separate provider instances contend through the shared database row.
             lease_name = "integration-" + uuid.uuid4().hex
             first = SQLLeaseCoordinator(store, owner_id="worker-a")
