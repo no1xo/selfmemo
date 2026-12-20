@@ -367,6 +367,7 @@ jobs:
               assert config["documents"] == 256
               assert config["chunks_per_document"] == 4
               assert config["batch_size_documents"] == batch_size
+              assert config["claim_page_size_documents"] == 32
               assert result["attempted"] == result["succeeded"] == 256
               assert result["failed"] == result["superseded"] == 0
               assert result["vectors_embedded"] == result["vectors_upserted"] == 1024
