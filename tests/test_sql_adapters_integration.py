@@ -89,6 +89,24 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             for doc_id in journal_ids:
                 store.delete_document(doc_id)
 
+            # Durable bootstrap metadata and staging use native SQL on each dialect.
+            bootstrap_run_id = "bootstrap-" + uuid.uuid4().hex
+            bootstrap_target = "bootstrap-target-" + uuid.uuid4().hex
+            bootstrap = store.create_replication_bootstrap_run(bootstrap_run_id, bootstrap_target)
+            self.assertEqual(bootstrap["journal_cursor"], bootstrap["start_sequence"])
+            staged_doc = Document("staged-" + uuid.uuid4().hex, "staged baseline")
+            staged_chunk = Chunk(staged_doc.id + "-chunk", staged_doc.id, "staged baseline", 0)
+            store.stage_bootstrap_document_page(
+                bootstrap_run_id, [staged_doc], staged_doc.id, complete=True)
+            store.stage_bootstrap_chunk_page(
+                bootstrap_run_id, [staged_chunk], staged_chunk.id, complete=True)
+            self.assertTrue(store.record_bootstrap_fencing_token(bootstrap_run_id, 7))
+            persisted = peer.get_replication_bootstrap_run(bootstrap_run_id)
+            self.assertEqual(persisted["fencing_token"], 7)
+            self.assertEqual(store.list_bootstrap_documents_page(bootstrap_run_id), [staged_doc])
+            self.assertEqual(store.list_bootstrap_chunks_page(bootstrap_run_id), [staged_chunk])
+            self.assertTrue(store.fail_replication_bootstrap_run(bootstrap_run_id))
+
             # Separate provider instances contend through the shared database row.
             lease_name = "integration-" + uuid.uuid4().hex
             first = SQLLeaseCoordinator(store, owner_id="worker-a")
