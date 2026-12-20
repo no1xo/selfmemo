@@ -141,6 +141,29 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                 reserved_sequences,
             )
 
+            # A rolled-back mutation must also roll back its clock increment and
+            # journal append; the next committed event must reuse the next value.
+            rollback_start = store.replication_journal_high_watermark()
+            rolled_back_id = "journal-rollback-" + uuid.uuid4().hex
+            with self.assertRaisesRegex(RuntimeError, "intentional journal rollback"):
+                with store._transaction() as connection:
+                    rolled_back_doc = Document(rolled_back_id, "must not persist")
+                    store._write_document(connection, rolled_back_doc, [])
+                    store._record_replication_change(
+                        connection, rolled_back_id, "upsert",
+                        {"document": {"id": rolled_back_id, "text": "must not persist",
+                                      "metadata": {}}, "chunks": []})
+                    raise RuntimeError("intentional journal rollback")
+            self.assertEqual(store.replication_journal_high_watermark(), rollback_start)
+            self.assertIsNone(store.get_document(rolled_back_id))
+            committed_id = "journal-after-rollback-" + uuid.uuid4().hex
+            store.upsert_document(Document(committed_id, "committed after rollback"), [])
+            after_rollback = peer.read_replication_journal_headers(
+                after_sequence=rollback_start, limit=10)
+            self.assertEqual(len(after_rollback), 1)
+            self.assertEqual(after_rollback[0]["document_id"], committed_id)
+            self.assertEqual(after_rollback[0]["sequence"], rollback_start + 1)
+
             # Durable bootstrap metadata and staging use native SQL on each dialect.
             bootstrap_run_id = "bootstrap-" + uuid.uuid4().hex
             bootstrap_target = "bootstrap-target-" + uuid.uuid4().hex
