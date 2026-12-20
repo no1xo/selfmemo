@@ -43,6 +43,10 @@ if report.provider_errors:
 
 sync_report = rag.reconcile_pending(limit=100)
 print(sync_report)  # attempted / succeeded / failed / superseded
+
+# Optional: batch adjacent upserts (default 1 preserves single-item retries).
+# Deletion tombstones remain ordering barriers between upsert batches.
+sync_report = rag.reconcile_pending(limit=100, batch_size=16)
 ```
 
 The durable outbox is provided by `SQLiteStore`. Other `StorageProvider`
