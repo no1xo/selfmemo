@@ -230,6 +230,45 @@ jobs:
           path: benchmark-results/numpy-batch-topk-vectorization.json
           if-no-files-found: error
           retention-days: 14
+      - name: Benchmark exact NumPy cutoff-tie selection
+        run: |
+          mkdir -p benchmark-results
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python benchmarks/numpy_cutoff_tie_selection.py --counts 1000 --dimensions 384 --queries 8 --repeats 5 --k 10 > benchmark-results/numpy-cutoff-tie-selection.json
+          else
+            python benchmarks/numpy_cutoff_tie_selection.py --counts 1000,5000,10000 --dimensions 384 --queries 32 --repeats 9 --k 10 > benchmark-results/numpy-cutoff-tie-selection.json
+          fi
+          cat benchmark-results/numpy-cutoff-tie-selection.json
+      - name: Validate exact NumPy cutoff-tie selection
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/numpy-cutoff-tie-selection.json").read_text())
+          assert report["benchmark"] == "numpy-cutoff-tie-selection"
+          assert report["synthetic"] is True
+          assert report["adversarial_validation"] == {
+              "large_duplicate_cutoff_ties": True,
+              "near_tie_scores": True,
+              "deterministic_chunk_id_order": True,
+          }
+          expected = [1000] if "${{ github.event_name }}" == "pull_request" else [1000, 5000, 10000]
+          assert [item["vectors"] for item in report["results"]] == expected
+          for item in report["results"]:
+              assert item["exact_ids_and_scores_match"] is True
+              assert item["score_matrix_bytes"] == item["vectors"] * item["queries"] * 8
+              for method in ("current_full_scan", "count_before_materialize"):
+                  assert item[method]["p50_ms"] > 0
+                  assert item[method]["p95_ms"] > 0
+          print("Validated exact top-k parity, duplicate/near ties and deterministic ordering.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-cutoff-tie-selection-report
+          path: benchmark-results/numpy-cutoff-tie-selection.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Profile SQLite batch retrieval stages
         run: |
           mkdir -p benchmark-results
