@@ -1028,3 +1028,23 @@ The report includes exact and ANN p50/p95/p99 query latency, HNSW build time and
 The CI parameter sweep compares `(M=16, ef_construction=200)` and `(M=32, ef_construction=400)` at `ef_search=64,128,256,512,1024`. Higher `ef_search` improves recall at the cost of query latency; higher `M` and `ef_construction` trade build time and index size for graph quality. No single configuration is selected until it meets the required recall on representative embedding distributions.
 
 The benchmark also measures a cached NumPy exact-search path: vectors are decoded once into a float64 matrix, cosine scores are computed with native matrix multiplication, and top-k is selected with `argpartition` plus deterministic tie ordering. This path is exact (`recall@k=1.0`) and reports matrix memory plus the query-count break-even needed to amortize matrix construction. It is a benchmark candidate only; a production cache would need strict invalidation on vector upsert/delete and a bounded memory policy.
+
+
+### SQLite exact top-k optimization
+
+The SQLite vector store retains exact cosine search and deterministic ranking
+(score descending, then chunk ID ascending), but no longer sorts every match.
+It streams rows from SQLite and keeps only the requested top-k candidates in a
+bounded heap. This reduces ranking work from O(N log N) to O(N log k) and
+ranked-candidate memory from O(N) to O(k); the exact scan and O(N·D) similarity
+work remain unchanged.
+
+Compare the old full-sort baseline with the production heap path:
+
+```bash
+python benchmarks/sqlite_topk_heap.py --vector-counts 1000,5000,10000 --dimensions 64 --queries 20 --k 10
+```
+
+The benchmark checks exact ordered top-k parity and reports p50/p95/p99 latency
+and Python-traced peak allocation. This is an exact-search optimization, not an
+approximate index.
