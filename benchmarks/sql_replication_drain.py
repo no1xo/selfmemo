@@ -125,16 +125,6 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
         "replica_apply": [], "primary_ack": [],
     }
     counters = {name: 0 for name in samples}
-    originals = {}
-    for provider, name in (
-        (primary, "acquire_coordination_lease"),
-        (primary, "renew_coordination_lease"),
-        (primary, "complete_replication"),
-        (replica, "advance_replication_fence"),
-        (replica, "apply_replication_fenced"),
-    ):
-        originals[(id(provider), name)] = getattr(provider, name)
-
     def instrument(provider, method_name, metric_name):
         original = getattr(provider, method_name)
 
@@ -205,7 +195,6 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
                 "lease_skipped": report.lease_skipped,
                 "elapsed_seconds": round(elapsed, 6),
                 "documents_per_second": round(documents / elapsed, 3) if elapsed else None,
-                "vectors": None,
                 "operation_counts": counters,
                 "operation_latency_ms": {
                     name: summarize(values) for name, values in samples.items()
