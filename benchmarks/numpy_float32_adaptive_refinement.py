@@ -141,6 +141,7 @@ def run_case(count: int, dimensions: int, queries: int, k: int, repeats: int, se
         )
         exact_scores = cosine64(raw64, norms64, query64)
         exact_times.append(exact_stats["p50_ms"] / 1000)
+        approx_scores = cosine32(raw32, norms32, query32)
 
         def adaptive():
             approximate_scores = cosine32(raw32, norms32, query32)
