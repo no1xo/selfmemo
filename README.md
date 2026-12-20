@@ -479,6 +479,20 @@ Read-only operations may retry a bounded number of times after classified
 transient connection failures. Writes are not blindly retried after an
 ambiguous commit outcome.
 
+For pooled connections, `pool_stats` includes cumulative
+`acquire_wait_count`, `acquire_wait_seconds_total`,
+`acquire_wait_seconds_max`, and `acquire_timeouts`, in addition to current
+pool gauges. Wait duration measures time blocked while pool capacity is
+unavailable; it excludes connection-factory latency, SQL execution, and
+database lock waits. Counters are process-local and cumulative for the pool
+lifetime.
+
+The CI-only `benchmarks/sql_pool_contention.py` harness exercises the same
+bounded pool with synthetic DB-API connections across multiple pool sizes.
+It reports wait counters, request latency, throughput, and timeouts. It does
+not execute SQL and must not be used to infer a production database's optimal
+pool size; validate sizing against the target database and workload.
+
 The SQL stores also implement the durable vector-sync outbox contract used by
 `RAGEngine`:
 
