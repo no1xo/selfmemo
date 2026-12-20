@@ -24,6 +24,8 @@ def _cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
     if left_norm == 0.0 or right_norm == 0.0: raise ValueError("cosine similarity is undefined for zero vectors")
     return dot / (left_norm * right_norm)
 
+_NUMPY_BATCH_QUERY_BLOCK_SIZE = 32
+
 class SQLiteVectorStore:
     """Local reference VectorStore; vectors are isolated by full embedding-space identity."""
     def __init__(self, database: str | Path = ":memory:", *, numpy_cache_max_bytes: int = 0) -> None:
@@ -253,6 +255,208 @@ class SQLiteVectorStore:
         return [SearchResult(document_id=row["document_id"], chunk_id=row["chunk_id"],
             text=row["text"], score=score, metadata=json.loads(row["metadata_json"]),
             source="sqlite-vector") for score, row in ranked]
+
+
+    def _search_numpy_batch_snapshot(
+        self, queries: list[tuple[float, ...]], *, space: EmbeddingSpace, limit: int
+    ) -> list[list[SearchResult]] | None:
+        """Search query blocks against one immutable exact NumPy snapshot."""
+        import numpy as np
+
+        key = (space.provider, space.model, space.version, space.dimensions)
+        for _ in range(3):
+            self._connection.execute("BEGIN")
+            try:
+                before = int(self._connection.execute("PRAGMA data_version").fetchone()[0])
+                self._connection.execute("""
+                    SELECT 1 FROM vectors
+                    WHERE provider=? AND model=? AND version=? AND dimensions=?
+                    LIMIT 1
+                """, key).fetchone()
+                after = int(self._connection.execute("PRAGMA data_version").fetchone()[0])
+                if before != after:
+                    self._connection.rollback()
+                    continue
+                if any(entry[0] != after for entry in self._numpy_cache.values()):
+                    self._clear_numpy_cache()
+                snapshot = self._load_numpy_cache(space, after)
+                if snapshot is None:
+                    self._connection.rollback()
+                    return None
+
+                matrix, norms, chunk_ids = snapshot
+                if len(chunk_ids) == 0:
+                    self._connection.rollback()
+                    return [[] for _ in queries]
+
+                all_results: list[list[SearchResult]] = []
+                take = min(limit, len(chunk_ids))
+                for offset in range(0, len(queries), _NUMPY_BATCH_QUERY_BLOCK_SIZE):
+                    query_block = np.asarray(
+                        queries[offset:offset + _NUMPY_BATCH_QUERY_BLOCK_SIZE],
+                        dtype=np.float64,
+                    )
+                    query_norms = np.linalg.norm(query_block, axis=1)
+                    score_matrix = (matrix @ query_block.T) / (
+                        norms[:, None] * query_norms[None, :]
+                    )
+
+                    selected_per_query: list[list[tuple[str, float]]] = []
+                    union_ids: list[str] = []
+                    seen: set[str] = set()
+                    for query_index in range(len(query_block)):
+                        scores = score_matrix[:, query_index]
+                        if take == len(scores):
+                            candidates = np.arange(len(scores))
+                        else:
+                            partial = np.argpartition(scores, len(scores) - take)[-take:]
+                            cutoff = float(np.min(scores[partial]))
+                            candidates = np.flatnonzero(scores >= cutoff)
+                        ordered = candidates[
+                            np.lexsort((chunk_ids[candidates], -scores[candidates]))
+                        ][:take]
+                        selected = [
+                            (str(chunk_ids[index]), float(scores[index]))
+                            for index in ordered
+                        ]
+                        selected_per_query.append(selected)
+                        for chunk_id, _ in selected:
+                            if chunk_id not in seen:
+                                seen.add(chunk_id)
+                                union_ids.append(chunk_id)
+
+                    rows_by_id = {}
+                    for row_offset in range(0, len(union_ids), 900):
+                        batch = union_ids[row_offset:row_offset + 900]
+                        marks = ",".join("?" for _ in batch)
+                        rows = self._connection.execute(
+                            f"""SELECT document_id, chunk_id, metadata_json, text FROM vectors
+                                WHERE provider=? AND model=? AND version=? AND dimensions=?
+                                  AND chunk_id IN ({marks})""",
+                            (*key, *batch),
+                        )
+                        rows_by_id.update((row["chunk_id"], row) for row in rows)
+
+                    all_results.extend([
+                        [
+                            SearchResult(
+                                document_id=rows_by_id[chunk_id]["document_id"],
+                                chunk_id=chunk_id,
+                                text=rows_by_id[chunk_id]["text"],
+                                score=score,
+                                metadata=json.loads(rows_by_id[chunk_id]["metadata_json"]),
+                                source="sqlite-vector",
+                            )
+                            for chunk_id, score in selected
+                            if chunk_id in rows_by_id
+                        ]
+                        for selected in selected_per_query
+                    ])
+
+                self._connection.rollback()
+                return all_results
+            except Exception:
+                if self._connection.in_transaction:
+                    self._connection.rollback()
+                raise
+        raise RuntimeError("could not establish a stable SQLite read snapshot for batch search")
+
+    def _search_python_batch_snapshot(
+        self, queries: list[tuple[float, ...]], *, space: EmbeddingSpace, limit: int
+    ) -> list[list[SearchResult]]:
+        """Dependency-free batch fallback using one consistent SQLite read snapshot."""
+        key = (space.provider, space.model, space.version, space.dimensions)
+        with self._cache_lock:
+            for _ in range(3):
+                self._connection.execute("BEGIN")
+                try:
+                    before = int(self._connection.execute("PRAGMA data_version").fetchone()[0])
+                    self._connection.execute("""
+                        SELECT 1 FROM vectors
+                        WHERE provider=? AND model=? AND version=? AND dimensions=?
+                        LIMIT 1
+                    """, key).fetchone()
+                    after = int(self._connection.execute("PRAGMA data_version").fetchone()[0])
+                    if before != after:
+                        self._connection.rollback()
+                        continue
+
+                    all_results = []
+                    for query in queries:
+                        rows = self._connection.execute("""
+                            SELECT document_id, chunk_id, vector_json, metadata_json, text
+                            FROM vectors
+                            WHERE provider=? AND model=? AND version=? AND dimensions=?
+                        """, key)
+
+                        def scored_rows():
+                            for row in rows:
+                                score = _cosine_similarity(
+                                    query, json.loads(row["vector_json"])
+                                )
+                                yield score, row
+
+                        ranked = heapq.nsmallest(
+                            limit,
+                            scored_rows(),
+                            key=lambda item: (-item[0], item[1]["chunk_id"]),
+                        )
+                        all_results.append([
+                            SearchResult(
+                                document_id=row["document_id"],
+                                chunk_id=row["chunk_id"],
+                                text=row["text"],
+                                score=score,
+                                metadata=json.loads(row["metadata_json"]),
+                                source="sqlite-vector",
+                            )
+                            for score, row in ranked
+                        ])
+                    self._connection.rollback()
+                    return all_results
+                except Exception:
+                    if self._connection.in_transaction:
+                        self._connection.rollback()
+                    raise
+        raise RuntimeError("could not establish a stable SQLite read snapshot for batch search")
+
+    def search_vectors_batch(
+        self,
+        query_vectors: Sequence[Sequence[float]],
+        *,
+        space: EmbeddingSpace,
+        limit: int = 5,
+    ) -> list[list[SearchResult]]:
+        """Search multiple queries against one consistent snapshot.
+
+        NumPy-enabled stores use exact matrix multiplication in bounded blocks of
+        at most 32 queries. Stores without a usable NumPy cache use the
+        dependency-free exact path. Result ordering matches search_vectors:
+        cosine score descending, then chunk_id ascending.
+        """
+        if limit <= 0:
+            raise ValueError("limit must be positive")
+        raw_queries = list(query_vectors)
+        if not raw_queries:
+            return []
+        queries = [
+            _validated_vector(query, space.dimensions) for query in raw_queries
+        ]
+        if self.numpy_cache_max_bytes:
+            try:
+                with self._cache_lock:
+                    cached_results = self._search_numpy_batch_snapshot(
+                        queries, space=space, limit=limit
+                    )
+                if cached_results is not None:
+                    return cached_results
+            except ImportError as exc:
+                raise RuntimeError(
+                    "NumPy exact cache requires the optional dependency; install selfmemo[vector-numpy]"
+                ) from exc
+        return self._search_python_batch_snapshot(
+            queries, space=space, limit=limit
+        )
 
     def delete_document(self, document_id: str, *, space: EmbeddingSpace | None = None) -> int:
         with self._cache_lock, self._connection:

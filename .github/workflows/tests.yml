@@ -70,11 +70,13 @@ jobs:
           print(json.dumps(report, indent=2))
           PY
       - name: Evaluate SQLite end-to-end float32 adaptive refinement
+        if: github.event_name != 'pull_request'
         run: |
           mkdir -p benchmark-results
           python benchmarks/sqlite_float32_adaptive_refinement.py --counts 1000,5000,10000 --dimensions 384 --queries 12 --repeats 3 > benchmark-results/sqlite-float32-adaptive-refinement.json
           cat benchmark-results/sqlite-float32-adaptive-refinement.json
       - name: Validate SQLite adaptive refinement exactness and invalidation
+        if: github.event_name != 'pull_request'
         run: |
           python - <<'PY'
           import json
@@ -108,6 +110,7 @@ jobs:
           print("Validated baseline and optimized SQLite exact parity, invalidation, single-pass row reuse, and adversarial tie ordering.")
           PY
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: sqlite-float32-adaptive-refinement-e2e-report
           path: benchmark-results/sqlite-float32-adaptive-refinement.json

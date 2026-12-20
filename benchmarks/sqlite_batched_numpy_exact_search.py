@@ -53,104 +53,21 @@ def batch_search(
     *,
     space: EmbeddingSpace,
     limit: int,
+    vector_count: int,
 ) -> tuple[list[list[SearchResult]], int, int]:
-    """Score a query batch with one matrix-matrix multiply and hydrate its ID union once."""
-    query_matrix = np.asarray(queries, dtype=np.float64)
-    if query_matrix.ndim != 2 or query_matrix.shape[1] != space.dimensions or len(query_matrix) == 0:
-        raise ValueError("queries must be a non-empty 2D matrix matching the embedding dimensions")
-    if limit <= 0:
-        raise ValueError("limit must be positive")
-
-    connection = store._connection
-    key = (space.provider, space.model, space.version, space.dimensions)
-    with store._cache_lock:
-        for _ in range(3):
-            connection.execute("BEGIN")
-            try:
-                before = int(connection.execute("PRAGMA data_version").fetchone()[0])
-                connection.execute(
-                    """SELECT 1 FROM vectors
-                       WHERE provider=? AND model=? AND version=? AND dimensions=? LIMIT 1""",
-                    key,
-                ).fetchone()
-                after = int(connection.execute("PRAGMA data_version").fetchone()[0])
-                if before != after:
-                    connection.rollback()
-                    continue
-                if any(entry[0] != after for entry in store._numpy_cache.values()):
-                    store._clear_numpy_cache()
-                snapshot = store._load_numpy_cache(space, after)
-                if snapshot is None:
-                    raise RuntimeError("NumPy cache unavailable; increase numpy_cache_max_bytes")
-                matrix, norms, chunk_ids = snapshot
-                if len(chunk_ids) == 0:
-                    connection.rollback()
-                    return [[] for _ in queries], 0, 0
-
-                query_norms = np.linalg.norm(query_matrix, axis=1)
-                score_matrix = (matrix @ query_matrix.T) / (
-                    norms[:, None] * query_norms[None, :]
-                )
-                take = min(limit, len(chunk_ids))
-                selected_per_query: list[list[tuple[str, float]]] = []
-                union_ids: list[str] = []
-                seen: set[str] = set()
-                for query_index in range(len(query_matrix)):
-                    scores = score_matrix[:, query_index]
-                    if take == len(scores):
-                        candidates = np.arange(len(scores))
-                    else:
-                        partial = np.argpartition(scores, len(scores) - take)[-take:]
-                        cutoff = float(np.min(scores[partial]))
-                        candidates = np.flatnonzero(scores >= cutoff)
-                    ordered = candidates[
-                        np.lexsort((chunk_ids[candidates], -scores[candidates]))
-                    ][:take]
-                    selected = [
-                        (str(chunk_ids[index]), float(scores[index])) for index in ordered
-                    ]
-                    selected_per_query.append(selected)
-                    for chunk_id, _ in selected:
-                        if chunk_id not in seen:
-                            seen.add(chunk_id)
-                            union_ids.append(chunk_id)
-
-                rows_by_id = {}
-                hydration_queries = 0
-                for offset in range(0, len(union_ids), 900):
-                    batch = union_ids[offset:offset + 900]
-                    marks = ",".join("?" for _ in batch)
-                    rows = connection.execute(
-                        f"""SELECT document_id, chunk_id, metadata_json, text FROM vectors
-                            WHERE provider=? AND model=? AND version=? AND dimensions=?
-                              AND chunk_id IN ({marks})""",
-                        (*key, *batch),
-                    )
-                    rows_by_id.update((row["chunk_id"], row) for row in rows)
-                    hydration_queries += 1
-
-                results = [
-                    [
-                        SearchResult(
-                            document_id=rows_by_id[chunk_id]["document_id"],
-                            chunk_id=chunk_id,
-                            text=rows_by_id[chunk_id]["text"],
-                            score=score,
-                            metadata=json.loads(rows_by_id[chunk_id]["metadata_json"]),
-                            source="sqlite-vector",
-                        )
-                        for chunk_id, score in selected
-                    ]
-                    for selected in selected_per_query
-                ]
-                score_bytes = int(score_matrix.nbytes)
-                connection.rollback()
-                return results, score_bytes, hydration_queries
-            except Exception:
-                if connection.in_transaction:
-                    connection.rollback()
-                raise
-    raise RuntimeError("could not establish a stable SQLite read snapshot for batch search")
+    """Measure the public batch API and its bounded score-matrix footprint."""
+    results = store.search_vectors_batch(queries, space=space, limit=limit)
+    block_size = 32
+    score_bytes = vector_count * min(len(queries), block_size) * 8
+    hydration_queries = 0
+    for offset in range(0, len(results), block_size):
+        union = {
+            item.chunk_id
+            for row in results[offset:offset + block_size]
+            for item in row
+        }
+        hydration_queries += (len(union) + 899) // 900
+    return results, score_bytes, hydration_queries
 
 
 def run_case(
@@ -187,7 +104,7 @@ def run_case(
                     for query in query_tuples
                 ]
                 actual, score_bytes, hydration_queries = batch_search(
-                    store, query_tuples, space=space, limit=limit
+                    store, query_tuples, space=space, limit=limit, vector_count=count
                 )
                 for expected_row, actual_row in zip(expected, actual):
                     assert [item.chunk_id for item in actual_row] == [
@@ -207,7 +124,7 @@ def run_case(
                     repeated_samples.append(time.perf_counter() - started)
 
                     started = time.perf_counter()
-                    batch_search(store, query_tuples, space=space, limit=limit)
+                    batch_search(store, query_tuples, space=space, limit=limit, vector_count=count)
                     batch_samples.append(time.perf_counter() - started)
 
                 repeated = summary(repeated_samples)
@@ -242,7 +159,7 @@ def run_case(
                 for query in queries[:min(4, max(batch_sizes))]
             ]
             external_actual, _, _ = batch_search(
-                store, external_queries, space=space, limit=limit
+                store, external_queries, space=space, limit=limit, vector_count=count
             )
             external_expected = [
                 store.search_vectors(query, space=space, limit=limit)
@@ -285,7 +202,7 @@ def adversarial_ties(dimensions: int, seed: int, limit: int) -> dict[str, object
         try:
             expected = store.search_vectors(tuple(query), space=space, limit=limit)
             actual, _, _ = batch_search(
-                store, [tuple(float(v) for v in query)], space=space, limit=limit
+                store, [tuple(float(v) for v in query)], space=space, limit=limit, vector_count=len(vectors)
             )
             expected_ids = [item.chunk_id for item in expected]
             actual_ids = [item.chunk_id for item in actual[0]]
@@ -333,9 +250,9 @@ def main() -> None:
         "adversarial_ties": adversarial_ties(args.dimensions, args.seed, args.k),
         "limitations": [
             "Synthetic Gaussian vectors and constructed exact ties; production query distributions may differ.",
-            "Batch search is benchmark-only and uses SQLiteVectorStore private cache/connection interfaces.",
-            "The score matrix requires O(vector_count * batch_size) float64 memory.",
-            "No production API or behavior is changed by this evaluation.",
+            "The benchmark exercises the public SQLiteVectorStore.search_vectors_batch API.",
+            "NumPy score-matrix memory is bounded by vector_count * min(batch_size, 32) float64 values.",
+            "Synthetic results do not establish production workload performance.",
         ],
     }
     print(json.dumps(report, indent=2, sort_keys=True))
