@@ -91,6 +91,16 @@ jobs:
           path: benchmark-results/numpy-topk-partition.json
           if-no-files-found: error
           retention-days: 14
+      - name: Profile NumPy exact-search stages
+        run: |
+          python benchmarks/numpy_search_stage_profile.py --counts 1000,10000,50000 --dimensions 384 --k 10 --repeats 50 > benchmark-results/numpy-search-stage-profile.json
+          cat benchmark-results/numpy-search-stage-profile.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-search-stage-profile-report
+          path: benchmark-results/numpy-search-stage-profile.json
+          if-no-files-found: error
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
