@@ -82,6 +82,7 @@ def _run_case(*, vector_count: int, dimensions: int, query_count: int,
 
     exact_ids: list[list[int]] = []
     exact_latencies: list[float] = []
+    store.search_vectors(queries[0].tolist(), space=space, limit=neighbors)
     for query in queries:
         started = time.perf_counter()
         results = store.search_vectors(query.tolist(), space=space, limit=neighbors)
