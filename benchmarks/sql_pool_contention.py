@@ -148,7 +148,7 @@ def run_benchmark(args: Namespace) -> dict[str, object]:
             "measurement_notes": [
                 "Synthetic DB-API connections do not execute SQL and do not predict PostgreSQL, MySQL, or MariaDB performance.",
                 "Request latency includes pool acquisition plus the synthetic lease hold; pool wait counters isolate capacity-unavailable blocking.",
-                "Connection-factory delay is excluded from acquisition-wait duration, though in-progress connection creation reserves pool capacity.",
+                "Capacity wait includes time blocked behind leased connections or another thread's in-progress connection-factory reservation; it does not measure the creating thread's factory duration separately.",
                 "No automatic retry is performed after acquisition timeout.",
             ],
         }
