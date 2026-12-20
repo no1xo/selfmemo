@@ -79,13 +79,13 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertEqual(loser_store.claim_vector_sync(
                 worker_id=loser_id, limit=10, lease_seconds=30, space=space), [])
             self.assertTrue(winner_store.renew_vector_sync_claim(
-                item_id, revision, worker_id=winner_id,
+                item_id, revision, worker_id=old_claim["claim_owner"],
                 fencing_token=old_claim["claim_token"], lease_seconds=30))
             self.assertFalse(loser_store.complete_claimed_vector_sync(
                 item_id, revision, worker_id=loser_id,
                 fencing_token=old_claim["claim_token"]))
             self.assertTrue(winner_store.fail_claimed_vector_sync(
-                item_id, revision, "transient vector failure", worker_id=winner_id,
+                item_id, revision, "transient vector failure", worker_id=old_claim["claim_owner"],
                 fencing_token=old_claim["claim_token"]))
             self.assertEqual(store.vector_sync_status()["attempts"], 1)
             retry_claim = loser_store.claim_vector_sync(
@@ -98,10 +98,10 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertEqual(len(successor_claim), 1)
             self.assertGreater(successor_claim[0]["claim_token"], retry_claim[0]["claim_token"])
             self.assertFalse(loser_store.complete_claimed_vector_sync(
-                item_id, revision, worker_id=loser_id,
+                item_id, revision, worker_id=retry_claim[0]["claim_owner"],
                 fencing_token=retry_claim[0]["claim_token"]))
             self.assertTrue(winner_store.complete_claimed_vector_sync(
-                item_id, revision, worker_id=winner_id,
+                item_id, revision, worker_id=successor_claim[0]["claim_owner"],
                 fencing_token=successor_claim[0]["claim_token"]))
             self.assertEqual(store.vector_sync_status()["pending"], 0)
 
