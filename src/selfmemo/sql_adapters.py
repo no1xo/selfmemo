@@ -1351,6 +1351,185 @@ class DBAPIStorageProvider:
                 self._write_document(connection, document, prepared)
             return True
 
+    def _accept_bootstrap_fence(self, connection: Any, replication_group: str,
+                                 fencing_token: int) -> None:
+        current = self._lock_replication_fence(connection, replication_group)
+        if fencing_token < current:
+            raise StaleReplicationTokenError(
+                f"stale fencing token {fencing_token}; replica has accepted token {current}"
+            )
+        if fencing_token > current:
+            self._execute(connection,
+                "UPDATE selfmemo_replication_fences SET fencing_token=%s WHERE replication_group=%s",
+                (fencing_token, replication_group))
+
+    def stage_replication_bootstrap_documents_fenced(
+        self, replication_group: str, fencing_token: int, run_id: str,
+        documents: Sequence[Document],
+    ) -> int:
+        page = list(documents)
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        if any(not isinstance(item, Document) for item in page):
+            raise TypeError("documents must contain only Document instances")
+        ids = [item.id for item in page]
+        if ids != sorted(set(ids)):
+            raise ValueError("document page IDs must be unique and sorted")
+        with self._transaction() as connection:
+            self._accept_bootstrap_fence(connection, replication_group, fencing_token)
+            for document in page:
+                if self.dialect == "postgresql":
+                    sql = ("INSERT INTO selfmemo_replication_bootstrap_target_documents "
+                           "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
+                           "ON CONFLICT(run_id, document_id) DO UPDATE SET "
+                           "text=EXCLUDED.text, metadata_json=EXCLUDED.metadata_json")
+                else:
+                    sql = ("INSERT INTO selfmemo_replication_bootstrap_target_documents "
+                           "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
+                           "ON DUPLICATE KEY UPDATE text=VALUES(text), metadata_json=VALUES(metadata_json)")
+                self._execute(connection, sql, (run_id.strip(), document.id, document.text,
+                    json.dumps(document.metadata, ensure_ascii=False)))
+            return len(page)
+
+    def stage_replication_bootstrap_chunks_fenced(
+        self, replication_group: str, fencing_token: int, run_id: str,
+        chunks: Sequence[Chunk],
+    ) -> int:
+        page = list(chunks)
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        if any(not isinstance(item, Chunk) for item in page):
+            raise TypeError("chunks must contain only Chunk instances")
+        ids = [item.id for item in page]
+        if ids != sorted(set(ids)):
+            raise ValueError("chunk page IDs must be unique and sorted")
+        with self._transaction() as connection:
+            self._accept_bootstrap_fence(connection, replication_group, fencing_token)
+            for chunk in page:
+                if self.dialect == "postgresql":
+                    sql = ("INSERT INTO selfmemo_replication_bootstrap_target_chunks "
+                           "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
+                           "VALUES (%s, %s, %s, %s, %s, %s) "
+                           "ON CONFLICT(run_id, chunk_id) DO UPDATE SET "
+                           "document_id=EXCLUDED.document_id, text=EXCLUDED.text, "
+                           "ordinal=EXCLUDED.ordinal, metadata_json=EXCLUDED.metadata_json")
+                else:
+                    sql = ("INSERT INTO selfmemo_replication_bootstrap_target_chunks "
+                           "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
+                           "VALUES (%s, %s, %s, %s, %s, %s) "
+                           "ON DUPLICATE KEY UPDATE document_id=VALUES(document_id), "
+                           "text=VALUES(text), ordinal=VALUES(ordinal), metadata_json=VALUES(metadata_json)")
+                self._execute(connection, sql, (run_id.strip(), chunk.id, chunk.document_id,
+                    chunk.text, chunk.ordinal, json.dumps(chunk.metadata, ensure_ascii=False)))
+            return len(page)
+
+    def begin_replication_bootstrap_document_fenced(
+        self, replication_group: str, fencing_token: int, run_id: str,
+        document_id: str, operation: str, payload: dict[str, object] | None = None,
+    ) -> bool:
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        if not isinstance(document_id, str) or not document_id:
+            raise ValueError("document_id must be a non-empty string")
+        if operation not in {"upsert", "delete"}:
+            raise ValueError("operation must be 'upsert' or 'delete'")
+        if not isinstance(payload, dict) and payload is not None:
+            raise TypeError("payload must be a dictionary or None")
+        with self._transaction() as connection:
+            self._accept_bootstrap_fence(connection, replication_group, fencing_token)
+            self._execute(connection,
+                "DELETE FROM selfmemo_replication_bootstrap_target_chunks "
+                "WHERE run_id=%s AND document_id=%s", (run_id.strip(), document_id))
+            if operation == "delete":
+                self._execute(connection,
+                    "DELETE FROM selfmemo_replication_bootstrap_target_documents "
+                    "WHERE run_id=%s AND document_id=%s", (run_id.strip(), document_id))
+                self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
+                self._execute(connection, "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+                return True
+            raw_document = (payload or {}).get("document")
+            if not isinstance(raw_document, dict) or raw_document.get("id") != document_id:
+                raise ValueError("bootstrap upsert payload document ID does not match")
+            document = Document(raw_document["id"], raw_document["text"],
+                                raw_document.get("metadata", {}))
+            if self.dialect == "postgresql":
+                sql = ("INSERT INTO selfmemo_replication_bootstrap_target_documents "
+                       "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
+                       "ON CONFLICT(run_id, document_id) DO UPDATE SET "
+                       "text=EXCLUDED.text, metadata_json=EXCLUDED.metadata_json")
+            else:
+                sql = ("INSERT INTO selfmemo_replication_bootstrap_target_documents "
+                       "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
+                       "ON DUPLICATE KEY UPDATE text=VALUES(text), metadata_json=VALUES(metadata_json)")
+            self._execute(connection, sql, (run_id.strip(), document.id, document.text,
+                json.dumps(document.metadata, ensure_ascii=False)))
+            return True
+
+    def finalize_replication_bootstrap_document_fenced(
+        self, replication_group: str, fencing_token: int, run_id: str, document_id: str,
+    ) -> bool:
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        if not isinstance(document_id, str) or not document_id:
+            raise ValueError("document_id must be a non-empty string")
+        with self._transaction() as connection:
+            self._accept_bootstrap_fence(connection, replication_group, fencing_token)
+            rows, _ = self._execute(connection,
+                "SELECT text, metadata_json FROM selfmemo_replication_bootstrap_target_documents "
+                "WHERE run_id=%s AND document_id=%s", (run_id.strip(), document_id))
+            if not rows:
+                raise RuntimeError("bootstrap target document staging row is missing")
+            document = Document(document_id, rows[0]["text"], json.loads(rows[0]["metadata_json"]))
+            self._execute(connection, self._upsert_document_sql(), (
+                document.id, document.text, json.dumps(document.metadata, ensure_ascii=False)))
+            self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
+            self._execute(connection,
+                "INSERT INTO selfmemo_chunks(id, document_id, text, ordinal, metadata_json) "
+                "SELECT chunk_id, document_id, text, ordinal, metadata_json "
+                "FROM selfmemo_replication_bootstrap_target_chunks "
+                "WHERE run_id=%s AND document_id=%s", (run_id.strip(), document_id))
+            return True
+
+    def delete_replication_bootstrap_orphan_page_fenced(
+        self, replication_group: str, fencing_token: int, run_id: str,
+        *, after_document_id: str | None = None, limit: int = 100,
+    ) -> dict[str, object]:
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        if after_document_id is not None and (
+            not isinstance(after_document_id, str) or not after_document_id
+        ):
+            raise ValueError("after_document_id must be a non-empty string or None")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        with self._transaction() as connection:
+            self._accept_bootstrap_fence(connection, replication_group, fencing_token)
+            if after_document_id is None:
+                rows, _ = self._execute(connection,
+                    "SELECT id FROM selfmemo_documents ORDER BY id LIMIT %s", (limit,))
+            else:
+                rows, _ = self._execute(connection,
+                    "SELECT id FROM selfmemo_documents WHERE id>%s ORDER BY id LIMIT %s",
+                    (after_document_id, limit))
+            deleted = []
+            for row in rows:
+                document_id = row["id"]
+                staged, _ = self._execute(connection,
+                    "SELECT 1 AS present FROM selfmemo_replication_bootstrap_target_documents "
+                    "WHERE run_id=%s AND document_id=%s", (run_id.strip(), document_id))
+                if not staged:
+                    self._execute(connection,
+                        "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
+                    self._execute(connection,
+                        "DELETE FROM selfmemo_documents WHERE id=%s", (document_id,))
+                    deleted.append(document_id)
+            return {
+                "next_cursor": rows[-1]["id"] if rows else after_document_id,
+                "complete": len(rows) < limit,
+                "deleted_document_ids": deleted,
+                "scanned": len(rows),
+            }
+
     def replication_status(self, *, target_backend_id: str | None = None) -> list[dict[str, object]]:
         """Return per-target backlog and oldest-pending age from the SQL server clock."""
         age_expr = (
