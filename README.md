@@ -1012,3 +1012,15 @@ report = worker.reconcile_pending(
 A failed atomic batch falls back to sequential per-item application so a poison event does not block valid neighboring events. Providers that implement neither batch method retain sequential behavior; exposing only one half of the batch contract is rejected. Custom batch providers must guarantee all-or-nothing apply semantics and preserve input order. Batch mode is opt-in; the default remains the single-item path.
 
 `benchmarks/sql_replication_batching.py` measures live PostgreSQL-primary to MySQL/MariaDB-replica reconciliation for batch sizes 1, 4, 16, and 64. Document/outbox creation is excluded from the timed interval; fencing, replica apply, and primary acknowledgements are included. CI validates complete drainage and reports throughput rather than enforcing a synthetic speedup threshold. Results depend on the real database versions, hardware, network, pool capacity, payload size, and replica workload.
+
+## Phase 1.35 — SQLite exact vector search versus HNSW benchmark
+
+The current `SQLiteVectorStore.search_vectors()` is an exact full scan: it reads every vector in the selected embedding space, decodes JSON, computes cosine similarity in Python, and sorts the full candidate set. `benchmarks/sqlite_vector_search.py` compares this exact baseline with the Apache-2.0 `hnswlib` HNSW implementation using the exact top-k as ground truth.
+
+Install the optional benchmark dependencies with `pip install numpy hnswlib`, then run:
+
+```bash
+python benchmarks/sqlite_vector_search.py --vector-counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 --ef-values 32,64,128
+```
+
+The report includes exact and ANN p50/p95/p99 query latency, HNSW build time and serialized index size, and recall@k for each `ef_search`. This is benchmark-only: no ANN dependency or approximate behavior is added to the production SQLite vector store. An HNSW adapter would also need a durable rebuild/replay strategy because the SQLite rows and a separate native index cannot be committed atomically.
