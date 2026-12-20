@@ -137,7 +137,9 @@ class RAGEngine:
         an upsert batch is flushed before each delete, and upserts after that
         delete are never moved ahead of it. A batch failure leaves every member
         pending for at-least-once retry. Revision-checked acknowledgements still
-        decide which exact intents may be removed.
+        decide which exact intents may be removed. Only one active reconciler
+        per outbox is supported; this method does not acquire a distributed
+        worker lease.
         """
         if self.embedding_provider is None or self.vector_store is None:
             raise RuntimeError("reconciliation requires an embedding provider and vector store")
