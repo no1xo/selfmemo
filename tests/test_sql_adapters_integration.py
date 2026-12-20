@@ -355,7 +355,8 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                     target_backend_ids=("replica-mysql-parallel", "replica-mariadb-parallel"),
                 )
             report = engine.reconcile_pending(
-                limit=len(document_ids) * 2, parallel_targets=True, max_target_workers=2,
+                limit=len(document_ids) * 2, parallel_targets=True,
+                max_target_workers=2, batch_size=8,
             )
             self.assertEqual(
                 (report.scanned, report.replicated, report.failed, report.lease_skipped),
