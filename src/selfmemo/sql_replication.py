@@ -324,6 +324,8 @@ class SQLReplicationEngine:
             )
         elif run["status"] != "active":
             raise RuntimeError("bootstrap run is not active and cannot be resumed")
+        if self.primary.active_replication_bootstrap_run(target_backend_id) != run_id:
+            raise RuntimeError("bootstrap run does not own the durable target claim")
 
         coordinator = SQLLeaseCoordinator(
             self.primary, owner_id=(self.worker_id[:190] + "-bootstrap-" + uuid4().hex)
