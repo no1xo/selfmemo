@@ -1072,3 +1072,17 @@ python benchmarks/sqlite_topk_heap.py --vector-counts 1000,5000,10000 --dimensio
 The benchmark checks exact ordered top-k parity and reports p50/p95/p99 latency
 and Python-traced peak allocation. This is an exact-search optimization, not an
 approximate index.
+
+
+## Phase 1.58 — Batched semantic retrieval
+
+`RAGEngine.search_semantic_batch()` embeds multiple query strings in one provider call and uses the optional `VectorStore.search_vectors_batch()` capability when available. This allows batch-capable stores such as `SQLiteVectorStore` to share one consistent read snapshot and bounded matrix-search pass across queries. Existing custom vector stores remain compatible: stores without the batch capability use the established single-query retrieval method.
+
+```python
+results_by_query = rag.search_semantic_batch(
+    ["database replication", "vector search", "durable outbox"],
+    limit=5,
+)
+```
+
+The returned outer list preserves input query order; each inner list contains that query's ranked results. Empty input returns an empty list. The API validates query strings, embedding count/dimensions, and the vector store's batch result count.

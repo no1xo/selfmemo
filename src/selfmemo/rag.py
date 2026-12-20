@@ -830,6 +830,52 @@ class RAGEngine:
         return self.vector_store.search_vectors(vectors[0], space=self.embedding_provider.space,
                                                 limit=limit)
 
+
+    def search_semantic_batch(
+        self, queries: Sequence[str], *, limit: int = 5
+    ) -> list[list[SearchResult]]:
+        """Embed and retrieve multiple semantic queries in one bounded batch.
+
+        Vector stores exposing the optional search_vectors_batch capability
+        receive one batch call. Other VectorStore implementations remain
+        compatible through the existing single-query method.
+        """
+        if self.embedding_provider is None or self.vector_store is None:
+            raise RuntimeError("semantic search requires an embedding provider and vector store")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        if isinstance(queries, (str, bytes)):
+            raise TypeError("queries must be a sequence of query strings")
+        raw_queries = list(queries)
+        if not raw_queries:
+            return []
+        for index, query in enumerate(raw_queries):
+            if not isinstance(query, str) or not query.strip():
+                raise ValueError(f"query at index {index} must be a non-empty string")
+
+        vectors = _validated_embedding_batch(
+            self.embedding_provider.embed(raw_queries),
+            expected_count=len(raw_queries),
+            dimensions=self.embedding_provider.space.dimensions,
+        )
+        batch_search = getattr(self.vector_store, "search_vectors_batch", None)
+        if callable(batch_search):
+            results = batch_search(
+                vectors, space=self.embedding_provider.space, limit=limit
+            )
+            if isinstance(results, (str, bytes)) or not isinstance(results, Sequence):
+                raise TypeError("vector store batch search must return a sequence of result lists")
+            if len(results) != len(raw_queries):
+                raise ValueError("vector store batch search returned an unexpected result count")
+            return [list(result_set) for result_set in results]
+
+        return [
+            self.vector_store.search_vectors(
+                vector, space=self.embedding_provider.space, limit=limit
+            )
+            for vector in vectors
+        ]
+
     @staticmethod
     def search_external(provider: RAGProvider, query: str, *, limit: int = 5) -> list[SearchResult]:
         return normalize_external_results(provider.retrieve(query, limit=limit))
