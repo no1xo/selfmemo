@@ -357,6 +357,10 @@ class OutboxTests(unittest.TestCase):
             self.rag.reconcile_pending(batch_size=0)
         with self.assertRaisesRegex(ValueError, "batch_size"):
             self.rag.reconcile_pending(batch_size=True)
+        with self.assertRaisesRegex(ValueError, "claim_page_size"):
+            self.rag.reconcile_pending(claim_page_size=0)
+        with self.assertRaisesRegex(ValueError, "claim_page_size"):
+            self.rag.reconcile_pending(claim_page_size=True)
         with self.assertRaisesRegex(ValueError, "lease_seconds"):
             self.rag.reconcile_pending(lease_seconds=0)
 
@@ -373,7 +377,7 @@ class OutboxTests(unittest.TestCase):
             return original_claim(**kwargs)
 
         self.store.claim_vector_sync = recording_claim
-        result = self.rag.reconcile_pending(limit=5, batch_size=2)
+        result = self.rag.reconcile_pending(limit=5, batch_size=2, claim_page_size=2)
 
         self.assertEqual(page_limits, [2, 2, 1])
         self.assertEqual(result, {
@@ -395,7 +399,7 @@ class OutboxTests(unittest.TestCase):
         self.store.claim_vector_sync = recording_claim
         self.rag.vector_store = RecordingVectorStore(self.vectors, fail_upsert=True)
 
-        result = self.rag.reconcile_pending(limit=5, batch_size=2)
+        result = self.rag.reconcile_pending(limit=5, batch_size=2, claim_page_size=2)
 
         self.assertEqual(page_limits, [2])
         self.assertEqual(result, {
