@@ -546,6 +546,50 @@ class DBAPIStorageProvider:
                     for row in rows]
         return self._read(query)
 
+    def list_documents_page(self, *, after_document_id: str | None = None,
+                            limit: int = 100) -> list[Document]:
+        """Return a bounded document page using the primary-key keyset."""
+        if after_document_id is not None and (
+            not isinstance(after_document_id, str) or not after_document_id
+        ):
+            raise ValueError("after_document_id must be a non-empty string or None")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        def query(connection: Any) -> list[Document]:
+            if after_document_id is None:
+                rows, _ = self._execute(connection,
+                    "SELECT id, text, metadata_json FROM selfmemo_documents "
+                    "ORDER BY id LIMIT %s", (limit,))
+            else:
+                rows, _ = self._execute(connection,
+                    "SELECT id, text, metadata_json FROM selfmemo_documents "
+                    "WHERE id>%s ORDER BY id LIMIT %s", (after_document_id, limit))
+            return [Document(row["id"], row["text"], json.loads(row["metadata_json"]))
+                    for row in rows]
+        return self._read(query)
+
+    def list_document_chunks_page(self, *, after_chunk_id: str | None = None,
+                                  limit: int = 100) -> list[Chunk]:
+        """Return a bounded chunk page using the chunk primary-key keyset."""
+        if after_chunk_id is not None and (
+            not isinstance(after_chunk_id, str) or not after_chunk_id
+        ):
+            raise ValueError("after_chunk_id must be a non-empty string or None")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
+            raise ValueError("limit must be an integer from 1 to 10000")
+        def query(connection: Any) -> list[Chunk]:
+            if after_chunk_id is None:
+                rows, _ = self._execute(connection,
+                    "SELECT id, document_id, text, ordinal, metadata_json FROM selfmemo_chunks "
+                    "ORDER BY id LIMIT %s", (limit,))
+            else:
+                rows, _ = self._execute(connection,
+                    "SELECT id, document_id, text, ordinal, metadata_json FROM selfmemo_chunks "
+                    "WHERE id>%s ORDER BY id LIMIT %s", (after_chunk_id, limit))
+            return [Chunk(row["id"], row["document_id"], row["text"], int(row["ordinal"]),
+                          json.loads(row["metadata_json"])) for row in rows]
+        return self._read(query)
+
     def get_document(self, document_id: str) -> Document | None:
         def query(connection: Any) -> Document | None:
             rows, _ = self._execute(connection,
