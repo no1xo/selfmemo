@@ -203,7 +203,27 @@ class SQLAdapterTests(unittest.TestCase):
         tail = self.store.read_replication_journal(after_sequence=2, limit=10)
         self.assertEqual([(item["sequence"], item["operation"]) for item in tail],
                          [(3, "delete")])
-        self.assertEqual(self.store.read_replication_journal(after_sequence=3), [])
+
+        space = EmbeddingSpace("journal", "test-model", "v1", 3)
+        self.store.upsert_document_with_outbox(
+            Document("journal-vector", "vector outbox state"), [], space)
+        self.store.delete_document_with_outbox("journal-vector", space)
+        all_events = self.store.read_replication_journal(after_sequence=3, limit=10)
+        self.assertEqual([(item["sequence"], item["operation"]) for item in all_events],
+                         [(4, "upsert"), (5, "delete")])
+        self.assertEqual(self.store.replication_journal_high_watermark(), 5)
+        self.assertEqual(self.store.read_replication_journal(after_sequence=5), [])
+
+    def test_failed_document_transaction_does_not_advance_replication_journal(self):
+        start = self.store.replication_journal_high_watermark()
+        with self.assertRaises(Exception):
+            self.store.upsert_document(
+                Document("journal-rollback", "must roll back"),
+                [Chunk("duplicate-chunk", "journal-rollback", "first", 0),
+                 Chunk("duplicate-chunk", "journal-rollback", "duplicate", 1)],
+            )
+        self.assertEqual(self.store.replication_journal_high_watermark(), start)
+        self.assertIsNone(self.store.get_document("journal-rollback"))
 
     def test_replication_journal_validation(self):
         with self.assertRaises(ValueError):
