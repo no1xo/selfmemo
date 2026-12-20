@@ -192,14 +192,15 @@ class SQLReplicationEngine:
 
     def reconcile_pending(
         self, *, limit: int = 100, parallel_targets: bool = False,
-        max_target_workers: int = 4,
+        max_target_workers: int = 4, batch_size: int = 1,
     ) -> SQLReplicationReport:
-        """Replay pending intents, optionally processing independent replicas concurrently.
+        """Replay pending intents with optional bounded batching and target fan-out.
 
-        Parallel mode is opt-in. It requires the primary and all selected replica
-        providers to be safe for concurrent calls. Events for each individual
-        replica remain strictly sequential to preserve that target's journal
-        order; only distinct replica targets execute concurrently.
+        Batch mode is opt-in. A provider batch must be atomic and preserve the
+        supplied mutation order. If a batch apply fails, the worker retries its
+        members individually to isolate poison events. Parallelism remains
+        restricted to independent replica targets; events within one target
+        are always sequential.
         """
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
@@ -208,10 +209,26 @@ class SQLReplicationEngine:
         if (isinstance(max_target_workers, bool) or not isinstance(max_target_workers, int)
                 or not 1 <= max_target_workers <= 32):
             raise ValueError("max_target_workers must be an integer from 1 to 32")
+        if (isinstance(batch_size, bool) or not isinstance(batch_size, int)
+                or not 1 <= batch_size <= 256):
+            raise ValueError("batch_size must be an integer from 1 to 256")
         pending = self.primary.pending_replication(limit=limit)
         by_target: dict[str, list[dict[str, object]]] = {}
         for item in pending:
             by_target.setdefault(str(item["target_backend_id"]), []).append(item)
+
+        batch_ack_method = getattr(self.primary, "complete_replication_batch", None)
+        batch_ack_available = callable(batch_ack_method)
+        if batch_size > 1:
+            for target_id in by_target:
+                target_entry = self.registry.require("sql", target_id)
+                batch_apply_available = callable(
+                    getattr(target_entry.provider, "apply_replication_fenced_batch", None)
+                )
+                if batch_ack_available != batch_apply_available:
+                    raise TypeError(
+                        "the configured SQL replication providers expose an incomplete batch contract"
+                    )
 
         # Every invocation gets a distinct owner, including concurrent calls
         # made by the same engine instance. Each target has an independent lease.
@@ -242,19 +259,15 @@ class SQLReplicationEngine:
                         raise RuntimeError(
                             "replica has already accepted a higher fencing token; refusing stale worker"
                         )
-                    # Preserve strict per-target order. Parallelism is only across
-                    # independent replica databases, never within this sequence.
-                    for index, item in enumerate(items):
-                        if not coordinator.renew(
-                            lease, ttl_seconds=self.lease_ttl_seconds
-                        ):
-                            lease_skipped += len(items) - index
-                            break
+                    batch_apply = getattr(target.provider, "apply_replication_fenced_batch", None)
+                    use_batch = batch_size > 1 and callable(batch_apply) and batch_ack_available
+
+                    def apply_one(item: dict[str, object]) -> None:
+                        nonlocal replicated, failed, superseded
                         try:
-                            operation = str(item["operation"])
                             applied = target.provider.apply_replication_fenced(
                                 group, lease.fencing_token, str(item["document_id"]),
-                                operation, item["payload"],
+                                str(item["operation"]), item["payload"],
                             )
                             if applied is not True:
                                 raise RuntimeError("replica did not confirm the fenced mutation")
@@ -267,6 +280,69 @@ class SQLReplicationEngine:
                         except Exception as exc:
                             failed += 1
                             self._record_failure(item, exc, failures)
+
+                    def acknowledge_one(item: dict[str, object]) -> None:
+                        nonlocal replicated, failed, superseded
+                        try:
+                            if self.primary.complete_replication(
+                                int(item["id"]), int(item["revision"])
+                            ):
+                                replicated += 1
+                            else:
+                                superseded += 1
+                        except Exception as exc:
+                            failed += 1
+                            self._record_failure(item, exc, failures)
+
+                    # The outer loop preserves order. A bounded batch is one
+                    # target-side transaction; failed batches fall back to
+                    # ordered single-item replay so one poison event cannot
+                    # block unrelated documents in the same page.
+                    for offset in range(0, len(items), batch_size):
+                        batch = items[offset:offset + batch_size]
+                        if use_batch:
+                            if not coordinator.renew(
+                                lease, ttl_seconds=self.lease_ttl_seconds
+                            ):
+                                lease_skipped += len(items) - offset
+                                break
+                            mutations = [
+                                (str(item["document_id"]), str(item["operation"]), item["payload"])
+                                for item in batch
+                            ]
+                            try:
+                                applied = batch_apply(group, lease.fencing_token, mutations)
+                                if applied is not True:
+                                    raise RuntimeError("replica did not confirm the fenced batch")
+                            except Exception:
+                                for item in batch:
+                                    apply_one(item)
+                                continue
+                            try:
+                                acknowledged = batch_ack_method([
+                                    (int(item["id"]), int(item["revision"])) for item in batch
+                                ])
+                                if (isinstance(acknowledged, bool)
+                                        or not isinstance(acknowledged, int)
+                                        or not 0 <= acknowledged <= len(batch)):
+                                    raise RuntimeError("primary returned an invalid batch acknowledgement count")
+                                replicated += acknowledged
+                                superseded += len(batch) - acknowledged
+                            except Exception:
+                                # The replica batch has committed. Retry only
+                                # primary acknowledgements, never reapply writes.
+                                for item in batch:
+                                    acknowledge_one(item)
+                        else:
+                            for index, item in enumerate(batch):
+                                if not coordinator.renew(
+                                    lease, ttl_seconds=self.lease_ttl_seconds
+                                ):
+                                    lease_skipped += len(items) - (offset + index)
+                                    break
+                                apply_one(item)
+                            if lease_skipped:
+                                break
                 finally:
                     # Lease expiry is the recovery path if release itself fails.
                     try:
