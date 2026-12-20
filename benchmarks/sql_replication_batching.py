@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
+import time
 from uuid import uuid4
 
 from selfmemo import (
@@ -53,18 +53,22 @@ def _connect(args: argparse.Namespace):
         "SELFMEMO_BENCHMARK_REPLICA_PORT",
         "3307" if args.replica_dialect == "mariadb" else "3306",
     ))
-    if args.replica_dialect == "mysql":
-        replica = MySQLStore.connect_mysql(
-            host=host, port=replica_port, database=replica_database,
-            user=replica_user, password=replica_password,
-            timeout_seconds=timeout, pool_size=args.pool_size,
-        )
-    else:
-        replica = MariaDBStore.connect_mysql(
-            host=host, port=replica_port, database=replica_database,
-            user=replica_user, password=replica_password,
-            timeout_seconds=timeout, pool_size=args.pool_size, dialect="mariadb",
-        )
+    try:
+        if args.replica_dialect == "mysql":
+            replica = MySQLStore.connect_mysql(
+                host=host, port=replica_port, database=replica_database,
+                user=replica_user, password=replica_password,
+                timeout_seconds=timeout, pool_size=args.pool_size,
+            )
+        else:
+            replica = MariaDBStore.connect_mysql(
+                host=host, port=replica_port, database=replica_database,
+                user=replica_user, password=replica_password,
+                timeout_seconds=timeout, pool_size=args.pool_size, dialect="mariadb",
+            )
+    except Exception:
+        primary.close()
+        raise
     return primary, replica
 
 
@@ -113,11 +117,11 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
                 ]
                 engine.upsert(document, chunks, target_backend_ids=(target_id,))
 
-            started = __import__("time").perf_counter()
+            started = time.perf_counter()
             report = engine.reconcile_pending(
                 limit=args.documents, batch_size=batch_size,
             )
-            elapsed = __import__("time").perf_counter() - started
+            elapsed = time.perf_counter() - started
             pending = primary.pending_replication(
                 limit=args.documents + 1, target_backend_id=target_id,
             )
