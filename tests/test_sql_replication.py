@@ -17,6 +17,11 @@ class MemorySQL:
         self._lock = threading.RLock()
         self._leases = {}
         self._fences = {}
+        self.batch_calls = 0
+        self.single_apply_calls = 0
+        self.renew_calls = 0
+        self.ack_calls = 0
+        self.batch_failure_after = None
 
     def upsert_document(self, document, chunks):
         with self._lock:
@@ -86,6 +91,7 @@ class MemorySQL:
 
     def complete_replication(self, item_id, revision):
         with self._lock:
+            self.ack_calls += 1
             for item in list(self.outbox):
                 if item["id"] == item_id and item["revision"] == revision:
                     self.outbox.remove(item)
@@ -115,6 +121,7 @@ class MemorySQL:
 
     def renew_coordination_lease(self, lease_name, owner_id, fencing_token, *, ttl_seconds):
         with self._lock:
+            self.renew_calls += 1
             current = self._leases.get(lease_name)
             if (current is None or current["owner_id"] != owner_id
                     or current["token"] != fencing_token or current["until"] <= time.monotonic()):
@@ -140,6 +147,7 @@ class MemorySQL:
 
     def apply_replication_fenced(self, replication_group, fencing_token, document_id, operation, payload):
         with self._lock:
+            self.single_apply_calls += 1
             current = self._fences.get(replication_group, 0)
             if fencing_token < current:
                 raise StaleReplicationTokenError(
@@ -158,6 +166,22 @@ class MemorySQL:
                 self.upsert_document(document, chunks)
             else:
                 raise ValueError("unsupported operation")
+            return True
+
+    def apply_replication_fenced_batch(self, replication_group, fencing_token, mutations):
+        with self._lock:
+            self.batch_calls += 1
+            snapshot = (self.documents.copy(), list(self.dangling_chunks), self._fences.copy())
+            try:
+                for index, (document_id, operation, payload) in enumerate(mutations):
+                    if self.batch_failure_after == index:
+                        raise ConnectionError("injected atomic batch failure")
+                    self.apply_replication_fenced(
+                        replication_group, fencing_token, document_id, operation, payload
+                    )
+            except Exception:
+                self.documents, self.dangling_chunks, self._fences = snapshot
+                raise
             return True
 
     def replication_status(self):
