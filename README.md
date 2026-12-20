@@ -488,6 +488,9 @@ The SQL stores also implement the durable vector-sync outbox contract used by
   one SQL transaction.
 - `pending_vector_sync`, `complete_vector_sync`, and `fail_vector_sync`
   support at-least-once replay with revision-checked acknowledgements.
+- `claim_vector_sync`, `renew_vector_sync_claim`, and the claimed
+  completion/failure methods provide database-clock leases and monotonically
+  increasing per-row fencing tokens for concurrent workers.
 - Newer intents coalesce older pending intents for the same document and
   embedding space.
 - `get_active_embedding_space` / `set_active_embedding_space` persist the
