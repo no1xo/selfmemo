@@ -299,6 +299,7 @@ jobs:
               print(f"Validated {dialect}/{clock_mode}: {len(report['results'])} worker levels, {report['iterations_per_worker_level']} writes each")
           PY
       - name: Upload SQL benchmark reports
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: sql-journal-benchmark-reports
