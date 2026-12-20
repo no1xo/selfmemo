@@ -295,6 +295,8 @@ class SQLReplicationEngine:
             "delete_replication_bootstrap_orphan_page_fenced",
             "begin_replication_bootstrap_document_fenced",
             "audit_replication_bootstrap_staging_fenced",
+            "list_replication_bootstrap_target_documents_page",
+            "list_replication_bootstrap_target_chunks_page",
         )
         for name in primary_methods:
             if not callable(getattr(self.primary, name, None)):
@@ -512,6 +514,36 @@ class SQLReplicationEngine:
                     run = self.primary.get_replication_bootstrap_run(run_id)
 
             if run["phase"] == "verify":
+                document_cursor = None
+                while True:
+                    renew()
+                    expected_documents = self.primary.list_bootstrap_documents_page(
+                        run_id, after_document_id=document_cursor, limit=batch_size
+                    )
+                    target_documents = target.provider.list_replication_bootstrap_target_documents_page(
+                        run_id, after_document_id=document_cursor, limit=batch_size
+                    )
+                    if expected_documents != target_documents:
+                        raise RuntimeError("replica bootstrap document staging differs from primary expectation")
+                    if not expected_documents:
+                        break
+                    document_cursor = expected_documents[-1].id
+
+                chunk_cursor = None
+                while True:
+                    renew()
+                    expected_chunks = self.primary.list_bootstrap_chunks_page(
+                        run_id, after_chunk_id=chunk_cursor, limit=batch_size
+                    )
+                    target_chunks = target.provider.list_replication_bootstrap_target_chunks_page(
+                        run_id, after_chunk_id=chunk_cursor, limit=batch_size
+                    )
+                    if expected_chunks != target_chunks:
+                        raise RuntimeError("replica bootstrap chunk staging differs from primary expectation")
+                    if not expected_chunks:
+                        break
+                    chunk_cursor = expected_chunks[-1].id
+
                 renew()
                 audit = target.provider.audit_replication_bootstrap_staging_fenced(
                     group, lease.fencing_token, run_id
