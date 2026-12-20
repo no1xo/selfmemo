@@ -619,16 +619,29 @@ class DBAPIStorageProvider:
             claimed, _ = self._execute(connection,
                 "SELECT run_id FROM selfmemo_replication_bootstrap_claims WHERE target_backend_id=%s",
                 (target_backend_id,))
+            failed_claim_run = None
             if claimed:
-                raise RuntimeError("a bootstrap run is already active for this target")
+                previous_run_id = claimed[0]["run_id"]
+                previous, _ = self._execute(connection,
+                    "SELECT status FROM selfmemo_replication_bootstrap_runs WHERE run_id=%s",
+                    (previous_run_id,))
+                if not previous or previous[0]["status"] != "failed":
+                    raise RuntimeError("a bootstrap run is already active for this target")
+                failed_claim_run = previous_run_id
             self._execute(connection,
                 "INSERT INTO selfmemo_replication_bootstrap_runs "
                 "(run_id, target_backend_id, start_sequence, phase, status, journal_cursor) "
                 "VALUES (%s, %s, %s, 'baseline', 'active', %s)",
                 (run_id, target_backend_id, watermark, watermark))
-            self._execute(connection,
-                "INSERT INTO selfmemo_replication_bootstrap_claims(target_backend_id, run_id) "
-                "VALUES (%s, %s)", (target_backend_id, run_id))
+            if failed_claim_run is None:
+                self._execute(connection,
+                    "INSERT INTO selfmemo_replication_bootstrap_claims(target_backend_id, run_id) "
+                    "VALUES (%s, %s)", (target_backend_id, run_id))
+            else:
+                self._execute(connection,
+                    "UPDATE selfmemo_replication_bootstrap_claims SET run_id=%s "
+                    "WHERE target_backend_id=%s AND run_id=%s",
+                    (run_id, target_backend_id, failed_claim_run))
             return {
                 "run_id": run_id, "target_backend_id": target_backend_id,
                 "start_sequence": watermark, "phase": "baseline", "status": "active",
@@ -946,20 +959,6 @@ class DBAPIStorageProvider:
                 "updated_at=CURRENT_TIMESTAMP WHERE run_id=%s", (run_id.strip(),))
             # Keep the target claim until an operator explicitly releases it;
             # ordinary outbox workers must not mutate a partially bootstrapped replica.
-            return True
-
-    def release_failed_replication_bootstrap_claim(self, run_id: str) -> bool:
-        if not isinstance(run_id, str) or not run_id.strip():
-            raise ValueError("run_id must be a non-empty string")
-        with self._transaction() as connection:
-            rows, _ = self._execute(connection,
-                "SELECT target_backend_id, status FROM selfmemo_replication_bootstrap_runs "
-                "WHERE run_id=%s FOR UPDATE", (run_id.strip(),))
-            if not rows or rows[0]["status"] != "failed":
-                return False
-            self._execute(connection,
-                "DELETE FROM selfmemo_replication_bootstrap_claims WHERE target_backend_id=%s AND run_id=%s",
-                (rows[0]["target_backend_id"], run_id.strip()))
             return True
 
     def transition_replication_bootstrap_phase(
