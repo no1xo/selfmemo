@@ -12,11 +12,20 @@ class SQLiteVectorSearchBenchmarkTests(unittest.TestCase):
         )
 
     def test_rejects_invalid_integer_lists(self):
-        for value in ("", "1,1", "99", "100001", "abc"):
+        for value in ("", "1,1", "99", "100001", "abc", "100,,200", ",100", "100,"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     parse_int_list(value, name="vector_counts", minimum=100, maximum=100000)
 
+
+    def test_rejects_memory_explosive_workloads_before_optional_imports(self):
+        args = Namespace(
+            vector_counts="100000", dimensions=4096, queries=10,
+            k=5, ef_values="64,128", m_values="16,32",
+            ef_construction_values="200,400", seed=42,
+        )
+        with self.assertRaisesRegex(ValueError, "safety limit"):
+            run_benchmark(args)
 
     def test_rejects_mismatched_hnsw_configuration_lists(self):
         args = Namespace(
