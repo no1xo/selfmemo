@@ -310,12 +310,31 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                            bootstrap_document.text, index)],
                 )
             replica.upsert_document(Document(orphan_id, "bootstrap orphan"), [])
-            bootstrap_report = engine.bootstrap_replica(
-                "replica-mysql", "bootstrap-" + uuid.uuid4().hex, batch_size=1)
+            concurrent_document = Document(
+                "bootstrap-concurrent-" + doc_id, "write during bootstrap", {"v": 3})
+            concurrent_chunk = Chunk(
+                concurrent_document.id + "-chunk", concurrent_document.id,
+                concurrent_document.text, 0)
+            original_stage_chunks = replica.stage_replication_bootstrap_chunks_fenced
+            injected = {"done": False}
+            def stage_chunks_and_write(group, token, run_id, chunks):
+                result = original_stage_chunks(group, token, run_id, chunks)
+                if not injected["done"]:
+                    injected["done"] = True
+                    engine.upsert(concurrent_document, [concurrent_chunk])
+                return result
+            replica.stage_replication_bootstrap_chunks_fenced = stage_chunks_and_write
+            try:
+                bootstrap_report = engine.bootstrap_replica(
+                    "replica-mysql", "bootstrap-" + uuid.uuid4().hex, batch_size=1)
+            finally:
+                replica.stage_replication_bootstrap_chunks_fenced = original_stage_chunks
+            self.assertTrue(injected["done"])
             self.assertEqual(bootstrap_report.status, "complete")
             self.assertTrue(bootstrap_report.consistent)
             self.assertEqual(replica.get_document(bootstrap_documents[0].id), bootstrap_documents[0])
             self.assertEqual(replica.get_document(bootstrap_documents[1].id), bootstrap_documents[1])
+            self.assertEqual(replica.get_document(concurrent_document.id), concurrent_document)
             self.assertIsNone(replica.get_document(orphan_id))
             # Outbox deliveries that accumulated during bootstrap are safe to replay.
             bootstrap_replay = engine.reconcile_pending()
