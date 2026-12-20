@@ -209,7 +209,7 @@ class SQLReplicationEngine:
                 target = self.registry.require("sql", target_id)
                 if target.descriptor.role != "replica":
                     raise ValueError("outbox target is no longer registered as a replica")
-                active_bootstrap = getattr(self.primary, "active_replication_bootstrap_run", None)
+                active_bootstrap = getattr(self.primary, "claimed_replication_bootstrap_run", None)
                 if callable(active_bootstrap) and active_bootstrap(target_id) is not None:
                     lease_skipped += len(items)
                     continue
@@ -282,7 +282,7 @@ class SQLReplicationEngine:
 
         primary_methods = (
             "create_replication_bootstrap_run", "get_replication_bootstrap_run",
-            "active_replication_bootstrap_run",
+            "claimed_replication_bootstrap_run",
             "list_documents_page", "list_document_chunks_page",
             "stage_bootstrap_document_page", "stage_bootstrap_chunk_page",
             "list_bootstrap_documents_page", "list_bootstrap_chunks_page",
@@ -324,7 +324,7 @@ class SQLReplicationEngine:
             )
         elif run["status"] != "active":
             raise RuntimeError("bootstrap run is not active and cannot be resumed")
-        if self.primary.active_replication_bootstrap_run(target_backend_id) != run_id:
+        if self.primary.claimed_replication_bootstrap_run(target_backend_id) != run_id:
             raise RuntimeError("bootstrap run does not own the durable target claim")
 
         coordinator = SQLLeaseCoordinator(
