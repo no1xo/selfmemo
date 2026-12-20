@@ -1467,6 +1467,12 @@ class DBAPIStorageProvider:
 
     def _accept_bootstrap_fence(self, connection: Any, replication_group: str,
                                  fencing_token: int) -> None:
+        if (not isinstance(replication_group, str) or not replication_group.strip()
+                or len(replication_group) > 255):
+            raise ValueError("replication_group must be a non-empty string of at most 255 characters")
+        if isinstance(fencing_token, bool) or not isinstance(fencing_token, int) or fencing_token <= 0:
+            raise ValueError("fencing_token must be a positive integer")
+        replication_group = replication_group.strip()
         current = self._lock_replication_fence(connection, replication_group)
         if fencing_token < current:
             raise StaleReplicationTokenError(
