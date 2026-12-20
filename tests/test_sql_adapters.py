@@ -12,6 +12,7 @@ class SQLiteCursor:
 
     def execute(self, sql, params=()):
         sql = sql.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
+        sql = sql.replace(' COLLATE "C"', " COLLATE BINARY")
         sql = sql.replace("LONGTEXT", "TEXT").replace(" FOR UPDATE", "").replace("%s", "?")
         self._cursor.execute(sql, params)
         return self
