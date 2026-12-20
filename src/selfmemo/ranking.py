@@ -10,4 +10,7 @@ def order_search_results(results: list[SearchResult]) -> list[SearchResult]:
     This stabilizes ties among candidates returned by a vector backend. It does
     not change which candidates the backend selected at a top-k cutoff.
     """
-    return sorted(results, key=lambda result: (-result.score, result.chunk_id))
+    return sorted(
+        results,
+        key=lambda result: (-result.score, result.chunk_id, result.document_id),
+    )
