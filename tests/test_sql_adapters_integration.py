@@ -315,6 +315,22 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             concurrent_chunk = Chunk(
                 concurrent_document.id + "-chunk", concurrent_document.id,
                 concurrent_document.text, 0)
+            bootstrap_run_id = "bootstrap-" + uuid.uuid4().hex
+            original_advance_cursor = primary.advance_replication_bootstrap_replica_cursor
+            failed_once = {"done": False}
+            def fail_after_target_document_commit(run_id, phase, expected_cursor, next_cursor):
+                if phase == "target-documents" and not failed_once["done"]:
+                    failed_once["done"] = True
+                    raise RuntimeError("simulated crash after target page commit")
+                return original_advance_cursor(run_id, phase, expected_cursor, next_cursor)
+            primary.advance_replication_bootstrap_replica_cursor = fail_after_target_document_commit
+            try:
+                with self.assertRaisesRegex(RuntimeError, "simulated crash"):
+                    engine.bootstrap_replica(
+                        "replica-mysql", bootstrap_run_id, batch_size=1)
+            finally:
+                primary.advance_replication_bootstrap_replica_cursor = original_advance_cursor
+
             original_stage_chunks = replica.stage_replication_bootstrap_chunks_fenced
             injected = {"done": False}
             def stage_chunks_and_write(group, token, run_id, chunks):
@@ -326,7 +342,7 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             replica.stage_replication_bootstrap_chunks_fenced = stage_chunks_and_write
             try:
                 bootstrap_report = engine.bootstrap_replica(
-                    "replica-mysql", "bootstrap-" + uuid.uuid4().hex, batch_size=1)
+                    "replica-mysql", bootstrap_run_id, batch_size=1)
             finally:
                 replica.stage_replication_bootstrap_chunks_fenced = original_stage_chunks
             self.assertTrue(injected["done"])
