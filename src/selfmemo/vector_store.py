@@ -4,6 +4,8 @@ import heapq
 import json
 import math
 import sqlite3
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from typing import Sequence
 from .models import EmbeddingSpace, SearchResult, VectorRecord
@@ -24,8 +26,14 @@ def _cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
 
 class SQLiteVectorStore:
     """Local reference VectorStore; vectors are isolated by full embedding-space identity."""
-    def __init__(self, database: str | Path = ":memory:") -> None:
+    def __init__(self, database: str | Path = ":memory:", *, numpy_cache_max_bytes: int = 0) -> None:
+        if isinstance(numpy_cache_max_bytes, bool) or not isinstance(numpy_cache_max_bytes, int) or numpy_cache_max_bytes < 0:
+            raise ValueError("numpy_cache_max_bytes must be a non-negative integer")
         self.database = str(database)
+        self.numpy_cache_max_bytes = numpy_cache_max_bytes
+        self._cache_lock = threading.RLock()
+        self._numpy_cache = OrderedDict()
+        self._numpy_cache_bytes = 0
         if self.database != ":memory:":
             Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(self.database)
