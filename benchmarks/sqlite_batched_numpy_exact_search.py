@@ -250,9 +250,9 @@ def main() -> None:
         "adversarial_ties": adversarial_ties(args.dimensions, args.seed, args.k),
         "limitations": [
             "Synthetic Gaussian vectors and constructed exact ties; production query distributions may differ.",
-            "Batch search is benchmark-only and uses SQLiteVectorStore private cache/connection interfaces.",
-            "The score matrix requires O(vector_count * batch_size) float64 memory.",
-            "No production API or behavior is changed by this evaluation.",
+            "The benchmark exercises the public SQLiteVectorStore.search_vectors_batch API.",
+            "NumPy score-matrix memory is bounded by vector_count * min(batch_size, 32) float64 values.",
+            "Synthetic results do not establish production workload performance.",
         ],
     }
     print(json.dumps(report, indent=2, sort_keys=True))
