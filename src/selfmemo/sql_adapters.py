@@ -371,6 +371,17 @@ class DBAPIStorageProvider:
                     PRIMARY KEY (run_id, chunk_id)
                 )
             """)
+            self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_chunks (
+                    run_id VARCHAR(64) NOT NULL,
+                    chunk_id VARCHAR(255) NOT NULL,
+                    document_id VARCHAR(255) NOT NULL,
+                    text {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    ordinal INTEGER NOT NULL,
+                    metadata_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    PRIMARY KEY (run_id, chunk_id)
+                )
+            """)
             for table, index_name in (
                 ("selfmemo_replication_bootstrap_chunks", "selfmemo_bootstrap_chunks_doc_idx"),
                 ("selfmemo_replication_bootstrap_target_chunks", "selfmemo_bootstrap_target_chunks_doc_idx"),
@@ -386,17 +397,6 @@ class DBAPIStorageProvider:
                         args = getattr(exc, "args", ())
                         if not (args and args[0] == 1061):
                             raise
-            self._execute(connection, f"""
-                CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_chunks (
-                    run_id VARCHAR(64) NOT NULL,
-                    chunk_id VARCHAR(255) NOT NULL,
-                    document_id VARCHAR(255) NOT NULL,
-                    text {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
-                    ordinal INTEGER NOT NULL,
-                    metadata_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
-                    PRIMARY KEY (run_id, chunk_id)
-                )
-            """)
             if self.enable_native_fts:
                 if self.dialect == "postgresql":
                     self._execute(connection, """
