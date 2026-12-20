@@ -340,6 +340,26 @@ class DBAPIStorageProvider:
                 )
             """)
             self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_target_documents (
+                    run_id VARCHAR(64) NOT NULL,
+                    document_id VARCHAR(255) NOT NULL,
+                    text {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    metadata_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    PRIMARY KEY (run_id, document_id)
+                )
+            """)
+            self._execute(connection, f"""
+                CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_target_chunks (
+                    run_id VARCHAR(64) NOT NULL,
+                    chunk_id VARCHAR(255) NOT NULL,
+                    document_id VARCHAR(255) NOT NULL,
+                    text {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    ordinal INTEGER NOT NULL,
+                    metadata_json {"TEXT" if self.dialect == "postgresql" else "LONGTEXT"} NOT NULL,
+                    PRIMARY KEY (run_id, chunk_id)
+                )
+            """)
+            self._execute(connection, f"""
                 CREATE TABLE IF NOT EXISTS selfmemo_replication_bootstrap_chunks (
                     run_id VARCHAR(64) NOT NULL,
                     chunk_id VARCHAR(255) NOT NULL,
