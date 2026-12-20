@@ -97,8 +97,8 @@ class OutboxTests(unittest.TestCase):
             path = Path(directory) / "claimed-outbox.db"
             with SQLiteStore(path) as first:
                 embedding = FlakyEmbedding(failures=1)
-                rag = RAGEngine(first, embedding_provider=embedding,
-                                vector_store=SQLiteVectorStore())
+                vectors = SQLiteVectorStore()
+                rag = RAGEngine(first, embedding_provider=embedding, vector_store=vectors)
                 rag.add_document(Document("claimed-doc", "claim this durable intent"))
                 with SQLiteStore(path) as second:
                     old = first.claim_vector_sync(
@@ -124,6 +124,7 @@ class OutboxTests(unittest.TestCase):
                         worker_id="worker-new", fencing_token=replacement[0]["claim_token"],
                     ))
                     self.assertEqual(second.vector_sync_status()["pending"], 0)
+                vectors.close()
 
     def test_claim_renewal_extends_lease(self):
         with tempfile.TemporaryDirectory() as directory:
