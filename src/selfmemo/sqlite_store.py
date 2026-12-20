@@ -80,6 +80,10 @@ class SQLiteStore:
                 ON vector_sync_outbox(updated_at, id)
             """)
             self._connection.execute("""
+                CREATE INDEX IF NOT EXISTS idx_vector_sync_outbox_claim
+                ON vector_sync_outbox(claim_owner, claim_until, updated_at, id)
+            """)
+            self._connection.execute("""
                 CREATE TABLE IF NOT EXISTS active_embedding_space (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                     provider TEXT NOT NULL, model TEXT NOT NULL,
