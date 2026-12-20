@@ -142,15 +142,26 @@ class OutboxTests(unittest.TestCase):
                     self.assertEqual(len(replacement), 1)
                     self.assertGreater(replacement[0]["claim_token"], old[0]["claim_token"])
                     self.assertFalse(first.complete_claimed_vector_sync(
-                        old[0]["id"], old[0]["revision"], worker_id="worker-old",
+                        old[0]["id"], old[0]["revision"], worker_id=old[0]["claim_owner"],
                         fencing_token=old[0]["claim_token"],
                     ))
                     self.assertTrue(second.complete_claimed_vector_sync(
                         replacement[0]["id"], replacement[0]["revision"],
-                        worker_id="worker-new", fencing_token=replacement[0]["claim_token"],
+                        worker_id=replacement[0]["claim_owner"], fencing_token=replacement[0]["claim_token"],
                     ))
                     self.assertEqual(second.vector_sync_status()["pending"], 0)
                 vectors.close()
+
+    def test_repeated_claims_by_same_worker_return_only_new_rows(self):
+        self.embedding.failures = 2
+        self.rag.add_document(Document("same-worker-a", "first pending intent"))
+        self.rag.add_document(Document("same-worker-b", "second pending intent"))
+        first = self.store.claim_vector_sync(worker_id="long-lived-worker", limit=1)
+        second = self.store.claim_vector_sync(worker_id="long-lived-worker", limit=1)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 1)
+        self.assertNotEqual(first[0]["id"], second[0]["id"])
+        self.assertNotEqual(first[0]["claim_owner"], second[0]["claim_owner"])
 
     def test_new_document_revision_invalidates_previous_claim(self):
         self.embedding.failures = 1
@@ -160,7 +171,7 @@ class OutboxTests(unittest.TestCase):
         self.rag.add_document(Document("revision-claim", "second revision"))
 
         self.assertFalse(self.store.complete_claimed_vector_sync(
-            old["id"], old["revision"], worker_id="revision-worker",
+            old["id"], old["revision"], worker_id=old["claim_owner"],
             fencing_token=old["claim_token"],
         ))
         current = self.store.claim_vector_sync(worker_id="replacement-worker", limit=1)[0]
@@ -181,7 +192,7 @@ class OutboxTests(unittest.TestCase):
                     )[0]
                     time.sleep(0.1)
                     self.assertTrue(first.renew_vector_sync_claim(
-                        claim["id"], claim["revision"], worker_id="worker-renew",
+                        claim["id"], claim["revision"], worker_id=claim["claim_owner"],
                         fencing_token=claim["claim_token"], lease_seconds=1.0,
                     ))
                     time.sleep(0.6)
