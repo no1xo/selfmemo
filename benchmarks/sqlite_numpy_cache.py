@@ -49,7 +49,7 @@ def run_case(count: int, dimensions: int, query_count: int, k: int, cache_bytes:
             database, numpy_cache_max_bytes=cache_bytes
         ) as cached:
             baseline_latencies = []
-            cached_latencies = []
+            cached_warm_latencies = []
             parity = 0
             cold_started = time.perf_counter()
             first_expected = baseline.search_vectors(tuple(queries[0]), space=space, limit=k)
@@ -59,7 +59,6 @@ def run_case(count: int, dimensions: int, query_count: int, k: int, cache_bytes:
             cold_seconds = time.perf_counter() - cold_started
             parity += [item.chunk_id for item in first_actual] == [item.chunk_id for item in first_expected]
             baseline_latencies.append(first_baseline_seconds)
-            cached_latencies.append(cold_seconds)
 
             for query in queries[1:]:
                 started = time.perf_counter()
@@ -67,7 +66,7 @@ def run_case(count: int, dimensions: int, query_count: int, k: int, cache_bytes:
                 baseline_latencies.append(time.perf_counter() - started)
                 started = time.perf_counter()
                 actual = cached.search_vectors(tuple(query), space=space, limit=k)
-                cached_latencies.append(time.perf_counter() - started)
+                cached_warm_latencies.append(time.perf_counter() - started)
                 parity += [item.chunk_id for item in actual] == [item.chunk_id for item in expected]
 
             # Commit through a third connection; the cached reader must detect it.
@@ -92,7 +91,7 @@ def run_case(count: int, dimensions: int, query_count: int, k: int, cache_bytes:
                 "queries": query_count,
                 "k": k,
                 "baseline_sqlite_json": summary(baseline_latencies),
-                "numpy_cache_warm_including_first_cold_query": summary(cached_latencies),
+                "numpy_cache_warm_queries": summary(cached_warm_latencies),
                 "cache_first_query_ms": round(cold_seconds * 1000, 4),
                 "external_write_invalidation_rebuild_ms": round(invalidation_rebuild_seconds * 1000, 4),
                 "cache_bytes": cached._numpy_cache_bytes,
