@@ -599,3 +599,53 @@ jobs:
           path: benchmark-results/*.json
           if-no-files-found: error
           retention-days: 14
+
+
+  sqlite-topk-heap-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install package
+        run: python -m pip install -e .
+      - name: Run exact top-k heap benchmark
+        run: |
+          mkdir -p benchmark-results
+          python benchmarks/sqlite_topk_heap.py --vector-counts 1000,5000,10000 --dimensions 64 --queries 20 --k 10 > benchmark-results/sqlite-topk-heap.json
+          cat benchmark-results/sqlite-topk-heap.json
+      - name: Validate exact top-k benchmark report
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/sqlite-topk-heap.json").read_text())
+          assert report["benchmark"] == "sqlite-exact-full-sort-vs-bounded-heap"
+          assert report["ranking"] == "cosine-descending_then_chunk_id-ascending"
+          assert [item["vector_count"] for item in report["results"]] == [1000, 5000, 10000]
+          for item in report["results"]:
+              assert item["exact_matches"] == item["query_count"] == 20
+              baseline = item["baseline_full_sort"]
+              heap = item["bounded_heap"]
+              for metrics in (baseline, heap):
+                  assert metrics["p50_ms"] > 0
+                  assert metrics["p95_ms"] > 0
+                  assert metrics["p99_ms"] > 0
+                  assert metrics["peak_traced_bytes"] > 0
+              assert heap["p50_speedup_vs_full_sort"] > 0
+              print(
+                  f"Validated N={item['vector_count']}: "
+                  f"full-sort p50={baseline['p50_ms']}ms, "
+                  f"heap p50={heap['p50_ms']}ms, "
+                  f"memory={baseline['peak_traced_bytes']}->{heap['peak_traced_bytes']} bytes"
+              )
+          PY
+      - name: Upload exact top-k benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-topk-heap-benchmark-report
+          path: benchmark-results/sqlite-topk-heap.json
+          if-no-files-found: error
+          retention-days: 14
