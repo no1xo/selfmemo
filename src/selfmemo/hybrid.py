@@ -5,6 +5,7 @@ from typing import Sequence
 
 from .models import Chunk, Document, IngestReport, SearchResult
 from .ports import StorageProvider
+from .ranking import order_search_results
 
 
 class HybridStore:
@@ -52,4 +53,4 @@ class HybridStore:
             current = merged.get(item.chunk_id)
             if current is None or item.score > current.score:
                 merged[item.chunk_id] = item
-        return sorted(merged.values(), key=lambda item: item.score, reverse=True)[:limit]
+        return order_search_results(list(merged.values()))[:limit]
