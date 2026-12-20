@@ -535,7 +535,7 @@ jobs:
       - name: Run exact SQLite versus HNSW scaling benchmark
         run: |
           mkdir -p benchmark-results
-          python benchmarks/sqlite_vector_search.py --vector-counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 --ef-values 32,64,128 > benchmark-results/sqlite-vector-search.json
+          python benchmarks/sqlite_vector_search.py --vector-counts 1000,5000,10000 --dimensions 384 --queries 20 --k 10 --ef-values 64,128,256,512,1024 --m-values 16,32 --ef-construction-values 200,400 > benchmark-results/sqlite-vector-search.json
           cat benchmark-results/sqlite-vector-search.json
       - name: Validate vector search benchmark reports
         run: |
@@ -546,6 +546,11 @@ jobs:
           report = json.loads(Path("benchmark-results/sqlite-vector-search.json").read_text())
           assert report["benchmark"] == "sqlite-exact-vs-hnsw"
           assert report["distance"] == "cosine"
+          assert report["hnsw_parameter_sweep"] == [
+              {"M": 16, "ef_construction": 200},
+              {"M": 32, "ef_construction": 400},
+          ]
+          assert report["ef_values"] == [64, 128, 256, 512, 1024]
           assert [item["vector_count"] for item in report["results"]] == [1000, 5000, 10000]
           for result in report["results"]:
               assert result["dimensions"] == 384
@@ -554,22 +559,30 @@ jobs:
               assert result["sqlite_exact"]["build_seconds"] > 0
               assert result["sqlite_exact"]["storage_bytes"] > 0
               assert result["sqlite_exact"]["p50_ms"] > 0
-              assert result["hnsw"]["build_seconds"] > 0
-              assert result["hnsw"]["serialized_index_bytes"] > 0
-              assert [item["ef_search"] for item in result["hnsw"]["results_by_ef"]] == [32, 64, 128]
-              for item in result["hnsw"]["results_by_ef"]:
-                  assert 0.0 <= item["recall_at_k"] <= 1.0
-                  assert item["p50_ms"] > 0
-                  assert item["p95_ms"] > 0
+              assert len(result["hnsw_configurations"]) == 2
+              for config in result["hnsw_configurations"]:
+                  assert config["build_seconds"] > 0
+                  assert config["serialized_index_bytes"] > 0
+                  assert [item["requested_ef_search"] for item in config["results_by_ef"]] == [64, 128, 256, 512, 1024]
+                  for item in config["results_by_ef"]:
+                      assert 0.0 <= item["recall_at_k"] <= 1.0
+                      assert item["p50_ms"] > 0
+                      assert item["p95_ms"] > 0
               if result["vector_count"] >= 5000:
-                  ef64 = next(item for item in result["hnsw"]["results_by_ef"] if item["ef_search"] == 64)
-                  assert ef64["p50_ms"] < result["sqlite_exact"]["p50_ms"]
+                  assert any(
+                      item["p50_ms"] < result["sqlite_exact"]["p50_ms"]
+                      for config in result["hnsw_configurations"]
+                      for item in config["results_by_ef"]
+                  )
               print(
-                  f"Validated N={result['vector_count']}: "
-                  f"exact p50={result['sqlite_exact']['p50_ms']}ms, "
-                  + ", ".join(
-                      f"HNSW ef={item['ef_search']} p50={item['p50_ms']}ms recall@10={item['recall_at_k']}"
-                      for item in result["hnsw"]["results_by_ef"]
+                  f"Validated N={result['vector_count']}: exact p50={result['sqlite_exact']['p50_ms']}ms; "
+                  + "; ".join(
+                      f"M={config['M']}/efC={config['ef_construction']} "
+                      + ", ".join(
+                          f"ef={item['ef_search']}:{item['p50_ms']}ms/recall={item['recall_at_k']}"
+                          for item in config["results_by_ef"]
+                      )
+                      for config in result["hnsw_configurations"]
                   )
               )
           PY
