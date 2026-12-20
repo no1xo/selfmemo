@@ -11,9 +11,22 @@ class SQLiteCursor:
         self._cursor = cursor
 
     def execute(self, sql, params=()):
+        if "FROM information_schema.columns" in sql:
+            sql = ("SELECT name AS column_name FROM pragma_table_info("
+                   "'selfmemo_vector_sync_outbox')")
+            params = ()
+        elif "FROM pg_indexes" in sql or "FROM information_schema.statistics" in sql:
+            sql = ("SELECT name AS index_name FROM sqlite_master "
+                   "WHERE type='index' AND tbl_name='selfmemo_vector_sync_outbox'")
+            params = ()
         sql = sql.replace("BIGSERIAL PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT")
         sql = sql.replace(' COLLATE "C"', " COLLATE BINARY")
         sql = sql.replace("LONGTEXT", "TEXT").replace(" FOR UPDATE", "").replace("%s", "?")
+        sql = sql.replace("clock_timestamp()", "CURRENT_TIMESTAMP")
+        sql = sql.replace(
+            "CURRENT_TIMESTAMP + (? * INTERVAL '1 second')",
+            "strftime('%Y-%m-%d %H:%M:%f', 'now', '+' || ? || ' seconds')",
+        )
         self._cursor.execute(sql, params)
         return self
 
@@ -128,6 +141,85 @@ class SQLAdapterTests(unittest.TestCase):
             [item.id for item in self.store.list_bootstrap_documents_page("binary-run")],
             ["B", "a", "c"],
         )
+
+    def test_existing_sql_outbox_schema_is_upgraded_for_claims(self):
+        connection = SQLiteDBAPIConnection()
+        connection.connection.execute("""
+            CREATE TABLE selfmemo_vector_sync_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sync_key CHAR(64) NOT NULL UNIQUE,
+                document_id VARCHAR(255) NOT NULL, provider VARCHAR(255) NOT NULL,
+                model VARCHAR(255) NOT NULL, version VARCHAR(255) NOT NULL,
+                dimensions INTEGER NOT NULL, operation VARCHAR(16) NOT NULL,
+                payload_json TEXT NOT NULL, revision BIGINT NOT NULL DEFAULT 1,
+                attempts BIGINT NOT NULL DEFAULT 0, last_error TEXT,
+                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.commit()
+        upgraded = PostgreSQLStore(connection, enable_native_fts=False)
+        try:
+            columns = {row[1] for row in connection.connection.execute(
+                "PRAGMA table_info(selfmemo_vector_sync_outbox)")}
+            self.assertTrue({"claim_owner", "claim_until", "claim_token"}.issubset(columns))
+            indexes = {row[1] for row in connection.connection.execute(
+                "PRAGMA index_list(selfmemo_vector_sync_outbox)")}
+            self.assertIn("idx_selfmemo_vector_sync_claim", indexes)
+        finally:
+            upgraded.close()
+
+    def test_sql_vector_outbox_claims_are_fenced(self):
+        document = Document("sql-claim-doc", "durable SQL vector intent")
+        chunks = [Chunk("sql-claim-chunk", document.id, document.text, 0)]
+        item_id, revision = self.store.upsert_document_with_outbox(
+            document, chunks, EmbeddingSpace("test", "model", "1", 2)
+        )
+        first = self.store.claim_vector_sync(
+            worker_id="sql-worker-a", limit=10, lease_seconds=30
+        )
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]["id"], item_id)
+        self.assertEqual(first[0]["revision"], revision)
+        self.assertEqual(self.store.claim_vector_sync(
+            worker_id="sql-worker-b", limit=10, lease_seconds=30
+        ), [])
+        self.assertTrue(self.store.renew_vector_sync_claim(
+            item_id, revision, worker_id=first[0]["claim_owner"],
+            fencing_token=first[0]["claim_token"], lease_seconds=30,
+        ))
+        self.assertFalse(self.store.complete_claimed_vector_sync(
+            item_id, revision, worker_id="sql-worker-b",
+            fencing_token=first[0]["claim_token"],
+        ))
+        self.assertTrue(self.store.release_claimed_vector_sync(
+            item_id, revision, worker_id=first[0]["claim_owner"],
+            fencing_token=first[0]["claim_token"],
+        ))
+        replacement = self.store.claim_vector_sync(
+            worker_id="sql-worker-b", limit=10, lease_seconds=30
+        )
+        self.assertEqual(len(replacement), 1)
+        self.assertGreater(replacement[0]["claim_token"], first[0]["claim_token"])
+        self.assertTrue(self.store.complete_claimed_vector_sync(
+            item_id, revision, worker_id=replacement[0]["claim_owner"],
+            fencing_token=replacement[0]["claim_token"],
+        ))
+        self.assertEqual(self.store.vector_sync_status()["pending"], 0)
+
+    def test_repeated_claims_by_same_worker_return_only_new_rows(self):
+        for suffix in ("a", "b"):
+            document = Document("sql-repeat-" + suffix, "durable vector intent")
+            chunks = [Chunk("sql-repeat-chunk-" + suffix, document.id, document.text, 0)]
+            self.store.upsert_document_with_outbox(
+                document, chunks, EmbeddingSpace("test", "model", "1", 2)
+            )
+        first = self.store.claim_vector_sync(worker_id="long-lived-sql-worker", limit=1)
+        second = self.store.claim_vector_sync(worker_id="long-lived-sql-worker", limit=1)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 1)
+        self.assertNotEqual(first[0]["id"], second[0]["id"])
+        self.assertNotEqual(first[0]["claim_owner"], second[0]["claim_owner"])
 
     def test_upsert_replaces_chunks_atomically(self):
         self.store.upsert_document(

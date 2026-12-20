@@ -6,6 +6,7 @@ import json
 import math
 from collections.abc import Callable, Sequence
 from numbers import Real
+from uuid import uuid4
 
 from .chunking import chunk_document
 from .evaluation import BenchmarkRunner, EvaluationDataset
@@ -128,7 +129,7 @@ class RAGEngine:
 
     def reconcile_pending(
         self, *, limit: int = 100, space: EmbeddingSpace | None = None,
-        batch_size: int = 1,
+        batch_size: int = 1, lease_seconds: float = 300.0,
     ) -> dict[str, int]:
         """Replay durable vector intents; optionally batch adjacent upserts.
 
@@ -136,10 +137,11 @@ class RAGEngine:
         to the vector adapter in one upsert call. Deletes are ordering barriers:
         an upsert batch is flushed before each delete, and upserts after that
         delete are never moved ahead of it. A batch failure leaves every member
-        pending for at-least-once retry. Revision-checked acknowledgements still
-        decide which exact intents may be removed. Only one active reconciler
-        per outbox is supported; this method does not acquire a distributed
-        worker lease.
+        pending for at-least-once retry. Stores with claim support use a
+        database-clock lease and monotonically increasing fencing token;
+        acknowledgements from expired/replaced workers are rejected. A lease
+        cannot fence late side effects inside vector backends without
+        conditional-write support, so delivery remains at-least-once.
         """
         if self.embedding_provider is None or self.vector_store is None:
             raise RuntimeError("reconciliation requires an embedding provider and vector store")
@@ -148,13 +150,54 @@ class RAGEngine:
         pending = getattr(self.store, "pending_vector_sync", None)
         complete = getattr(self.store, "complete_vector_sync", None)
         fail = getattr(self.store, "fail_vector_sync", None)
+        claim = getattr(self.store, "claim_vector_sync", None)
+        renew = getattr(self.store, "renew_vector_sync_claim", None)
+        complete_claimed = getattr(self.store, "complete_claimed_vector_sync", None)
+        fail_claimed = getattr(self.store, "fail_claimed_vector_sync", None)
+        release_claimed = getattr(self.store, "release_claimed_vector_sync", None)
         if not all(callable(method) for method in (pending, complete, fail)):
             raise RuntimeError("the configured document store does not provide a durable outbox")
-        items = pending(limit=limit, space=space)
+        claim_methods = (claim, renew, complete_claimed, fail_claimed, release_claimed)
+        claimed = all(callable(method) for method in claim_methods)
+        if any(callable(method) for method in claim_methods) and not claimed:
+            raise RuntimeError(
+                "the configured document store provides an incomplete vector outbox claim contract"
+            )
+        worker_id = uuid4().hex if claimed else None
+        items = (claim(worker_id=worker_id, limit=limit, lease_seconds=lease_seconds, space=space)
+                 if claimed else pending(limit=limit, space=space))
         report = {"attempted": len(items), "succeeded": 0, "failed": 0, "superseded": 0}
 
+        def renew_batch(batch: list[dict[str, object]]) -> bool:
+            if not claimed:
+                return True
+            renewed: list[dict[str, object]] = []
+            for item in batch:
+                if renew(
+                    item["id"], item["revision"], worker_id=item["claim_owner"],
+                    fencing_token=item["claim_token"], lease_seconds=lease_seconds,
+                ):
+                    renewed.append(item)
+            if len(renewed) != len(batch):
+                # Do not strand still-owned members of a batch until lease expiry
+                # just because one member was reclaimed by another worker.
+                for item in renewed:
+                    release_claimed(
+                        item["id"], item["revision"], worker_id=item["claim_owner"],
+                        fencing_token=item["claim_token"],
+                    )
+                return False
+            return True
+
         def acknowledge(item: dict[str, object]) -> None:
-            if complete(item["id"], item["revision"]):
+            if claimed:
+                acknowledged = complete_claimed(
+                    item["id"], item["revision"], worker_id=item["claim_owner"],
+                    fencing_token=item["claim_token"],
+                )
+            else:
+                acknowledged = complete(item["id"], item["revision"])
+            if acknowledged:
                 report["succeeded"] += 1
             else:
                 report["superseded"] += 1
@@ -162,7 +205,14 @@ class RAGEngine:
         def fail_items(batch: list[dict[str, object]], exc: Exception) -> None:
             message = f"{type(exc).__name__}: {exc}"
             for item in batch:
-                if fail(item["id"], item["revision"], message):
+                if claimed:
+                    failed = fail_claimed(
+                        item["id"], item["revision"], message, worker_id=item["claim_owner"],
+                        fencing_token=item["claim_token"],
+                    )
+                else:
+                    failed = fail(item["id"], item["revision"], message)
+                if failed:
                     report["failed"] += 1
                 else:
                     report["superseded"] += 1
@@ -182,6 +232,9 @@ class RAGEngine:
                         for entry in item["payload"]["chunks"]
                     )
                 records = self._build_vector_records(flattened)
+                if not renew_batch(batch):
+                    report["superseded"] += len(batch)
+                    return
                 self.vector_store.upsert_vectors(records)
             except Exception as exc:
                 fail_items(batch, exc)
@@ -214,6 +267,9 @@ class RAGEngine:
             try:
                 if item["space"] != self.embedding_provider.space:
                     raise ValueError("outbox embedding space does not match configured provider")
+                if not renew_batch([item]):
+                    report["superseded"] += 1
+                    continue
                 if item["operation"] == "delete":
                     self.vector_store.delete_document(item["document_id"], space=item["space"])
                 else:

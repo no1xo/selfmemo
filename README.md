@@ -47,10 +47,16 @@ sync_report = rag.reconcile_pending(limit=100, batch_size=16)
 print(sync_report)  # attempted / succeeded / failed / superseded
 ```
 
-The durable outbox is provided by `SQLiteStore`. Other `StorageProvider`
+The durable vector outbox is provided by `SQLiteStore` and the PostgreSQL,
+MySQL, and MariaDB SQL adapters. These built-in stores claim pending rows with
+database-clock leases and per-row fencing tokens, preventing concurrent workers
+from acknowledging work claimed by a newer worker. Other `StorageProvider`
 implementations retain their existing behavior unless they implement the
-outbox methods. Reconciliation requires the same embedding-space identity
-(provider, model, version, dimensions) used when the intent was recorded.
+outbox claim/renew/release/fenced-ack methods; deployments using those custom stores
+must enforce single-worker ownership. Reconciliation requires the same
+embedding-space identity (provider, model, version, dimensions) used when the
+intent was recorded. A database fencing token cannot fence a late side effect
+inside a generic remote vector backend that lacks conditional-write support.
 
 ## Phase 1.16 — Multi-instance SQL and vector backend registry
 
@@ -482,6 +488,11 @@ The SQL stores also implement the durable vector-sync outbox contract used by
   one SQL transaction.
 - `pending_vector_sync`, `complete_vector_sync`, and `fail_vector_sync`
   support at-least-once replay with revision-checked acknowledgements.
+- `claim_vector_sync` returns a unique `claim_owner` for each claim batch;
+  renewal, release, and fenced completion/failure must use that returned owner.
+  This lets a long-lived worker claim successive batches without replaying its
+  earlier active claims. The database clock and monotonically increasing
+  per-row fencing tokens protect claim ownership across processes.
 - Newer intents coalesce older pending intents for the same document and
   embedding space.
 - `get_active_embedding_space` / `set_active_embedding_space` persist the

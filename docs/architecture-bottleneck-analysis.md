@@ -39,11 +39,39 @@ A failed batch leaves every member pending, and each successful member is
 removed only through its own revision-checked acknowledgement. This preserves
 at-least-once replay; it does not provide cross-document atomicity in remote
 vector databases. Applications should increase batch size only after validating
-their adapter's batch and retry behavior under the target workload. Only one
-active reconciler per outbox is supported today: this path does not yet claim
-work through a cross-process lease. Concurrent reconcilers can race on the
-same pending intent, so deployment orchestration must enforce single ownership
-until a durable claim protocol is implemented and tested.
+their adapter's batch and retry behavior under the target workload.
+
+## Phase 1.29 change
+
+SQLite and SQL-adapter outbox reconciliation now claim rows atomically using a database-clock
+lease. Each claim batch receives a unique owner identifier, even when a
+long-lived worker requests successive batches. Each row claim increments a
+durable per-row fencing token. A competing worker cannot claim an unexpired
+row; after expiry, a new worker receives a higher token. Claim renewal, failure
+accounting, and acknowledgement all compare the claim owner, token, and outbox
+revision. A stale worker therefore cannot
+acknowledge or fail a row after another worker has reclaimed it. New document
+revisions clear the old claim as part of the same outbox upsert transaction.
+
+The fencing boundary is deliberately explicit: the generic VectorStore port
+does not expose conditional writes or a fencing-token parameter. Therefore a
+worker paused after its final lease check can still issue a late remote vector
+write after lease expiry. Local fencing prevents stale acknowledgement, but it
+cannot make that external side effect impossible. Delivery remains at-least-once;
+periodic consistency audit/repair and replay are required for eventual repair.
+Strict remote stale-writer exclusion requires backend-specific conditional-write
+support or a versioned-vector activation protocol and is not claimed here.
+
+SQLite claims coordinate processes sharing one SQLite database file on a
+filesystem with working SQLite locking. PostgreSQL, MySQL, and MariaDB claims
+use transactional row locks and database server time. SQL claims currently use
+blocking row locks rather than SKIP LOCKED for compatibility across supported
+server versions, so claim acquisition can serialize under high worker counts.
+SQLite claims are not a distributed lease service for arbitrary network
+filesystems. Lease duration must exceed expected embedding and vector-store
+operation latency; workers renew immediately before remote side effects. If an
+operation outlives the lease, its acknowledgement is rejected and the row
+becomes eligible for another worker.
 
 ## Measurement priorities
 
