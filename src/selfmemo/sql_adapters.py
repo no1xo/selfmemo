@@ -479,17 +479,27 @@ class DBAPIStorageProvider:
 
     def read_replication_journal_headers(
         self, *, after_sequence: int = 0, limit: int = 100,
+        through_sequence: int | None = None,
     ) -> list[dict[str, object]]:
         """Read bounded journal headers without materializing their chunk payloads."""
         if isinstance(after_sequence, bool) or not isinstance(after_sequence, int) or after_sequence < 0:
             raise ValueError("after_sequence must be a non-negative integer")
+        if through_sequence is not None and (
+            isinstance(through_sequence, bool) or not isinstance(through_sequence, int)
+            or through_sequence < after_sequence
+        ):
+            raise ValueError("through_sequence must be an integer at least after_sequence")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10000:
             raise ValueError("limit must be an integer from 1 to 10000")
         def query(connection: Any) -> list[dict[str, object]]:
-            rows, _ = self._execute(connection,
-                "SELECT sequence_value, document_id, operation, payload_json "
-                "FROM selfmemo_replication_journal WHERE sequence_value>%s "
-                "ORDER BY sequence_value LIMIT %s", (after_sequence, limit))
+            sql = ("SELECT sequence_value, document_id, operation, payload_json "
+                   "FROM selfmemo_replication_journal WHERE sequence_value>%s")
+            params: tuple[Any, ...] = (after_sequence,)
+            if through_sequence is not None:
+                sql += " AND sequence_value<=%s"
+                params += (through_sequence,)
+            sql += " ORDER BY sequence_value LIMIT %s"
+            rows, _ = self._execute(connection, sql, (*params, limit))
             return [{"sequence": int(row["sequence_value"]), "document_id": row["document_id"],
                      "operation": row["operation"], "payload": json.loads(row["payload_json"])}
                     for row in rows]
@@ -1633,6 +1643,55 @@ class DBAPIStorageProvider:
                 "deleted_document_ids": deleted,
                 "scanned": len(rows),
             }
+
+    def audit_replication_bootstrap_staging_fenced(
+        self, replication_group: str, fencing_token: int, run_id: str,
+    ) -> dict[str, object]:
+        """Compare replica corpus to its SQL-staged bootstrap expectation without full scans in memory."""
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        checks = {
+            "missing_documents": (
+                "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_documents s "
+                "LEFT JOIN selfmemo_documents d ON d.id=s.document_id "
+                "WHERE s.run_id=%s AND d.id IS NULL"),
+            "orphan_documents": (
+                "SELECT COUNT(*) AS total FROM selfmemo_documents d "
+                "LEFT JOIN selfmemo_replication_bootstrap_target_documents s "
+                "ON s.run_id=%s AND s.document_id=d.id WHERE s.document_id IS NULL"),
+            "mismatched_documents": (
+                "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_documents s "
+                "JOIN selfmemo_documents d ON d.id=s.document_id WHERE s.run_id=%s "
+                "AND (d.text<>s.text OR d.metadata_json<>s.metadata_json)"),
+            "missing_chunks": (
+                "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_chunks s "
+                "LEFT JOIN selfmemo_chunks c ON c.id=s.chunk_id "
+                "WHERE s.run_id=%s AND c.id IS NULL"),
+            "orphan_chunks": (
+                "SELECT COUNT(*) AS total FROM selfmemo_chunks c "
+                "LEFT JOIN selfmemo_replication_bootstrap_target_chunks s "
+                "ON s.run_id=%s AND s.chunk_id=c.id WHERE s.chunk_id IS NULL"),
+            "mismatched_chunks": (
+                "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_chunks s "
+                "JOIN selfmemo_chunks c ON c.id=s.chunk_id WHERE s.run_id=%s AND "
+                "(c.document_id<>s.document_id OR c.text<>s.text OR c.ordinal<>s.ordinal "
+                "OR c.metadata_json<>s.metadata_json)"),
+            "dangling_staged_chunks": (
+                "SELECT COUNT(*) AS total FROM selfmemo_replication_bootstrap_target_chunks c "
+                "LEFT JOIN selfmemo_replication_bootstrap_target_documents d "
+                "ON d.run_id=c.run_id AND d.document_id=c.document_id "
+                "WHERE c.run_id=%s AND d.document_id IS NULL"),
+            "dangling_replica_chunks": (
+                "SELECT COUNT(*) AS total FROM selfmemo_chunks c "
+                "LEFT JOIN selfmemo_documents d ON d.id=c.document_id WHERE d.id IS NULL"),
+        }
+        with self._transaction() as connection:
+            self._accept_bootstrap_fence(connection, replication_group, fencing_token)
+            counts = {}
+            for name, sql in checks.items():
+                rows, _ = self._execute(connection, sql, (run_id.strip(),))
+                counts[name] = int(rows[0]["total"])
+            return {"consistent": not any(counts.values()), **counts}
 
     def replication_status(self, *, target_backend_id: str | None = None) -> list[dict[str, object]]:
         """Return per-target backlog and oldest-pending age from the SQL server clock."""
