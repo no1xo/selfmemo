@@ -1876,7 +1876,8 @@ class DBAPIStorageProvider:
             self._accept_bootstrap_fence(connection, replication_group, fencing_token)
             counts = {}
             for name, sql in checks.items():
-                rows, _ = self._execute(connection, sql, (run_id.strip(),))
+                params = () if name == "dangling_replica_chunks" else (run_id.strip(),)
+                rows, _ = self._execute(connection, sql, params)
                 counts[name] = int(rows[0]["total"])
             return {"consistent": not any(counts.values()), **counts}
 
