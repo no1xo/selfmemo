@@ -127,7 +127,11 @@ class DBAPIStorageProvider:
 
     @staticmethod
     def _validate_timeout(value: float) -> None:
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        try:
+            finite = math.isfinite(float(value))
+        except (OverflowError, TypeError, ValueError):
+            finite = False
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not finite or value <= 0:
             raise ValueError("timeout_seconds must be finite and positive")
 
     @staticmethod
@@ -1252,8 +1256,8 @@ class DBAPIStorageProvider:
         self, *, worker_id: str, limit: int = 100, lease_seconds: float = 300.0,
         space: EmbeddingSpace | None = None,
     ) -> list[dict[str, object]]:
-        if not isinstance(worker_id, str) or not worker_id.strip():
-            raise ValueError("worker_id must be a non-empty string")
+        if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 255:
+            raise ValueError("worker_id must be a non-empty string of at most 255 characters")
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
         self._validate_timeout(lease_seconds)
@@ -1274,7 +1278,7 @@ class DBAPIStorageProvider:
                 lease_value: Any = float(lease_seconds)
             else:
                 lease_expr = "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s MICROSECOND)"
-                lease_value = int(float(lease_seconds) * 1_000_000)
+                lease_value = max(1, int(float(lease_seconds) * 1_000_000))
             for item_id in claimed_ids:
                 self._execute(connection,
                     "UPDATE selfmemo_vector_sync_outbox SET claim_owner=%s, "
