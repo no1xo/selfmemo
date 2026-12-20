@@ -1,5 +1,6 @@
 """Live SQL adapter integration tests, enabled by the CI service job."""
 import os
+import time
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -88,12 +89,20 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
                 fencing_token=old_claim["claim_token"]))
             self.assertEqual(store.vector_sync_status()["attempts"], 1)
             retry_claim = loser_store.claim_vector_sync(
-                worker_id=loser_id, limit=10, lease_seconds=30, space=space)
+                worker_id=loser_id, limit=10, lease_seconds=0.1, space=space)
             self.assertEqual(len(retry_claim), 1)
             self.assertGreater(retry_claim[0]["claim_token"], old_claim["claim_token"])
-            self.assertTrue(loser_store.complete_claimed_vector_sync(
+            time.sleep(0.2)
+            successor_claim = winner_store.claim_vector_sync(
+                worker_id=winner_id, limit=10, lease_seconds=30, space=space)
+            self.assertEqual(len(successor_claim), 1)
+            self.assertGreater(successor_claim[0]["claim_token"], retry_claim[0]["claim_token"])
+            self.assertFalse(loser_store.complete_claimed_vector_sync(
                 item_id, revision, worker_id=loser_id,
                 fencing_token=retry_claim[0]["claim_token"]))
+            self.assertTrue(winner_store.complete_claimed_vector_sync(
+                item_id, revision, worker_id=winner_id,
+                fencing_token=successor_claim[0]["claim_token"]))
             self.assertEqual(store.vector_sync_status()["pending"], 0)
 
             store.set_active_embedding_space(space)
