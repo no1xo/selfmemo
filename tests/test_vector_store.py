@@ -203,19 +203,21 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
 
 
     def test_batch_search_matches_repeated_dependency_free_search(self):
+        space = EmbeddingSpace("test", "batch-model", "1", 3)
         records = [
-            VectorRecord("doc-a", "zeta", self.space, (1, 0, 0), text="zeta"),
-            VectorRecord("doc-a", "alpha", self.space, (1, 0, 0), text="alpha"),
-            VectorRecord("doc-b", "beta", self.space, (0, 1, 0), text="beta"),
-            VectorRecord("doc-c", "gamma", self.space, (0.7, 0.7, 0), text="gamma"),
+            VectorRecord("doc-a", "zeta", space, (1, 0, 0), text="zeta"),
+            VectorRecord("doc-a", "alpha", space, (1, 0, 0), text="alpha"),
+            VectorRecord("doc-b", "beta", space, (0, 1, 0), text="beta"),
+            VectorRecord("doc-c", "gamma", space, (0.7, 0.7, 0), text="gamma"),
         ]
-        self.store.upsert_vectors(records)
-        queries = [(1, 0, 0), (0, 1, 0), (1, 1, 0), (0.2, 0.8, 0)]
-        actual = self.store.search_vectors_batch(queries, space=self.space, limit=3)
-        expected = [
-            self.store.search_vectors(query, space=self.space, limit=3)
-            for query in queries
-        ]
+        with SQLiteVectorStore() as store:
+            store.upsert_vectors(records)
+            queries = [(1, 0, 0), (0, 1, 0), (1, 1, 0), (0.2, 0.8, 0)]
+            actual = store.search_vectors_batch(queries, space=space, limit=3)
+            expected = [
+                store.search_vectors(query, space=space, limit=3)
+                for query in queries
+            ]
         self.assertEqual(len(actual), len(expected))
         for actual_row, expected_row in zip(actual, expected):
             self.assertEqual(
@@ -273,13 +275,15 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
             )
 
     def test_batch_search_empty_input_and_invalid_arguments(self):
-        self.assertEqual(self.store.search_vectors_batch([], space=self.space), [])
-        with self.assertRaises(ValueError):
-            self.store.search_vectors_batch([(1, 0, 0)], space=self.space, limit=0)
-        with self.assertRaises(ValueError):
-            self.store.search_vectors_batch([(0, 0, 0)], space=self.space)
-        with self.assertRaises(ValueError):
-            self.store.search_vectors_batch([(1, 0)], space=self.space)
+        space = EmbeddingSpace("test", "batch-validation", "1", 3)
+        with SQLiteVectorStore() as store:
+            self.assertEqual(store.search_vectors_batch([], space=space), [])
+            with self.assertRaises(ValueError):
+                store.search_vectors_batch([(1, 0, 0)], space=space, limit=0)
+            with self.assertRaises(ValueError):
+                store.search_vectors_batch([(0, 0, 0)], space=space)
+            with self.assertRaises(ValueError):
+                store.search_vectors_batch([(1, 0)], space=space)
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
     def test_batch_search_detects_external_connection_commits(self):
@@ -315,13 +319,14 @@ class SQLiteNumpyCacheTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("numpy"), "NumPy optional extra is not installed")
     def test_batch_search_falls_back_when_numpy_cache_budget_is_too_small(self):
+        space = EmbeddingSpace("test", "batch-small-cache", "1", 3)
         with SQLiteVectorStore(numpy_cache_max_bytes=1) as store:
             store.upsert_vectors([
-                VectorRecord("doc", "a", self.space, (1, 0, 0)),
-                VectorRecord("doc", "b", self.space, (0, 1, 0)),
+                VectorRecord("doc", "a", space, (1, 0, 0)),
+                VectorRecord("doc", "b", space, (0, 1, 0)),
             ])
             actual = store.search_vectors_batch(
-                [(1, 0, 0), (0, 1, 0)], space=self.space, limit=2
+                [(1, 0, 0), (0, 1, 0)], space=space, limit=2
             )
             self.assertEqual(
                 [[item.chunk_id for item in row] for row in actual],
