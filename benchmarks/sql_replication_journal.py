@@ -94,6 +94,29 @@ def _summarize(samples_ns: list[int], elapsed_seconds: float) -> dict[str, objec
     }
 
 
+def _journal_statement_kind(sql: str) -> str | None:
+    """Classify SQL statements that expose journal-clock wait and append costs."""
+    normalized = " ".join(sql.strip().upper().split())
+    if normalized.startswith("UPDATE SELFMEMO_REPLICATION_CLOCK "):
+        return "clock_update"
+    if normalized.startswith("SELECT SEQUENCE_VALUE FROM SELFMEMO_REPLICATION_CLOCK "):
+        return "clock_select"
+    if normalized.startswith("INSERT INTO SELFMEMO_REPLICATION_JOURNAL("):
+        return "journal_header_insert"
+    if normalized.startswith("INSERT INTO SELFMEMO_REPLICATION_JOURNAL_CHUNKS "):
+        return "journal_chunk_insert"
+    return None
+
+
+def _statement_summary(samples_ns: list[int]) -> dict[str, object]:
+    return {
+        "count": len(samples_ns),
+        "p50": percentile(samples_ns, 0.50),
+        "p95": percentile(samples_ns, 0.95),
+        "p99": percentile(samples_ns, 0.99),
+    }
+
+
 def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
     from selfmemo import Chunk, Document
 
@@ -102,7 +125,23 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
         raise ValueError("iterations/payload_bytes must be positive; warmup/chunks must be non-negative")
     provider = _provider(args.dialect, max(levels))
     journal_samples: list[int] = []
+    statement_samples: dict[str, list[int]] = {
+        "clock_update": [],
+        "clock_select": [],
+        "journal_header_insert": [],
+        "journal_chunk_insert": [],
+    }
+    original_execute = provider._execute
     original_record = provider._record_replication_change
+
+    def timed_execute(connection, sql, params=()):
+        kind = _journal_statement_kind(sql)
+        started = time.perf_counter_ns() if kind else 0
+        try:
+            return original_execute(connection, sql, params)
+        finally:
+            if kind:
+                statement_samples[kind].append(time.perf_counter_ns() - started)
 
     def timed_record(*record_args, **record_kwargs):
         started = time.perf_counter_ns()
@@ -112,6 +151,8 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
             journal_samples.append(time.perf_counter_ns() - started)
 
     # Instrument only this benchmark instance; production code is untouched.
+    # The clock UPDATE duration includes database-side row-lock waiting.
+    provider._execute = timed_execute
     provider._record_replication_change = timed_record
     run_id = uuid4().hex
     payload = "x" * args.payload_bytes
@@ -136,6 +177,8 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
                                       range(args.warmup)))
 
             journal_samples.clear()
+            for samples in statement_samples.values():
+                samples.clear()
             started = time.perf_counter()
             samples_ns: list[int] = []
             errors: list[str] = []
@@ -155,6 +198,10 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, object]:
                     "p50": percentile(journal_samples, 0.50),
                     "p95": percentile(journal_samples, 0.95),
                     "p99": percentile(journal_samples, 0.99),
+                },
+                "journal_statement_ms": {
+                    name: _statement_summary(samples)
+                    for name, samples in statement_samples.items()
                 },
                 "errors": errors,
             })
