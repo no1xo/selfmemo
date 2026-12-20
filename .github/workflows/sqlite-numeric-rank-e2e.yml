@@ -1,0 +1,73 @@
+name: sqlite-numeric-rank-e2e
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  numeric-rank-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install package and optional NumPy dependency
+        run: python -m pip install -e ".[vector-numpy]"
+      - name: Benchmark SQLite numeric-rank end-to-end retrieval
+        run: |
+          mkdir -p benchmark-results
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python benchmarks/sqlite_batch_numeric_rank_e2e.py --counts 1000 --dimensions 384 --queries 8 --repeats 3 --ks 10,50,100 > benchmark-results/sqlite-batch-numeric-rank-e2e.json
+          else
+            python benchmarks/sqlite_batch_numeric_rank_e2e.py --counts 1000,5000,10000 --dimensions 384 --queries 32 --repeats 7 --ks 10,50,100 > benchmark-results/sqlite-batch-numeric-rank-e2e.json
+          fi
+          cat benchmark-results/sqlite-batch-numeric-rank-e2e.json
+      - name: Validate exactness, rank cost and end-to-end measurements
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          report = json.loads(Path("benchmark-results/sqlite-batch-numeric-rank-e2e.json").read_text())
+          assert report["benchmark"] == "sqlite-batch-numeric-rank-e2e"
+          assert report["synthetic"] is True
+          assert report["duplicate_tie_validation"] == {
+              "exact_ids_and_scores_match": True,
+              "deterministic_chunk_id_order": True,
+          }
+          expected_counts = [1000] if "${{ github.event_name }}" == "pull_request" else [1000, 5000, 10000]
+          expected_ks = [10, 50, 100]
+          assert [item["vectors"] for item in report["results"]] == [
+              count for count in expected_counts for _ in expected_ks
+          ]
+          assert [item["k"] for item in report["results"]] == expected_ks * len(expected_counts)
+          for item in report["results"]:
+              assert item["exact_ids_and_scores_match"] is True
+              assert item["rank_array_bytes"] == item["vectors"] * 8
+              assert item["rank_build_ms"] > 0
+              assert item["baseline_string_rank"]["p50_ms"] > 0
+              assert item["candidate_numeric_rank"]["p50_ms"] > 0
+              assert item["warm_end_to_end_speedup_p50"] > 0
+              assert item["first_batch_with_rank_build_ms"] > 0
+              assert item["first_batch_speedup_including_rank_build"] > 0
+          print("Validated exact SQLite retrieval parity, deterministic duplicate ties, rank build cost and end-to-end latency.")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite-batch-numeric-rank-e2e-report
+          path: benchmark-results/sqlite-batch-numeric-rank-e2e.json
+          if-no-files-found: error
+          retention-days: 14
