@@ -1747,6 +1747,21 @@ class DBAPIStorageProvider:
                 "scanned": len(rows),
             }
 
+    def clear_replication_bootstrap_target_staging_fenced(
+        self, replication_group: str, fencing_token: int, run_id: str,
+    ) -> None:
+        """Clear only this run's replica staging rows before a bounded rebuild."""
+        if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 64:
+            raise ValueError("run_id must be a non-empty string of at most 64 characters")
+        with self._transaction() as connection:
+            self._accept_bootstrap_fence(connection, replication_group, fencing_token)
+            self._execute(connection,
+                "DELETE FROM selfmemo_replication_bootstrap_target_chunks WHERE run_id=%s",
+                (run_id.strip(),))
+            self._execute(connection,
+                "DELETE FROM selfmemo_replication_bootstrap_target_documents WHERE run_id=%s",
+                (run_id.strip(),))
+
     def repair_replication_bootstrap_chunk_drift_fenced(
         self, replication_group: str, fencing_token: int, run_id: str,
     ) -> int:
