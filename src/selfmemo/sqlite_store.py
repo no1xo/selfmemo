@@ -259,6 +259,19 @@ class SQLiteStore:
             """, (float(lease_seconds), item_id, revision, worker_id, fencing_token))
             return cursor.rowcount == 1
 
+    def release_claimed_vector_sync(
+        self, item_id: int, revision: int, *, worker_id: str, fencing_token: int,
+    ) -> bool:
+        """Release an unprocessed claim without increasing its retry count."""
+        with self._connection:
+            cursor = self._connection.execute("""
+                UPDATE vector_sync_outbox
+                SET claim_owner=NULL, claim_until=NULL
+                WHERE id=? AND revision=? AND claim_owner=? AND claim_token=?
+                  AND claim_until > julianday('now')
+            """, (item_id, revision, worker_id, fencing_token))
+            return cursor.rowcount == 1
+
     def complete_claimed_vector_sync(
         self, item_id: int, revision: int, *, worker_id: str, fencing_token: int,
     ) -> bool:
