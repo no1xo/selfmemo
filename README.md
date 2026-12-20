@@ -19,6 +19,30 @@ Hybrid mirroring is best-effort, not a distributed transaction. Local SQLite is 
 
 SQLite exact cosine search is intended for small/local corpora; larger deployments should implement VectorStore with an ANN backend. Document and vector writes are not a distributed transaction.
 
+An optional bounded NumPy exact-search cache is available for SQLite vector
+stores. It preserves exact cosine top-k retrieval and deterministic chunk-ID
+tie-breaking while keeping the default dependency-free path unchanged:
+
+```bash
+pip install "selfmemo[vector-numpy]"
+```
+
+```python
+from selfmemo import SQLiteVectorStore
+
+# Cache budget is per store instance; zero (the default) disables NumPy.
+vectors = SQLiteVectorStore(
+    "./vectors.db",
+    numpy_cache_max_bytes=256 * 1024 * 1024,
+)
+```
+
+The cache is built lazily per embedding space, bounded by the configured
+aggregate NumPy-array byte budget, and invalidated after local mutations or
+commits observed from other SQLite connections. Oversized spaces fall back to
+the dependency-free exact scan. The optional path requires additional memory
+for its float64 matrix and is not enabled by default.
+
 ## Phase 1.12 — Durable semantic-index synchronization
 
 When using `SQLiteStore` with semantic indexing, document writes/deletes and
