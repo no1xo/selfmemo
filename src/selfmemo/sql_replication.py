@@ -295,6 +295,7 @@ class SQLReplicationEngine:
             "delete_replication_bootstrap_orphan_page_fenced",
             "begin_replication_bootstrap_document_fenced",
             "audit_replication_bootstrap_staging_fenced",
+            "repair_replication_bootstrap_chunk_drift_fenced",
             "list_replication_bootstrap_target_documents_page",
             "list_replication_bootstrap_target_chunks_page",
         )
@@ -549,7 +550,45 @@ class SQLReplicationEngine:
                     group, lease.fencing_token, run_id
                 )
                 if audit.get("consistent") is not True:
-                    raise RuntimeError(f"replica bootstrap consistency verification failed: {audit}")
+                    if int(audit.get("dangling_staged_chunks", 0)):
+                        raise RuntimeError(
+                            f"primary/replica expected staging is internally inconsistent: {audit}"
+                        )
+                    target.provider.repair_replication_bootstrap_chunk_drift_fenced(
+                        group, lease.fencing_token, run_id
+                    )
+                    orphan_cursor = None
+                    while True:
+                        renew()
+                        orphan_result = target.provider.delete_replication_bootstrap_orphan_page_fenced(
+                            group, lease.fencing_token, run_id,
+                            after_document_id=orphan_cursor, limit=batch_size,
+                        )
+                        orphan_cursor = orphan_result["next_cursor"]
+                        if orphan_result["complete"]:
+                            break
+                    document_cursor = None
+                    while True:
+                        renew()
+                        expected_documents = self.primary.list_bootstrap_documents_page(
+                            run_id, after_document_id=document_cursor, limit=batch_size
+                        )
+                        if not expected_documents:
+                            break
+                        for expected_document in expected_documents:
+                            renew()
+                            target.provider.finalize_replication_bootstrap_document_fenced(
+                                group, lease.fencing_token, run_id, expected_document.id
+                            )
+                        document_cursor = expected_documents[-1].id
+                    renew()
+                    audit = target.provider.audit_replication_bootstrap_staging_fenced(
+                        group, lease.fencing_token, run_id
+                    )
+                    if audit.get("consistent") is not True:
+                        raise RuntimeError(
+                            f"replica bootstrap consistency verification failed after repair: {audit}"
+                        )
                 watermark = int(run["verification_watermark"])
                 renew()
                 self.primary.finish_replication_bootstrap_run(
