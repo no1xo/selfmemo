@@ -272,7 +272,7 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertEqual(self.store.list_bootstrap_chunks_page("run-1"), [base_chunk])
         with self.assertRaises(ValueError):
             self.store.finish_replication_bootstrap_run("run-1", 0, consistent=True)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(RuntimeError, "already complete"):
             self.store.stage_bootstrap_document_page(
                 "run-1", [base], "bootstrap-base", complete=True)
 
