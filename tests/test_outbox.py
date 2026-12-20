@@ -59,6 +59,11 @@ class OutboxTests(unittest.TestCase):
         self.vectors.close()
         self.store.close()
 
+    def test_reconciliation_rejects_partial_claim_contract(self):
+        self.store.renew_vector_sync_claim = None
+        with self.assertRaisesRegex(RuntimeError, "incomplete vector outbox claim contract"):
+            self.rag.reconcile_pending()
+
     def test_failed_embedding_is_durable_and_reconciled(self):
         self.embedding.failures = 1
         report = self.rag.add_document(Document("retry-doc", "durable searchable content"))
