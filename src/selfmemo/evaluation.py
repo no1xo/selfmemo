@@ -140,6 +140,8 @@ class RetrievalEvaluator:
         k: int = 5,
         provider_name: str = "provider",
     ) -> EvaluationReport:
+        if isinstance(k, bool) or not isinstance(k, int):
+            raise TypeError("k must be an integer")
         if k <= 0:
             raise ValueError("k must be positive")
         if not callable(retriever):
