@@ -47,7 +47,10 @@ def gamma_n(operations: int) -> float:
 class SQLiteAdaptiveSearch:
     """Benchmark-only float32 cache; exact candidate vectors are read from SQLite."""
 
-    def __init__(self, store: SQLiteVectorStore, space: EmbeddingSpace):
+    def __init__(self, store: SQLiteVectorStore, space: EmbeddingSpace, *, strategy: str = "baseline"):
+        if strategy not in {"baseline", "batched-vectorized"}:
+            raise ValueError("strategy must be 'baseline' or 'batched-vectorized'")
+        self.strategy = strategy
         self.store = store
         self.space = space
         self.key = (space.provider, space.model, space.version, space.dimensions)
@@ -56,6 +59,8 @@ class SQLiteAdaptiveSearch:
         self.cache_build_ms = 0.0
         self.last_candidate_count = 0
         self.last_hydrated_count = 0
+        self.last_candidate_fetch_queries = 0
+        self.last_hydration_queries = 0
 
     def _build_cache(self):
         started = time.perf_counter()
@@ -129,41 +134,77 @@ class SQLiteAdaptiveSearch:
             candidates = np.flatnonzero(upper >= kth_lower)
             ids = cache["ids"]
 
-            # Fetch only candidate vector JSON. Metadata/text are fetched only for final top-k.
             candidate_ids = [ids[int(i)] for i in candidates]
-            candidate_vectors = {}
-            for offset in range(0, len(candidate_ids), 900):
-                batch = candidate_ids[offset:offset + 900]
-                marks = ",".join("?" for _ in batch)
-                rows = connection.execute(
-                    f"""SELECT chunk_id, vector_json FROM vectors
-                        WHERE provider=? AND model=? AND version=? AND dimensions=?
-                          AND chunk_id IN ({marks})""",
-                    (*self.key, *batch),
-                )
-                candidate_vectors.update((r["chunk_id"], json.loads(r["vector_json"])) for r in rows)
-
             qnorm = float(np.linalg.norm(query64))
-            ranked = []
-            for chunk_id in candidate_ids:
-                vector = np.asarray(candidate_vectors[chunk_id], dtype=np.float64)
-                score = float(np.dot(vector, query64) / (np.linalg.norm(vector) * qnorm))
-                ranked.append((score, chunk_id))
-            ranked.sort(key=lambda item: (-item[0], item[1]))
-            selected = ranked[:take]
-            selected_ids = [item[1] for item in selected]
-            selected_scores = {chunk_id: score for score, chunk_id in selected}
-            hydrated = {}
-            for offset in range(0, len(selected_ids), 900):
-                batch = selected_ids[offset:offset + 900]
-                marks = ",".join("?" for _ in batch)
-                rows = connection.execute(
-                    f"""SELECT document_id, chunk_id, metadata_json, text FROM vectors
-                        WHERE provider=? AND model=? AND version=? AND dimensions=?
-                          AND chunk_id IN ({marks})""",
-                    (*self.key, *batch),
+            self.last_candidate_fetch_queries = 0
+            self.last_hydration_queries = 0
+
+            if self.strategy == "batched-vectorized":
+                # One bounded SQL read carries exact vectors and final result payloads.
+                # Reconstruct matrix order explicitly: SQLite does not guarantee IN ordering.
+                candidate_rows = {}
+                for offset in range(0, len(candidate_ids), 900):
+                    batch = candidate_ids[offset:offset + 900]
+                    marks = ",".join("?" for _ in batch)
+                    rows = connection.execute(
+                        f"""SELECT document_id, chunk_id, vector_json, metadata_json, text
+                            FROM vectors
+                            WHERE provider=? AND model=? AND version=? AND dimensions=?
+                              AND chunk_id IN ({marks})""",
+                        (*self.key, *batch),
+                    )
+                    candidate_rows.update((row["chunk_id"], row) for row in rows)
+                    self.last_candidate_fetch_queries += 1
+                candidate_matrix = np.asarray(
+                    [json.loads(candidate_rows[cid]["vector_json"]) for cid in candidate_ids],
+                    dtype=np.float64,
                 )
-                hydrated.update((r["chunk_id"], r) for r in rows)
+                candidate_norms = np.linalg.norm(candidate_matrix, axis=1)
+                scores = (candidate_matrix @ query64) / (candidate_norms * qnorm)
+                order = np.lexsort((np.asarray(candidate_ids), -scores))[:take]
+                selected_ids = [candidate_ids[int(index)] for index in order]
+                selected_scores = {
+                    candidate_ids[int(index)]: float(scores[int(index)]) for index in order
+                }
+                hydrated = candidate_rows
+            else:
+                # Baseline: candidate vectors, Python per-vector scoring, then a second
+                # SQL query for selected metadata/text.
+                candidate_vectors = {}
+                for offset in range(0, len(candidate_ids), 900):
+                    batch = candidate_ids[offset:offset + 900]
+                    marks = ",".join("?" for _ in batch)
+                    rows = connection.execute(
+                        f"""SELECT chunk_id, vector_json FROM vectors
+                            WHERE provider=? AND model=? AND version=? AND dimensions=?
+                              AND chunk_id IN ({marks})""",
+                        (*self.key, *batch),
+                    )
+                    candidate_vectors.update((r["chunk_id"], json.loads(r["vector_json"])) for r in rows)
+                    self.last_candidate_fetch_queries += 1
+
+                ranked = []
+                for chunk_id in candidate_ids:
+                    vector = np.asarray(candidate_vectors[chunk_id], dtype=np.float64)
+                    score = float(np.dot(vector, query64) / (np.linalg.norm(vector) * qnorm))
+                    ranked.append((score, chunk_id))
+                ranked.sort(key=lambda item: (-item[0], item[1]))
+                selected = ranked[:take]
+                selected_ids = [item[1] for item in selected]
+                selected_scores = {chunk_id: score for score, chunk_id in selected}
+                hydrated = {}
+                for offset in range(0, len(selected_ids), 900):
+                    batch = selected_ids[offset:offset + 900]
+                    marks = ",".join("?" for _ in batch)
+                    rows = connection.execute(
+                        f"""SELECT document_id, chunk_id, metadata_json, text FROM vectors
+                            WHERE provider=? AND model=? AND version=? AND dimensions=?
+                              AND chunk_id IN ({marks})""",
+                        (*self.key, *batch),
+                    )
+                    hydrated.update((r["chunk_id"], r) for r in rows)
+                    self.last_hydration_queries += 1
+
             results = [
                 SearchResult(
                     document_id=hydrated[cid]["document_id"], chunk_id=cid,
@@ -212,7 +253,9 @@ def run_case(count: int, dimensions: int, queries: int, repeats: int, seed: int)
 
         exact = SQLiteVectorStore(database, numpy_cache_max_bytes=512 * 1024 * 1024)
         adaptive_store = SQLiteVectorStore(database)
-        adaptive = SQLiteAdaptiveSearch(adaptive_store, space)
+        adaptive = SQLiteAdaptiveSearch(adaptive_store, space, strategy="baseline")
+        optimized_store = SQLiteVectorStore(database)
+        optimized = SQLiteAdaptiveSearch(optimized_store, space, strategy="batched-vectorized")
         try:
             # Cold query includes each strategy's actual cache construction.
             first_query = tuple(float(v) for v in query_vectors[0])
@@ -222,18 +265,33 @@ def run_case(count: int, dimensions: int, queries: int, repeats: int, seed: int)
             cold_start = time.perf_counter()
             adaptive_first, first_candidates = adaptive.search(first_query, 10)
             adaptive_cold_ms = (time.perf_counter() - cold_start) * 1000
-            assert [x.chunk_id for x in adaptive_first] == [x.chunk_id for x in exact_first]
+            cold_start = time.perf_counter()
+            optimized_first, optimized_first_candidates = optimized.search(first_query, 10)
+            optimized_cold_ms = (time.perf_counter() - cold_start) * 1000
+            expected_ids = [x.chunk_id for x in exact_first]
+            assert [x.chunk_id for x in adaptive_first] == expected_ids
+            assert [x.chunk_id for x in optimized_first] == expected_ids
 
-            exact_samples, adaptive_samples, candidate_counts = [], [], []
+            exact_samples, adaptive_samples, optimized_samples, candidate_counts = [], [], [], []
+            baseline_candidate_queries, optimized_candidate_queries = [], []
+            baseline_hydration_queries, optimized_hydration_queries = [], []
             parity = 0
             for query_values in query_vectors:
                 query = tuple(float(v) for v in query_values)
                 expected = exact.search_vectors(query, space=space, limit=10)
                 actual, candidates = adaptive.search(query, 10)
-                assert [x.chunk_id for x in actual] == [x.chunk_id for x in expected]
+                optimized_actual, optimized_candidates = optimized.search(query, 10)
+                expected_ids = [x.chunk_id for x in expected]
+                assert [x.chunk_id for x in actual] == expected_ids
+                assert [x.chunk_id for x in optimized_actual] == expected_ids
                 assert all(abs(a.score - b.score) <= 1e-12 for a, b in zip(actual, expected))
+                assert all(abs(a.score - b.score) <= 1e-12 for a, b in zip(optimized_actual, expected))
                 parity += 1
                 candidate_counts.append(candidates)
+                baseline_candidate_queries.append(adaptive.last_candidate_fetch_queries)
+                optimized_candidate_queries.append(optimized.last_candidate_fetch_queries)
+                baseline_hydration_queries.append(adaptive.last_hydration_queries)
+                optimized_hydration_queries.append(optimized.last_hydration_queries)
                 for _ in range(repeats):
                     started = time.perf_counter()
                     exact.search_vectors(query, space=space, limit=10)
@@ -241,6 +299,9 @@ def run_case(count: int, dimensions: int, queries: int, repeats: int, seed: int)
                     started = time.perf_counter()
                     adaptive.search(query, 10)
                     adaptive_samples.append(time.perf_counter() - started)
+                    started = time.perf_counter()
+                    optimized.search(query, 10)
+                    optimized_samples.append(time.perf_counter() - started)
 
             # External writer commit must invalidate the experimental cache and preserve parity.
             extra = VectorRecord(
@@ -253,18 +314,27 @@ def run_case(count: int, dimensions: int, queries: int, repeats: int, seed: int)
             external_started = time.perf_counter()
             external_actual, external_candidates = adaptive.search(first_query, 10)
             external_rebuild_ms = (time.perf_counter() - external_started) * 1000
+            external_optimized_started = time.perf_counter()
+            external_optimized_actual, external_optimized_candidates = optimized.search(first_query, 10)
+            external_optimized_rebuild_ms = (time.perf_counter() - external_optimized_started) * 1000
             external_expected = exact.search_vectors(first_query, space=space, limit=10)
-            external_parity = [x.chunk_id for x in external_actual] == [x.chunk_id for x in external_expected]
+            external_expected_ids = [x.chunk_id for x in external_expected]
+            external_parity = [x.chunk_id for x in external_actual] == external_expected_ids
+            external_optimized_parity = [x.chunk_id for x in external_optimized_actual] == external_expected_ids
 
             cache = adaptive.cache
+            optimized_cache = optimized.cache
             exact_cache_bytes = exact._numpy_cache_bytes
             return {
                 "vectors": count, "dimensions": dimensions, "queries": queries, "k": 10,
                 "exact_numpy_cache_cold_query_ms": round(exact_cold_ms, 4),
                 "adaptive_sqlite_cold_query_ms": round(adaptive_cold_ms, 4),
+                "optimized_batched_vectorized_cold_query_ms": round(optimized_cold_ms, 4),
                 "exact_numpy_cache_warm": summary(exact_samples),
                 "adaptive_sqlite_end_to_end": summary(adaptive_samples),
-                "warm_speedup_p50": round(percentile(exact_samples, .50) / max(percentile(adaptive_samples, .50), 1e-9), 4),
+                "optimized_batched_vectorized_end_to_end": summary(optimized_samples),
+                "baseline_vs_optimized_speedup_p50": round(percentile(adaptive_samples, .50) / max(percentile(optimized_samples, .50), 1e-9), 4),
+                "exact_cache_vs_optimized_speedup_p50": round(percentile(exact_samples, .50) / max(percentile(optimized_samples, .50), 1e-9), 4),
                 "adaptive_candidate_count_p50": int(np.median(candidate_counts)),
                 "adaptive_candidate_count_max": max(candidate_counts),
                 "adaptive_candidate_fraction_p50": round(float(np.median(candidate_counts)) / count, 6),
@@ -273,15 +343,24 @@ def run_case(count: int, dimensions: int, queries: int, repeats: int, seed: int)
                 "exact_top_k_matches": parity,
                 "exact_top_k_total": queries,
                 "external_write_invalidation_parity": external_parity,
+                "optimized_external_write_invalidation_parity": external_optimized_parity,
                 "external_write_rebuild_ms": round(external_rebuild_ms, 4),
+                "optimized_external_write_rebuild_ms": round(external_optimized_rebuild_ms, 4),
                 "external_write_candidate_count": external_candidates,
+                "optimized_external_write_candidate_count": external_optimized_candidates,
+                "baseline_candidate_fetch_queries_p50": int(np.median(baseline_candidate_queries)),
+                "optimized_candidate_fetch_queries_p50": int(np.median(optimized_candidate_queries)),
+                "baseline_hydration_queries_p50": int(np.median(baseline_hydration_queries)),
+                "optimized_hydration_queries_p50": int(np.median(optimized_hydration_queries)),
+                "optimized_candidate_rows_reused_for_hydration": True,
                 "metadata_hydration_rows_per_query": 10,
                 "vector_json_refinement_rows_p50": int(np.median(candidate_counts)),
-                "all_queries_exact": parity == queries and external_parity,
+                "all_queries_exact": parity == queries and external_parity and external_optimized_parity,
             }
         finally:
             exact.close()
             adaptive_store.close()
+            optimized_store.close()
 
 
 def adversarial_sqlite(dimensions: int, seed: int) -> dict[str, object]:
@@ -289,6 +368,7 @@ def adversarial_sqlite(dimensions: int, seed: int) -> dict[str, object]:
     query = np.zeros(dimensions, dtype=np.float64)
     query[0] = 1.0
     values = 0.5 + np.arange(128, dtype=np.float64) * 1e-9
+    values[-2] = values[-1]  # top-ranked exact tie exercises chunk_id ascending
     matrix = np.zeros((128, dimensions), dtype=np.float64)
     matrix[:, 0] = values
     matrix[:, 1] = np.sqrt(1.0 - values * values)
@@ -300,20 +380,29 @@ def adversarial_sqlite(dimensions: int, seed: int) -> dict[str, object]:
                 writer.upsert_vectors(batch)
         exact = SQLiteVectorStore(database, numpy_cache_max_bytes=16 * 1024 * 1024)
         adaptive_store = SQLiteVectorStore(database)
-        adaptive = SQLiteAdaptiveSearch(adaptive_store, space)
+        adaptive = SQLiteAdaptiveSearch(adaptive_store, space, strategy="baseline")
+        optimized_store = SQLiteVectorStore(database)
+        optimized = SQLiteAdaptiveSearch(optimized_store, space, strategy="batched-vectorized")
         try:
             expected = exact.search_vectors(tuple(query), space=space, limit=10)
             actual, candidates = adaptive.search(tuple(query), 10)
-            assert [x.chunk_id for x in actual] == [x.chunk_id for x in expected]
+            optimized_actual, optimized_candidates = optimized.search(tuple(query), 10)
+            expected_ids = [x.chunk_id for x in expected]
+            assert [x.chunk_id for x in actual] == expected_ids
+            assert [x.chunk_id for x in optimized_actual] == expected_ids
             return {
                 "exact_top_k_match": True,
+                "optimized_exact_top_k_match": True,
                 "candidate_count": candidates,
+                "optimized_candidate_count": optimized_candidates,
                 "candidate_total": len(matrix),
+                "exact_duplicate_tie_order": expected_ids[:2] == ["near-00000126", "near-00000127"],
                 "all_near_ties_refined_as_needed": candidates >= 10,
             }
         finally:
             exact.close()
             adaptive_store.close()
+            optimized_store.close()
 
 
 def main():
@@ -339,7 +428,8 @@ def main():
             "Float32 error intervals are conditional on IEEE-754 round-to-nearest, normal-range operations, and the stated NumPy/BLAS gamma_n model.",
             "Benchmark-only implementation; production SQLiteVectorStore is unchanged.",
             "Cache array bytes exclude Python object overhead, SQLite page cache, and process RSS.",
-            "Cold timings include SQLite JSON decoding and cache construction; warm timings include SQLite snapshot checks, candidate vector JSON reads, exact float64 rescoring, and final metadata/text hydration.",
+            "Warm baseline timings include SQLite snapshot checks, candidate vector JSON reads, Python per-vector float64 scoring, and a second metadata/text hydration query; optimized timings include one batched candidate-row read, vectorized float64 scoring, and candidate-row reuse for hydration.",
+            "The optimized strategy remains benchmark-only; synthetic exactness and latency results do not establish production suitability.",
         ],
     }
     print(json.dumps(report, indent=2, sort_keys=True))
