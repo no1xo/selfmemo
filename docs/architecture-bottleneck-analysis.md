@@ -242,3 +242,51 @@ It verifies exact ordered top-k equality for every query and reports p50/p95/p99
 latency plus Python-traced peak allocation. The scan is not ANN: no candidates
 are skipped, and recall remains exact. The change does not reduce the O(N·D)
 vector decoding and cosine-computation cost.
+
+
+## Phase 1.37 — packed SQLite vectors and Vec1 exact-flat benchmark
+
+This phase extends the benchmark-only evaluation; it does not change the
+production SQLiteVectorStore schema, dependencies, or search semantics.
+
+The benchmark now compares:
+- Existing JSON-row SQLite exact search.
+- The existing cached NumPy exact path, including cache construction and
+  query-count break-even.
+- A SQLite table storing vectors as packed float32 BLOBs, followed by a
+  float64 NumPy cache build. This measures compact durable representation and
+  extraction cost separately from cached query latency.
+- SQLite's official Vec1 extension in exact flat mode with cosine distance,
+  including insert, rebuild, query latency, storage, and exact top-k parity.
+- HNSW ANN, with recall@k measured against the SQLite exact baseline.
+
+Vec1's official documentation describes a flat exact mode that packs vectors
+into large BLOBs and can be more than twice as fast as its row-oriented mode;
+this is a vendor-documented claim, not a result for this project. Vec1 also
+requires compiling a loadable extension from the SQLite source tree; it is not
+part of Python's standard sqlite3 distribution and is not bundled as a
+selfmemo runtime dependency. The CI benchmark builds the official extension
+from the SQLite repository and loads it only in the benchmark process.
+
+The Vec1 benchmark uses `index:"flat"` and `distance:"cos"`, so it measures
+exact cosine nearest-neighbor behavior rather than trained IVFADC/OPQ ANN.
+The optional extension path can also be supplied locally with
+`SELFMEMO_VEC1_EXTENSION` or `--vec1-extension`. When no path is supplied,
+the report marks Vec1 as unavailable; CI requires it to be available and to
+match all exact top-k results.
+
+Packed BLOB persistence is not yet a production migration proposal. A
+production implementation would need a versioned schema migration, dual-read
+or rebuild strategy, transactional upsert/delete consistency, and rollback
+behavior. A cached NumPy matrix would additionally need bounded memory,
+invalidation on every mutation, and safe snapshot semantics for concurrent
+readers and writers. No production path or default is changed until these
+costs and the workload-specific break-even are measured.
+
+References:
+- SQLite Vec1 overview and build instructions:
+  https://www.sqlite.org/vec1.html
+- SQLite Vec1 exact flat mode and configuration:
+  https://www.sqlite.org/vec1doc.html
+- SQLite Vec1 binary vector format and query interface:
+  https://www.sqlite.org/vec1ref.html
