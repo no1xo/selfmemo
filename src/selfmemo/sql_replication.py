@@ -209,6 +209,10 @@ class SQLReplicationEngine:
                 target = self.registry.require("sql", target_id)
                 if target.descriptor.role != "replica":
                     raise ValueError("outbox target is no longer registered as a replica")
+                active_bootstrap = getattr(self.primary, "active_replication_bootstrap_run", None)
+                if callable(active_bootstrap) and active_bootstrap(target_id) is not None:
+                    lease_skipped += len(items)
+                    continue
                 lease = coordinator.acquire(
                     self._lease_name(target_id), ttl_seconds=self.lease_ttl_seconds
                 )
@@ -278,6 +282,7 @@ class SQLReplicationEngine:
 
         primary_methods = (
             "create_replication_bootstrap_run", "get_replication_bootstrap_run",
+            "active_replication_bootstrap_run",
             "list_documents_page", "list_document_chunks_page",
             "stage_bootstrap_document_page", "stage_bootstrap_chunk_page",
             "list_bootstrap_documents_page", "list_bootstrap_chunks_page",
