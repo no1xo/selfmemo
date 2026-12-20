@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import statistics
 import time
 import tracemalloc
 
@@ -39,7 +38,7 @@ def full_sort_search(store: SQLiteVectorStore, query: tuple[float, ...], *,
         (space.provider, space.model, space.version, space.dimensions),
     ).fetchall()
     ranked = [
-        (_cosine_similarity(query, __import__("json").loads(row["vector_json"])), row["chunk_id"])
+        (_cosine_similarity(query, json.loads(row["vector_json"])), row["chunk_id"])
         for row in rows
     ]
     ranked.sort(key=lambda item: (-item[0], item[1]))
