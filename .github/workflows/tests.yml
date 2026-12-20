@@ -759,7 +759,9 @@ jobs:
           retention-days: 14
 
   fastembed-real-model:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
