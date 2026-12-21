@@ -369,6 +369,26 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertEqual(self.primary.outbox, [])
         self.assertIsNone(self.primary.get_document("invalid-target"))
 
+    def test_replica_target_identifiers_are_canonicalized_before_persisting(self):
+        queued = self.engine.upsert(
+            Document("canonical-target", "canonical identity"), [],
+            target_backend_ids=[" REPLICA "],
+        )
+        self.assertEqual([item[0] for item in queued], ["replica"])
+        report = self.engine.reconcile_pending()
+        self.assertEqual((report.replicated, report.failed), (1, 0))
+        self.assertEqual(self.replica.get_document("canonical-target").text, "canonical identity")
+        self.assertEqual(self.primary.outbox, [])
+
+    def test_replica_target_aliases_cannot_bypass_duplicate_detection(self):
+        with self.assertRaisesRegex(ValueError, "duplicate backend identities"):
+            self.engine.upsert(
+                Document("duplicate-target-alias", "must not mutate"), [],
+                target_backend_ids=["replica", " REPLICA "],
+            )
+        self.assertEqual(self.primary.outbox, [])
+        self.assertIsNone(self.primary.get_document("duplicate-target-alias"))
+
     def test_primary_cannot_be_selected_as_replica(self):
         with self.assertRaisesRegex(ValueError, "not a distinct SQL replica"):
             self.engine.upsert(Document("doc-3", "invalid"), [], target_backend_ids=["primary"])
