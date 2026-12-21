@@ -150,12 +150,12 @@ class ReviewedTrainingDatasetBuilderTests(unittest.TestCase):
             self.build(report=report)
 
     def test_report_assessment_must_match_immutable_ledger(self):
-        claim = self.assessment.asserted_claims[0]
         altered = replace(
             self.assessment,
-            supported_claims=(claim,),
-            unsupported_claims=(),
-            evidence_ids_by_claim={claim: ("spec-section-4",)},
+            corrections=(replace(
+                self.assessment.corrections[0],
+                correction="The service requires TLS.",
+            ),),
         )
         with self.assertRaisesRegex(ValueError, "differs from immutable review"):
             self.build(report=self.make_report(self.response, altered))
