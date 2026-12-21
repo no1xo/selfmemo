@@ -233,7 +233,7 @@ class FactualityQualityGateTests(unittest.TestCase):
         self.assertEqual(artifact.paired["win_rate_excluding_ties"], 1.0)
         self.assertEqual(artifact.paired["exact_mcnemar_p_value"], 1.0)
         self.assertEqual(artifact.review_provenance["coverage"], 1.0)
-        self.assertEqual(artifact.review_provenance["reviewed_response_count"], 2)
+        self.assertEqual(artifact.review_provenance["reviewed_response_count"], 3)
         self.assertEqual(artifact.to_dict()["schema"], "selfmemo.factuality-quality-gate")
 
     def test_gate_artifact_detects_tampering(self):
@@ -334,7 +334,7 @@ class FactualityQualityGateTests(unittest.TestCase):
         )
         self.assertFalse(artifact.passed)
         self.assertEqual(artifact.metrics["augmented"]["abstention_rate"], 0.5)
-        self.assertEqual(artifact.review_provenance["reviewed_response_count"], 3)
+        self.assertEqual(artifact.review_provenance["reviewed_response_count"], 2)
         self.assertIn(
             "maximum_abstention_rate",
             [item.name for item in artifact.checks if not item.passed],
