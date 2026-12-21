@@ -42,8 +42,12 @@ class AssessmentFeedbackRecorder:
     @staticmethod
     def _correct(case: FactualityCase, assessment: FactualityAssessment) -> bool:
         expected = set(case.expected_claims)
+        acceptable = set(case.acceptable_answers)
         supported = set(assessment.supported_claims)
-        return bool(expected) and expected.issubset(supported) and not (
+        has_truth_target = bool(expected or acceptable)
+        expected_covered = expected.issubset(supported)
+        acceptable_covered = not acceptable or bool(acceptable.intersection(supported))
+        return has_truth_target and expected_covered and acceptable_covered and not (
             assessment.unsupported_claims or assessment.unverifiable_claims
         )
 
@@ -72,7 +76,7 @@ class AssessmentFeedbackRecorder:
             raise ValueError("mode must be 'baseline' or 'augmented'")
         if predicted_confidence is not None and self.confidence_store is None:
             raise ValueError("a confidence store is required when predicted_confidence is supplied")
-        if predicted_confidence is not None and not case.expected_claims:
+        if predicted_confidence is not None and not (case.expected_claims or case.acceptable_answers):
             raise ValueError("expected claims are required to label confidence correctness")
 
         if assessment.unsupported_claims:

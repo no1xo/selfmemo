@@ -134,10 +134,11 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
             FactualityCase(
                 "signed-request-case",
                 "Does the service require signed requests?",
-                expected_claims=(SUPPORTED,),
+                acceptable_answers=(SUPPORTED, "The service must sign requests."),
                 known_unsupported_claims=(UNSUPPORTED,),
             ),
-        ), name="signed-request-fixture")
+        ), name="signed-request-fixture", source_uri="https://example.org/dataset.csv",
+            source_license="Apache-2.0", source_revision="a1b2c3d4", source_sha256="a" * 64)
         report = FactualityEvaluator().evaluate(
             dataset, provider, self.build_packet, LiteralPhraseAssessor()
         )
@@ -150,6 +151,8 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         self.assertEqual(len(provider.requests), 2)
         encoded = json.loads(report.to_json())
         self.assertEqual(encoded["dataset_name"], "signed-request-fixture")
+        self.assertEqual(encoded["dataset_provenance"]["source_uri"], "https://example.org/dataset.csv")
+        self.assertEqual(encoded["dataset_provenance"]["sha256"], "a" * 64)
 
     def test_evaluator_counts_abstention_when_no_claim_survives(self):
         provider = ContextAwareProvider()

@@ -114,6 +114,9 @@ class FactualityCase:
     expected_claims: tuple[str, ...] = ()
     known_unsupported_claims: tuple[str, ...] = ()
     known_unverifiable_claims: tuple[str, ...] = ()
+    acceptable_answers: tuple[str, ...] = ()
+    source_references: tuple[str, ...] = ()
+    category: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("id", "prompt"):
@@ -124,6 +127,7 @@ class FactualityCase:
             "expected_claims": self.expected_claims,
             "known_unsupported_claims": self.known_unsupported_claims,
             "known_unverifiable_claims": self.known_unverifiable_claims,
+            "acceptable_answers": self.acceptable_answers,
         }
         if any(isinstance(values, (str, bytes)) for values in raw_groups.values()):
             raise TypeError("claim labels must be sequences of strings, not strings")
@@ -131,6 +135,7 @@ class FactualityCase:
             "expected_claims": tuple(self.expected_claims),
             "known_unsupported_claims": tuple(self.known_unsupported_claims),
             "known_unverifiable_claims": tuple(self.known_unverifiable_claims),
+            "acceptable_answers": tuple(self.acceptable_answers),
         }
         for name, claims in groups.items():
             if any(not isinstance(item, str) or not item.strip() for item in claims):
@@ -138,15 +143,37 @@ class FactualityCase:
             if len(set(claims)) != len(claims):
                 raise ValueError(f"{name} must be unique")
             object.__setattr__(self, name, claims)
-        all_claims = [claim for claims in groups.values() for claim in claims]
-        if len(all_claims) != len(set(all_claims)):
+        labeled_claims = (
+            list(groups["expected_claims"])
+            + list(groups["known_unsupported_claims"])
+            + list(groups["known_unverifiable_claims"])
+        )
+        if len(labeled_claims) != len(set(labeled_claims)):
             raise ValueError("claim labels must be disjoint across categories")
+        if set(groups["acceptable_answers"]).intersection(
+            set(groups["known_unsupported_claims"]) | set(groups["known_unverifiable_claims"])
+        ):
+            raise ValueError("acceptable answers cannot be labeled unsupported or unverifiable")
+        if set(groups["acceptable_answers"]).intersection(groups["expected_claims"]):
+            raise ValueError("acceptable answers must be separate from required expected claims")
+        if isinstance(self.source_references, (str, bytes)):
+            raise TypeError("source_references must be a sequence of strings")
+        references = tuple(self.source_references)
+        if any(not isinstance(item, str) or not item.strip() for item in references):
+            raise ValueError("source_references must contain non-empty strings")
+        if self.category is not None and (not isinstance(self.category, str) or not self.category.strip()):
+            raise ValueError("category must be a non-empty string when supplied")
+        object.__setattr__(self, "source_references", references)
 
 
 @dataclass(frozen=True, slots=True)
 class FactualityDataset:
     cases: tuple[FactualityCase, ...]
     name: str = "factuality"
+    source_uri: str | None = None
+    source_license: str | None = None
+    source_revision: str | None = None
+    source_sha256: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -159,6 +186,16 @@ class FactualityDataset:
         ids = [item.id for item in cases]
         if len(ids) != len(set(ids)):
             raise ValueError("case IDs must be unique")
+        for name in ("source_uri", "source_license", "source_revision"):
+            value = getattr(self, name)
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError(f"{name} must be a non-empty string when supplied")
+        if self.source_sha256 is not None:
+            digest = self.source_sha256
+            if not isinstance(digest, str) or len(digest) != 64 or any(
+                char not in "0123456789abcdefABCDEF" for char in digest
+            ):
+                raise ValueError("source_sha256 must be a 64-character hexadecimal digest")
         object.__setattr__(self, "cases", cases)
 
 
@@ -242,7 +279,7 @@ class LiteralPhraseAssessor:
             raise TypeError("response_text must be a string")
         normalized = self._normalize(response_text)
         labels = (
-            (case.expected_claims, "supported"),
+            (tuple(dict.fromkeys(case.expected_claims + case.acceptable_answers)), "supported"),
             (case.known_unsupported_claims, "unsupported"),
             (case.known_unverifiable_claims, "unverifiable"),
         )
@@ -301,10 +338,20 @@ class FactualityEvaluationReport:
     baseline: FactualityMetrics
     augmented: FactualityMetrics
     cases: tuple[FactualityCaseResult, ...]
+    dataset_source_uri: str | None = None
+    dataset_source_license: str | None = None
+    dataset_source_revision: str | None = None
+    dataset_source_sha256: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
             "dataset_name": self.dataset_name,
+            "dataset_provenance": {
+                "source_uri": self.dataset_source_uri,
+                "license": self.dataset_source_license,
+                "revision": self.dataset_source_revision,
+                "sha256": self.dataset_source_sha256,
+            },
             "baseline": asdict(self.baseline),
             "augmented": asdict(self.augmented),
             "cases": [asdict(item) for item in self.cases],
@@ -343,9 +390,13 @@ class FactualityEvaluator:
         supported = sum(len(item.supported_claims) for item in assessments)
         unsupported = sum(len(item.unsupported_claims) for item in assessments)
         unverifiable = sum(len(item.unverifiable_claims) for item in assessments)
-        expected = sum(len(case.expected_claims) for case in dataset.cases)
+        expected = sum(
+            len(case.expected_claims) + (1 if case.acceptable_answers else 0)
+            for case in dataset.cases
+        )
         expected_hits = sum(
             len(set(case.expected_claims).intersection(assessment.supported_claims))
+            + int(bool(set(case.acceptable_answers).intersection(assessment.supported_claims)))
             for case, assessment in zip(dataset.cases, assessments)
         )
         return FactualityMetrics(
@@ -436,4 +487,8 @@ class FactualityEvaluator:
             baseline=self._metrics(dataset, baseline_assessments, 0),
             augmented=self._metrics(dataset, augmented_assessments, abstentions),
             cases=tuple(results),
+            dataset_source_uri=dataset.source_uri,
+            dataset_source_license=dataset.source_license,
+            dataset_source_revision=dataset.source_revision,
+            dataset_source_sha256=dataset.source_sha256,
         )
