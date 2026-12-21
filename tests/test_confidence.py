@@ -120,6 +120,34 @@ class ConfidenceCalibrationTests(unittest.TestCase):
         self.assertEqual(decision.reason, "sufficient_evidence_and_calibration")
         knowledge.close()
 
+    def test_claim_decision_rejects_tampered_evidence(self):
+        knowledge = SQLiteKnowledgeStore()
+        knowledge.add_evidence(EvidenceSource.from_content(
+            source_uri="https://example.org/source", source_type="specification",
+            content="The service requires signed requests.", evidence_id="tampered-ev",
+        ))
+        claim = KnowledgeClaim(
+            id="tampered-claim", statement="The service requires signed requests.",
+            proposition_key="service requires signed requests", polarity=True,
+            evidence_ids=("tampered-ev",),
+        )
+        knowledge.add_claim(claim)
+        knowledge.assess_claim(
+            claim.id, status="verified", assessed_by="reviewer",
+            rationale="Synthetic test fixture assessment.",
+        )
+        knowledge._connection.execute(
+            "UPDATE evidence_sources SET excerpt=? WHERE id=?",
+            ("Altered evidence text.", "tampered-ev"),
+        )
+
+        decision = AbstentionPolicy(self.calibrator).decide_claim(
+            knowledge, claim.id, 0.95
+        )
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reason, "evidence_not_verified")
+        knowledge.close()
+
     def test_confidence_observations_are_immutable(self):
         self.record("immutable", 0.8, True)
         with self.assertRaises(sqlite3.IntegrityError):
