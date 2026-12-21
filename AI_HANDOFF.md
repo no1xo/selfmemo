@@ -167,7 +167,9 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - Add `ModelRuntimeManifest` to hash the exact local model file and llama.cpp server binary, record immutable model/runtime revisions, hardware facts, and server options without storing absolute paths or secrets.
 - Bind `runtime_manifest_sha256` into `FactualityEvaluationPlan`, `ReproducibleFactualityRun`, and `FactualityGateArtifact`; reject plan/run runtime mismatches.
 - Add standard-library-only tests for file tampering, manifest integrity, secret-field rejection, pinned revisions, and gate binding.
-- Branch: `phase-2.18-runtime-manifest-binding`; PR #100 is open; GitHub-hosted PR CI pending. Use the PR's current head SHA as authoritative on resume.
+- Harden deserialization so `from_dict()` revalidates HTTP(S) source URIs and rejects embedded credentials even when an attacker recomputes the manifest digest; reject POSIX home-relative (`~/`) paths and their backslash form in metadata values.
+- Regression tests cover credentialed imported URIs with a recomputed digest and home-relative paths.
+- Branch: `phase-2.18-runtime-manifest-binding`; PR #100 is open; the latest hardening commits are `1d1b325f5bde8dc775c3cf41ad4f5e1fa79d5cc6` and `5021a0b0c5d16f4afdbbd464c6e1afac646c2969`. GitHub-hosted PR CI for the latest head is queued/pending; use the PR's current head SHA and newest run as authoritative on resume.
 
 ### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
