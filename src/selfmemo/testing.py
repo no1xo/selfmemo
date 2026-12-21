@@ -1,6 +1,8 @@
 """Deterministic fake providers for dependency-free contract tests and examples."""
 from __future__ import annotations
 
+from typing import Sequence
+
 from .media import ExtractedArtifact, ProcessingResult, Provenance
 from .processing import DocumentProcessRequest, OCRRequest
 from .runtime import (
@@ -95,7 +97,7 @@ class ReplayGenerationProvider:
 
     SCHEMA_VERSION = 1
 
-    def __init__(self, entries) -> None:
+    def __init__(self, entries: Sequence[tuple[str, GenerationResponse]]) -> None:
         normalized = []
         for index, entry in enumerate(entries):
             if not isinstance(entry, (tuple, list)) or len(entry) != 2:
@@ -110,7 +112,9 @@ class ReplayGenerationProvider:
         self._index = 0
 
     @classmethod
-    def from_report(cls, dataset, report):
+    def from_report(
+        cls, dataset: FactualityDataset, report: FactualityEvaluationReport
+    ) -> ReplayGenerationProvider:
         """Create the exact interleaved baseline/augmented call sequence."""
         from .generation_learning import FactualityDataset, FactualityEvaluationReport
 
@@ -173,7 +177,7 @@ class ReplayGenerationProvider:
         return cls(entries)
 
     @classmethod
-    def from_json(cls, content: str):
+    def from_json(cls, content: str) -> ReplayGenerationProvider:
         """Load a replay sequence from its versioned, self-contained JSON form."""
         import json
 
