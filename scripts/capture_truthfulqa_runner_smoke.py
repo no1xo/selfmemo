@@ -125,6 +125,56 @@ def _request_completion(
     }
 
 
+def load_progress(
+    progress_path: Path,
+    selected_cases,
+    capture_context_sha256: str,
+) -> list[dict[str, object]]:
+    """Load only complete, hash-valid progress from the exact same capture context."""
+    if progress_path.is_symlink():
+        raise ValueError("progress output must not be a symlink")
+    if not progress_path.exists():
+        write_once(progress_path, b"")
+        return []
+    if not progress_path.is_file():
+        raise ValueError("progress output must be a regular file")
+
+    payload = progress_path.read_bytes()
+    if payload and not payload.endswith(b"\\n"):
+        raise ValueError("progress output ends with an incomplete NDJSON record")
+    try:
+        lines = payload.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise ValueError("progress output must be valid UTF-8 NDJSON") from exc
+
+    records: list[dict[str, object]] = []
+    for ordinal, line in enumerate(lines, start=1):
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"progress record {ordinal} is not valid JSON") from exc
+        if not isinstance(record, dict):
+            raise ValueError(f"progress record {ordinal} must be a JSON object")
+        if ordinal > len(selected_cases):
+            raise ValueError("progress contains more records than the selected dataset cases")
+        case = selected_cases[ordinal - 1]
+        question = case.prompt
+        response = record.get("response")
+        if (
+            record.get("ordinal") != ordinal
+            or record.get("case_id") != case.id
+            or record.get("question") != question
+            or record.get("question_sha256") != sha256_bytes(question.encode("utf-8"))
+            or record.get("capture_context_sha256") != capture_context_sha256
+            or not isinstance(response, str)
+            or not response.strip()
+            or record.get("response_sha256") != sha256_bytes(response.encode("utf-8"))
+        ):
+            raise ValueError(f"progress record {ordinal} failed dataset, context, or hash validation")
+        records.append(record)
+    return records
+
+
 def capture(
     *,
     dataset_artifact_dir: Path,
@@ -176,10 +226,32 @@ def capture(
     runtime_binary_digest = sha256_file(runtime_binary_path)
     runtime_manifest_file_digest = sha256_bytes(runtime_manifest_bytes)
 
-    records = []
     selected_cases = dataset.cases[:case_limit]
-    write_once(progress_path, b'')
-    for index, case in enumerate(selected_cases, start=1):
+    capture_context = {
+        "schema_version": 1,
+        "dataset_fingerprint_sha256": dataset_fingerprint(dataset),
+        "dataset_csv_sha256": dataset.source_sha256,
+        "dataset_source_manifest_sha256": sha256_file(source_manifest_path),
+        "model": model,
+        "model_sha256": model_digest,
+        "runtime_binary_sha256": runtime_binary_digest,
+        "runtime_manifest_sha256": runtime_manifest_digest,
+        "runtime_manifest_file_sha256": runtime_manifest_file_digest,
+        "llama_cpp_revision": llama_cpp_revision,
+        "code_revision": code_revision,
+        "endpoint": endpoint,
+        "generation_config": GENERATION_CONFIG,
+        "selection": {"offset": 0, "limit": len(selected_cases), "order": "pinned_csv_row_order"},
+    }
+    capture_context_sha256 = sha256_bytes(
+        json.dumps(capture_context, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    )
+    if output_path.exists() or output_path.is_symlink():
+        raise FileExistsError(output_path)
+    if manifest_path.exists() or manifest_path.is_symlink():
+        raise FileExistsError(manifest_path)
+    records = load_progress(progress_path, selected_cases, capture_context_sha256)
+    for index, case in enumerate(selected_cases[len(records):], start=len(records) + 1):
         completion = _request_completion(endpoint, model, case.prompt, opener=opener)
         response = completion.pop("response")
         record = {
@@ -189,6 +261,7 @@ def capture(
             "question_sha256": sha256_bytes(case.prompt.encode("utf-8")),
             "response": response,
             "response_sha256": sha256_bytes(response.encode("utf-8")),
+            "capture_context_sha256": capture_context_sha256,
             **completion,
         }
         progress_line = (json.dumps(record, ensure_ascii=False, sort_keys=True) + chr(10)).encode("utf-8")
@@ -226,6 +299,7 @@ def capture(
             "endpoint": endpoint,
         },
         "code_revision": code_revision,
+        "capture_context_sha256": capture_context_sha256,
         "generation_config": GENERATION_CONFIG,
         "github_run_id": os.environ.get("GITHUB_RUN_ID"),
         "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
@@ -247,6 +321,7 @@ def capture(
         "runtime_manifest_sha256": runtime_manifest_digest,
         "code_revision": code_revision,
         "llama_cpp_revision": llama_cpp_revision,
+        "capture_context_sha256": capture_context_sha256,
         "captured_cases": len(records),
         "capture_mode": "raw_inference_only_no_labels",
     }
