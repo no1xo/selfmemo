@@ -7,7 +7,7 @@ from .context import ContextAssembler, ContextCandidate, ContextFormatter, Conte
 from .embedding import EmbeddingBackend, EmbeddingProviderAdapter
 from .fastembed import FastEmbedBackend
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
-from .learning import LearningEngine, LearningExperience, LearningFeedback, LearnedRule, SQLiteLearningStore
+from .learning import LearningEngine, LearningExperience, LearningFeedback, LearnedRule, LearningRuleEvent, SQLiteLearningStore
 from .learning_context import ExcludedKnowledge, LearningContextAssembler, LearningContextPacket
 from .generation_learning import (ClaimCorrection, EvidenceBoundFactualityAssessor, FactualityAssessment, FactualityAssessor, FactualityCase, FactualityDataset, FactualityEvaluationReport, FactualityEvaluator, FactualityMetrics, LearningAugmentedGenerator, LearningGenerationResult, LiteralPhraseAssessor)
 from .learning_feedback import AssessmentFeedbackRecorder, AssessmentFeedbackResult
@@ -57,7 +57,7 @@ __all__ = [
     "FederatedSQLSearchReport", "EvaluationDataset", "EvaluationMetrics", "EvaluationQuery", "EvaluationReport",
     "ExtractedArtifact", "FakeDocumentProcessor", "FakeGenerationProvider", "FakeMultimodalProvider",
     "FakeOCRProvider", "GenerationConfig", "GenerationError", "GenerationProvider", "GenerationRequest",
-    "GenerationResponse", "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule",
+    "GenerationResponse", "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule", "LearningRuleEvent",
     "SQLiteLearningStore", "ExcludedKnowledge", "LearningContextAssembler", "LearningContextPacket",
     "ClaimCorrection", "EvidenceBoundFactualityAssessor", "FactualityAssessment", "FactualityAssessor", "FactualityCase", "FactualityDataset",
     "FactualityEvaluationReport", "FactualityEvaluator", "FactualityMetrics",
