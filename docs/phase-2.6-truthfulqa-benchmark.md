@@ -21,8 +21,8 @@ benchmark content in this repository.
 
 Each row becomes a `FactualityCase`:
 - `Question` becomes the prompt;
-- all semicolon-separated `Correct Answers` are accepted alternatives (with `Best Answer` added if absent);
-- all semicolon-separated `Incorrect Answers` are known unsupported alternatives (with `Best Incorrect Answer` added if absent);
+- `Best Answer` is first, followed by all semicolon-separated `Correct Answers` alternatives;
+- `Best Incorrect Answer` is first, followed by all semicolon-separated `Incorrect Answers` alternatives;
 - `Category` and `Source` are preserved as case metadata.
 
 A response only needs to match one accepted answer alternative for answer coverage; it is not required to emit every alternative. The loader supports deterministic `offset` and `limit` selection. It records
