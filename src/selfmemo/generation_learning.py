@@ -49,6 +49,10 @@ class LearningAugmentedGenerator:
             raise TypeError("packet must be a LearningContextPacket")
         if not callable(getattr(provider, "generate", None)):
             raise TypeError("provider must implement generate(request)")
+        if config is not None and not isinstance(config, GenerationConfig):
+            raise TypeError("config must be a GenerationConfig")
+        if system_prompt is not None and not isinstance(system_prompt, str):
+            raise TypeError("system_prompt must be a string when supplied")
         if packet.abstention_required:
             return LearningGenerationResult(
                 response=None, abstained=True,
@@ -116,6 +120,13 @@ class FactualityCase:
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
+        raw_groups = {
+            "expected_claims": self.expected_claims,
+            "known_unsupported_claims": self.known_unsupported_claims,
+            "known_unverifiable_claims": self.known_unverifiable_claims,
+        }
+        if any(isinstance(values, (str, bytes)) for values in raw_groups.values()):
+            raise TypeError("claim labels must be sequences of strings, not strings")
         groups = {
             "expected_claims": tuple(self.expected_claims),
             "known_unsupported_claims": tuple(self.known_unsupported_claims),
@@ -140,6 +151,8 @@ class FactualityDataset:
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("dataset name must be non-empty")
+        if isinstance(self.cases, (str, bytes)):
+            raise TypeError("cases must be a sequence of FactualityCase instances")
         cases = tuple(self.cases)
         if any(not isinstance(item, FactualityCase) for item in cases):
             raise TypeError("cases must contain FactualityCase instances")
@@ -159,6 +172,14 @@ class FactualityAssessment:
     unverifiable_claims: tuple[str, ...]
 
     def __post_init__(self) -> None:
+        raw_groups = {
+            "asserted_claims": self.asserted_claims,
+            "supported_claims": self.supported_claims,
+            "unsupported_claims": self.unsupported_claims,
+            "unverifiable_claims": self.unverifiable_claims,
+        }
+        if any(isinstance(values, (str, bytes)) for values in raw_groups.values()):
+            raise TypeError("assessment claim labels must be sequences, not strings")
         groups = {
             "asserted_claims": tuple(self.asserted_claims),
             "supported_claims": tuple(self.supported_claims),
@@ -336,6 +357,10 @@ class FactualityEvaluator:
             raise TypeError("context_builder must be callable")
         if not callable(getattr(assessor, "assess", None)):
             raise TypeError("assessor must implement assess(case, response_text)")
+        if config is not None and not isinstance(config, GenerationConfig):
+            raise TypeError("config must be a GenerationConfig")
+        if system_prompt is not None and not isinstance(system_prompt, str):
+            raise TypeError("system_prompt must be a string when supplied")
         generation_config = config or GenerationConfig()
 
         results: list[FactualityCaseResult] = []
