@@ -542,6 +542,11 @@ class SQLAdapterTests(unittest.TestCase):
         )
         self.store.stage_replication_bootstrap_chunks_fenced(
             group, 5, run_id, [chunk])
+        # Staging must not remove a live chunk owned by another document.
+        self.assertEqual(
+            self.store.list_document_chunks(),
+            [Chunk("target-chunk", "target-conflict", "stale chunk", 0)],
+        )
         self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
             group, 5, run_id, document.id))
         self.assertEqual(self.store.get_document(document.id), document)
@@ -578,8 +583,14 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(self.store.begin_replication_bootstrap_document_fenced(
             group, 5, run_id, revised.id, "upsert",
             {"document": {"id": revised.id, "text": revised.text, "metadata": revised.metadata}}))
+        # An interrupted journal upsert must leave the published document and
+        # its old chunks readable until the replacement is finalized.
+        self.assertEqual(self.store.get_document(revised.id), document)
+        self.assertEqual(self.store.list_document_chunks(), [chunk])
         self.store.stage_replication_bootstrap_chunks_fenced(
             group, 5, run_id, [revised_chunk])
+        self.assertEqual(self.store.get_document(revised.id), document)
+        self.assertEqual(self.store.list_document_chunks(), [chunk])
         self.assertTrue(self.store.finalize_replication_bootstrap_document_fenced(
             group, 5, run_id, revised.id))
         self.assertEqual(self.store.get_document(revised.id), revised)

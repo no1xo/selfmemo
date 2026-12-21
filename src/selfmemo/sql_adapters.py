@@ -1865,12 +1865,6 @@ class DBAPIStorageProvider:
         with self._transaction() as connection:
             self._accept_bootstrap_fence(connection, replication_group, fencing_token)
             for chunk in page:
-                # A target may contain a stale chunk ID attached to another
-                # document. Primary chunk IDs are globally unique; remove the
-                # conflicting target row before the staged document is finalized.
-                self._execute(connection,
-                    "DELETE FROM selfmemo_chunks WHERE id=%s AND document_id<>%s",
-                    (chunk.id, chunk.document_id))
                 if self.dialect == "postgresql":
                     sql = ("INSERT INTO selfmemo_replication_bootstrap_target_chunks "
                            "(run_id, chunk_id, document_id, text, ordinal, metadata_json) "
@@ -1965,8 +1959,6 @@ class DBAPIStorageProvider:
                 raise ValueError("bootstrap upsert payload document ID does not match")
             document = Document(raw_document["id"], raw_document["text"],
                                 raw_document.get("metadata", {}))
-            self._execute(connection,
-                "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
             if self.dialect == "postgresql":
                 sql = ("INSERT INTO selfmemo_replication_bootstrap_target_documents "
                        "(run_id, document_id, text, metadata_json) VALUES (%s, %s, %s, %s) "
@@ -1997,6 +1989,14 @@ class DBAPIStorageProvider:
             document = Document(document_id, rows[0]["text"], json.loads(rows[0]["metadata_json"]))
             self._execute(connection, self._upsert_document_sql(), (
                 document.id, document.text, json.dumps(document.metadata, ensure_ascii=False)))
+            # Resolve globally unique chunk-ID conflicts only inside the same
+            # transaction that publishes this document. Staging must not mutate
+            # the live replica before the replacement is ready to commit.
+            self._execute(connection,
+                "DELETE FROM selfmemo_chunks WHERE id IN ("
+                "SELECT chunk_id FROM selfmemo_replication_bootstrap_target_chunks "
+                "WHERE run_id=%s AND document_id=%s) AND document_id<>%s",
+                (run_id.strip(), document_id, document_id))
             self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
             self._execute(connection,
                 "INSERT INTO selfmemo_chunks(id, document_id, text, ordinal, metadata_json) "
