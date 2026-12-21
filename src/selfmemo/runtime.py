@@ -3,9 +3,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
-from typing import Any, Mapping, Protocol
+from typing import Any, Mapping, Protocol, Sequence
 
 from .media import ExtractedArtifact, MediaReference
+
+
+def _is_finite_number(value: int | float) -> bool:
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,14 +25,23 @@ class GenerationConfig:
     extra: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if isinstance(self.temperature, bool) or not math.isfinite(self.temperature) or self.temperature < 0:
-            raise ValueError("temperature must be finite and non-negative")
-        if isinstance(self.top_p, bool) or not math.isfinite(self.top_p) or not 0 < self.top_p <= 1:
+        for name, value in (("temperature", self.temperature), ("top_p", self.top_p)):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(f"{name} must be numeric")
+            if not _is_finite_number(value):
+                raise ValueError(f"{name} must be finite")
+        if self.temperature < 0:
+            raise ValueError("temperature must be non-negative")
+        if not 0 < self.top_p <= 1:
             raise ValueError("top_p must be in (0, 1]")
         if isinstance(self.max_tokens, bool) or not isinstance(self.max_tokens, int) or self.max_tokens <= 0:
             raise ValueError("max_tokens must be a positive integer")
+        if isinstance(self.stop, (str, bytes)) or not isinstance(self.stop, Sequence):
+            raise TypeError("stop must be a sequence of strings")
         if any(not isinstance(item, str) or not item for item in self.stop):
             raise ValueError("stop entries must be non-empty strings")
+        if not isinstance(self.extra, Mapping):
+            raise TypeError("extra must be a mapping")
         if self.seed is not None and (isinstance(self.seed, bool) or not isinstance(self.seed, int)):
             raise ValueError("seed must be an integer when supplied")
         object.__setattr__(self, "stop", tuple(self.stop))
@@ -45,8 +61,14 @@ class GenerationRequest:
             raise ValueError("prompt must be a non-empty string")
         if self.system_prompt is not None and not isinstance(self.system_prompt, str):
             raise ValueError("system_prompt must be a string when supplied")
+        if not isinstance(self.config, GenerationConfig):
+            raise TypeError("config must be a GenerationConfig")
+        if isinstance(self.context, (str, bytes)) or not isinstance(self.context, Sequence):
+            raise TypeError("context must be a sequence of strings")
         if any(not isinstance(item, str) for item in self.context):
             raise ValueError("context entries must be strings")
+        if not isinstance(self.metadata, Mapping):
+            raise TypeError("metadata must be a mapping")
         object.__setattr__(self, "context", tuple(self.context))
         object.__setattr__(self, "metadata", dict(self.metadata))
 

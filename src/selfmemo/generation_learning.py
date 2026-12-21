@@ -52,6 +52,8 @@ class LearningAugmentedGenerator:
             raise TypeError("provider must implement generate(request)")
         if config is not None and not isinstance(config, GenerationConfig):
             raise TypeError("config must be a GenerationConfig")
+        if metadata is not None and not isinstance(metadata, Mapping):
+            raise TypeError("metadata must be a mapping")
         if system_prompt is not None and not isinstance(system_prompt, str):
             raise TypeError("system_prompt must be a string when supplied")
         if packet.abstention_required:
