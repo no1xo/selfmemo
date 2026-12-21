@@ -249,7 +249,13 @@ Record task/phase, owner, branch and head SHA, PR/merge state, changed paths, te
 
 - **GitHub-hosted runners only.** The self-hosted runner must remain disabled and must never be reactivated or relied upon.
 - GitHub Actions in this repository are the CI source of truth.
-- Routine PR CI must be focused and bounded. Long benchmarks, stress tests, large data downloads, and hardware-sensitive tests belong in final validation or explicitly requested manual workflows.
+- **Risk-based test selection:** run focused, fast unit/regression tests for every code change. Select additional checks by the changed code, contracts, and risk—not by a fixed test-count target.
+- Run the full Python 3.10–3.13 matrix when Python-version compatibility, interpreter-specific behavior, or broad compatibility risk is affected; otherwise do not repeat it solely by habit.
+- Run wheel build/install plus SQLite persistence smoke when packaging, build metadata, installation, dependencies, or persistence behavior is affected; otherwise defer it.
+- Run only the relevant integration tests when an adapter, provider, backend, or integration boundary changes. Run license/security audits when dependencies, bundled runtimes, or security policy change.
+- Run the full CI matrix for releases, critical architectural changes, or when broad regression verification is justified by the change.
+- Required PR checks remain mandatory: never skip, suppress, or misrepresent required checks, and merge only after they pass on the exact PR head SHA.
+- Long benchmarks, stress tests, large data downloads, and hardware-sensitive validation remain final-validation activities unless explicitly authorized.
 - Do not use paid external services or trigger paid cloud/model workloads without explicit authorization.
 - Use a dedicated branch per coherent phase. Never push directly to main for ordinary development.
 - Keep commits focused and descriptive. Do not rewrite shared history or force-push unless explicitly required and safely coordinated.
@@ -277,16 +283,14 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 Verified against GitHub on 2026-12-21:
 - Repository: `no1xo/selfmemo`; default branch: `main`.
-- Main HEAD: `0a9f7b97e35dddf22b1639206e815559e4cecdc5`.
-- Latest completed implementation: Phase 2.28, PR #123.
-- Phase 2.28 merge commit is the current main HEAD. Main CI Run #50822858773 completed successfully; all required unit/integration/license-audit jobs passed. Long benchmark jobs were skipped by design.
-- Phase 2.25–2.27 are merged in PRs #120–#122. Their implementation details are recorded in the corresponding phase documents and Git history.
-- Open PRs observed: #38 (long-benchmark CI deferral) and draft #12 (Phase 1.32 SQL replication benchmark). Neither is the active Phase 2.29+ task. Check for overlap before touching either; do not merge or close them merely as cleanup.
-- Final validation runbook: `docs/final-validation-runbook.md`.
-- Final empirical factuality validation remains pending the local model/runtime sidecar, preserved evaluation artifacts, authenticated independent human reviewers, and predeclared criteria/sample size.
-- No full factuality benchmark or independent human review has been completed; no hallucination-reduction claim is supported.
+- Main HEAD: `8ee703d87252991ccf9772cf4d39cffe2a948703` (PR #134 merge commit).
+- PR #134 (provider-generation vertical-slice test) is merged. Its exact tested head `3edb92c3905158e8ce911e57d914b9010d21e0a3` passed the configured unit, package-install, SQL/vector integration, FastEmbed, and license checks in PR CI Run #50835694147; long benchmark jobs were skipped by design.
+- Post-merge main CI Run #50836064519 is still running at this checkpoint. Do not treat main as verified or merge dependent work until all required jobs pass on this merge commit.
+- PR #133 (isolated wheel installation and SQLite persistence smoke) is merged; its post-merge main CI Run #50835466939 completed successfully.
+- The local factuality runner provides operator-driven capture/replay and review import. It does not authenticate reviewers, download models, train/promote adapters, or establish factuality improvement. Real local model execution and independent human review remain final-validation prerequisites.
+- v1 priority remains a stable, usable end-to-end path: clean package installation, durable learning across restart, provider-neutral generation integration, and evidence/contradiction/abstention safeguards.
+- No empirical hallucination-reduction claim is supported. Do not fabricate model runs or human reviews; preserve the current safety and evidence boundaries.
 
-The live GitHub state supersedes this snapshot. Refresh it whenever a PR merges or the default branch advances.
 ## 12. Session-independent, scheduled autonomous agent operation
 
 ### Operating objective
@@ -386,12 +390,13 @@ Do not busy-poll pending CI. Record the run and yield/resume when the result is 
 
 ## 14. Current checkpoint (2026-12-21)
 
-- Main HEAD: `289059d361d5147b08bd63b360e4cd66b9cbc761`.
-- PR #132 (local factuality capture/replay runner) is merged. Its exact tested head `25047636bc4f20dd6c62470c97aa60d4752682d7` passed required Python 3.10–3.13 unit tests and configured live integration/license checks in CI Run #50833928657. Extended benchmark jobs were skipped as intended.
-- Post-merge main CI Run #50834363608 completed successfully on the merge commit. Required unit, live integration, FastEmbed/LanceDB, SQLite NumPy, and SQL license-audit checks passed; long benchmark jobs were skipped.
-- The local runner provides operator-driven two-stage capture/replay and review import. It does not authenticate reviewers, download models, train/promote adapters, or establish factuality improvement. Real local model execution and independent human review remain final-validation prerequisites.
-- Active PR #133: [isolated wheel installation and persistence smoke test](https://github.com/no1xo/selfmemo/pull/133), branch `test/wheel-install-smoke`. It adds a GitHub-hosted job to build the distributable wheel, install it in an isolated virtual environment, run outside the source checkout, and verify SQLite learning/correction retrieval after reopening. Latest PR head at checkpoint: `fe6e70c7ad59999732485436e6c317f6aedb8f08`. Its CI is in progress; do not merge until all required checks pass for the exact current head.
-- v1 priority remains a stable, usable end-to-end path: clean package installation, durable learning across restart, provider-neutral generation integration, and evidence/contradiction/abstention safeguards. Avoid unrelated architecture work and defer adapter activation unless it demonstrably blocks that path.
-- No empirical hallucination-reduction claim is supported. Do not fabricate model runs or human reviews; preserve the current safety and evidence boundaries.
+- Main HEAD: `8ee703d87252991ccf9772cf4d39cffe2a948703` (PR #134 merge commit).
+- PR #134, `test: cover persistent learning through provider generation`, is merged: https://github.com/no1xo/selfmemo/pull/134. Exact tested head: `3edb92c3905158e8ce911e57d914b9010d21e0a3`.
+- PR CI Run #50835694147 completed successfully: Python 3.10–3.13 unit tests, isolated wheel installation/SQLite persistence smoke, configured SQL/vector integrations, real FastEmbed CPU integration, and license audits passed. Long benchmark jobs were skipped intentionally.
+- Post-merge main CI Run #50836064519 was running when this checkpoint was written. Refresh its jobs and confirm all required checks pass before merging dependent work.
+- PR #133 wheel-install/persistence smoke is merged; post-merge main CI Run #50835466939 passed.
+- Latest end-to-end software coverage now includes SQLite learning/correction persistence across reopen, context assembly, `LearningAugmentedGenerator`, llama.cpp provider protocol integration, and fail-closed factual-query abstention before provider invocation. This uses a loopback protocol fixture; it is not real local model inference and does not establish factuality improvement.
+- Next action: verify post-merge CI Run #50836064519 on the exact main SHA. Then select the next v1-critical gap from the existing implementation without repeating a full repository audit. Prioritize a demonstrable missing link in the usable end-to-end path; defer real model execution, authenticated independent human review, and large-scale factuality/stress validation to the final-validation prerequisites.
+- Test policy: targeted fast unit/regression tests for every code change; Python 3.10–3.13 matrix, wheel+SQLite smoke, integrations, and license/security audits only when the changed surface/risk warrants them; full matrix for releases, critical architecture changes, or justified broad regression. Never bypass required PR checks. Long benchmarks/stress tests remain final-validation work. GitHub-hosted runners only; self-hosted remains disabled.
 
-**Resume rule:** refresh live main, PR #133 head, and CI state before further changes. Merge only the exact tested head after required checks pass; verify post-merge main CI, then continue with the next v1-critical gap.
+**Resume rule:** refresh live main, current PR/task heads, and CI. Merge only the exact tested PR head after all required checks pass; verify post-merge main CI before dependent integration.
