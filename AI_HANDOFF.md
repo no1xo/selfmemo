@@ -124,6 +124,19 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 
 ## 5. Development roadmap and acceleration priorities
 
+### v1-first delivery mode (active)
+
+The immediate delivery objective is a usable, installable first version—not an endless sequence of architecture phases. Prefer completing and integrating existing capabilities over adding new abstractions.
+
+- **Freeze scope:** implement only what is required to deliver the two goals in Section 1 as one coherent, usable product. Do not add adjacent product features, optional integrations, or new architectural layers without clear evidence that v1 cannot work without them.
+- **Build vertical slices:** prioritize end-to-end user-visible flows through the existing public API: persist learning/corrections, retrieve and assemble relevant context across sessions/providers, apply evidence/contradiction/confidence/abstention controls, and expose a reproducible evaluation path. Reuse current modules and contracts.
+- **No repeated archaeology:** once a task's relevant contracts and callers are understood, record the findings in its PR/checkpoint and proceed. Reopen prior decisions only when code, tests, a failing check, or a concrete incompatibility provides new evidence. Do not re-read the whole handoff, repository history, or unrelated phases for each task.
+- **Minimum sufficient design:** routine implementation needs no design document or new phase essay. Write design records only for material changes to public APIs, persistence schemas, security boundaries, or cross-subsystem architecture.
+- **Fast feedback:** run the smallest relevant tests first; use required GitHub-hosted PR CI as the integration gate. Avoid duplicating full CI locally. Fix failures at their source; do not broaden scope while fixing them.
+- **Finish before polish:** prioritize a working install/build path, a documented minimal quickstart, stable core API, persistence/restart behavior, provider-neutral integration, and a bounded factuality evaluation path. Defer nonessential adapters, optimization, broad refactors, and UI/packaging polish until the core v1 path works.
+- **Definition of v1-ready:** a clean environment can install the project using documented free/open-source dependencies; a minimal example can persist and retrieve learning across a restart; an integration can consume the context without binding the core to one provider; unsupported or contradictory claims are handled conservatively; and the evaluation path produces reproducible artifacts with honest limitations. Do not claim empirical hallucination reduction until the independent human factuality gate passes.
+- **No fake shortcuts:** do not remove tests that protect trust boundaries, weaken factuality invariants, skip required CI, or substitute synthetic/model-generated labels for independent truth signals to make v1 appear finished.
+
 ### Completed foundation
 
 Phases 2.0–2.14 established provider-neutral persistent learning, evidence/claim provenance, contradiction handling, confidence calibration, abstention, reviewed-assessment workflows, reproducible evaluation, and learned-rule lifecycle governance.
@@ -143,12 +156,16 @@ Phase 2.28 is the latest completed implementation phase. Do not restart Phase 2.
 
 ### Highest-value next work
 
-Select the next task by dependency readiness and measurable contribution—not by creating another phase of documentation or abstractions.
+Execute in this order, keeping each task bounded and shipping a usable vertical slice as early as possible:
 
-1. **Close the remaining executable-path gap.** Inspect the current training, evaluation, replay, and generation APIs; identify the shortest path to run one real local baseline/augmented evaluation using an operator-supplied model/runtime manifest. Automate repeatable capture/replay and artifact assembly only where existing APIs do not already cover it.
-2. **Complete adapter lifecycle safeguards.** The earlier design notes explicitly defer artifact promotion/rollback. If implementation is still absent, add a minimal, auditable lifecycle that binds exact adapter, base-model, runtime, holdout, paired-review, and passed-gate digests. Keep activation explicit and reversible; never auto-promote. Do not treat reviewer ID/role metadata as authenticated identity.
-3. **Remove workflow friction.** Consolidate duplicated status/checkpoint instructions, keep routine tests bounded, and ensure the next task is always recorded with one owner, one branch, and clear dependencies.
-4. **Run final empirical validation when prerequisites exist.** Use the runbook; do not substitute GitHub-runner artifacts for the actual local model/runtime. Human factuality labels must come from authenticated independent reviewers. Do not claim improvement before the predeclared gate passes.
+1. **Audit only the v1 critical path once.** Inspect existing public APIs, install/build configuration, examples, tests, and generation integration just enough to identify missing links. Record the gap list in the active task; do not repeat this audit unless implementation evidence changes it.
+2. **Close the minimal end-to-end path.** Ensure persistent learning survives restart, retrieval/context assembly can be consumed by a provider-neutral integration, and evidence/contradiction/abstention safeguards are applied at the appropriate boundary. Extend existing code; avoid parallel abstractions.
+3. **Make the first-run experience usable.** Add or fix only the minimal quickstart/example, configuration defaults, and failure messages needed for a clean installation and first successful run.
+4. **Expose one reproducible factuality evaluation path.** Reuse Phases 2.15–2.28 artifacts. Automate only the missing execution glue; do not create another orchestration layer if the current bundle and runner already suffice.
+5. **Complete adapter lifecycle only if it blocks the v1 path.** The earlier design notes defer artifact promotion/rollback. If needed for v1, implement minimal auditable, explicit, reversible activation bound to exact adapter/base-model/runtime/holdout/review/gate digests. Never auto-promote or treat reviewer metadata as authenticated identity. Otherwise defer it.
+6. **Final empirical validation.** Use the runbook when local model/runtime and authenticated independent reviewers are available. Do not substitute GitHub-runner artifacts for the actual local model/runtime or claim improvement before the predeclared gate passes.
+
+A feature is not v1-critical merely because it is technically interesting or already has a design note. Prefer finishing and releasing the smallest coherent product over opening another phase.
 
 ### External prerequisites for final factuality validation
 
@@ -161,7 +178,7 @@ These prerequisites do not block ordinary code work that can be completed withou
 
 ## 6. Delivery workflow
 
-Use one accountable owner and one coherent PR per task. Keep integration serial, but do not force all discovery or independent implementation to be serial.
+Use one accountable owner and one coherent PR per task. Optimize for a short path to v1: no recurring full-repository audits, no routine design-doc overhead, no speculative refactors, and no repeated status summaries. Keep integration serial, but do not force independent discovery or disjoint implementation to be serial.
 
 ### A. Select
 - Choose the highest-priority dependency-ready task that advances one of the two goals.
