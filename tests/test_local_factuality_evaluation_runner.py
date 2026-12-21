@@ -158,6 +158,7 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             path.write_text(json.dumps(payload), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "token_budget"):
                 runner.load_config(path)
+
     def test_path_resolution_preserves_symlinks_for_downstream_rejection(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
