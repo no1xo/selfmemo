@@ -358,6 +358,17 @@ class SQLReplicationTests(unittest.TestCase):
         status = self.engine.status()[0]
         self.assertEqual((status.pending_count, status.failed_count, status.max_attempts), (1, 1, 1))
 
+    def test_replica_target_identifiers_are_validated_before_registry_lookup(self):
+        for targets in ([None], [""], ["   "], [[]], [1]):
+            with self.subTest(targets=targets):
+                with self.assertRaisesRegex(ValueError, "target_backend_ids must contain non-empty strings"):
+                    self.engine.upsert(
+                        Document("invalid-target", "must not mutate"), [],
+                        target_backend_ids=targets,
+                    )
+        self.assertEqual(self.primary.outbox, [])
+        self.assertIsNone(self.primary.get_document("invalid-target"))
+
     def test_primary_cannot_be_selected_as_replica(self):
         with self.assertRaisesRegex(ValueError, "not a distinct SQL replica"):
             self.engine.upsert(Document("doc-3", "invalid"), [], target_backend_ids=["primary"])
