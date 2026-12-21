@@ -384,6 +384,32 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             with SQLiteReviewedAssessmentStore(review_db) as persisted:
                 self.assertEqual(persisted.records(), [])
 
+            # A predictable output collision must be detected before the
+            # validated preview is committed to the persistent review ledger.
+            augmented_reviews.write_text(
+                submission(augmented_queue, augmented_response), encoding="utf-8"
+            )
+            (output / "scored_report.json").write_text(
+                "pre-existing artifact", encoding="utf-8"
+            )
+            with (
+                patch.object(runner, "_verify_code_revision"),
+                patch.object(runner, "_load_dataset", return_value=dataset),
+                patch.object(runner, "_load_runtime", return_value=runtime),
+                patch.object(runner, "_load_plan", return_value=plan),
+                patch.object(
+                    runner, "_verify_capture",
+                    return_value={"evaluation_plan_sha256": plan.plan_sha256},
+                ),
+                self.assertRaisesRegex(
+                    FileExistsError, "refusing to persist reviews"
+                ),
+            ):
+                runner._score(config, baseline_reviews, augmented_reviews)
+
+            with SQLiteReviewedAssessmentStore(review_db) as persisted:
+                self.assertEqual(persisted.records(), [])
+
 
 
 if __name__ == "__main__":
