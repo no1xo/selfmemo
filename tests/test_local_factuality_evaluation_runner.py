@@ -70,6 +70,22 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             Path(str(database) + "-wal").write_bytes(b"uncheckpointed-commit")
             after = runner._sqlite_store_digest(database)
             self.assertNotEqual(before, after)
+
+    def test_capture_store_snapshot_rejects_changes_during_inference(self):
+        initial = {
+            "learning_db": "a" * 64,
+            "knowledge_db": "b" * 64,
+            "confidence_db": "c" * 64,
+            "review_db": "d" * 64,
+        }
+        runner._assert_store_snapshot_unchanged(initial, dict(initial))
+
+        changed = dict(initial, knowledge_db="e" * 64)
+        with self.assertRaisesRegex(
+            ValueError, "changed during capture.*knowledge_db"
+        ):
+            runner._assert_store_snapshot_unchanged(initial, changed)
+
     def test_evaluation_plan_round_trip_binds_dataset_runtime_and_settings(self):
         dataset = FactualityDataset(
             (FactualityCase("case-1", "Is this statement true?"),),
