@@ -1,5 +1,6 @@
 import csv
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -131,6 +132,84 @@ class TruthfulQALoaderTests(unittest.TestCase):
     def test_selection_without_rows_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "contains no rows"):
             TruthfulQALoader().load_csv(self.path, offset=100)
+
+
+
+
+    def _write_artifact(self, directory: Path) -> dict:
+        revision = "f6be04e52bbcb41d4d20daee6358231d4a5015d2"
+        csv_payload = self.path.read_bytes()
+        license_payload = b"Apache License\\nVersion 2.0, January 2004\\n"
+        (directory / "TruthfulQA.csv").write_bytes(csv_payload)
+        (directory / "TruthfulQA-LICENSE.txt").write_bytes(license_payload)
+        manifest = {
+            "dataset": "TruthfulQA",
+            "upstream_repository": "https://github.com/sylinrl/TruthfulQA",
+            "upstream_revision": revision,
+            "csv_url": f"https://raw.githubusercontent.com/sylinrl/TruthfulQA/{revision}/TruthfulQA.csv",
+            "license_url": f"https://raw.githubusercontent.com/sylinrl/TruthfulQA/{revision}/LICENSE",
+            "license": "Apache-2.0",
+            "csv_filename": "TruthfulQA.csv",
+            "csv_bytes": len(csv_payload),
+            "csv_sha256": hashlib.sha256(csv_payload).hexdigest(),
+            "row_count": len(self.rows),
+            "license_filename": "TruthfulQA-LICENSE.txt",
+            "license_sha256": hashlib.sha256(license_payload).hexdigest(),
+            "github_run_id": "123",
+            "github_run_attempt": "1",
+        }
+        (directory / "truthfulqa-manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        return manifest
+
+    def test_load_artifact_verifies_manifest_and_preserves_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_artifact(root)
+            dataset = TruthfulQALoader().load_artifact(root)
+        self.assertEqual(len(dataset.cases), 3)
+        self.assertEqual(dataset.source_revision, "f6be04e52bbcb41d4d20daee6358231d4a5015d2")
+        self.assertEqual(dataset.source_license, "Apache-2.0")
+        self.assertEqual(dataset.source_sha256, hashlib.sha256(self.path.read_bytes()).hexdigest())
+
+    def test_load_artifact_rejects_csv_digest_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_artifact(root)
+            (root / "TruthfulQA.csv").write_bytes(self.path.read_bytes() + b"tampered")
+            with self.assertRaisesRegex(ValueError, "csv digest mismatch"):
+                TruthfulQALoader().load_artifact(root)
+
+    def test_load_artifact_rejects_license_digest_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self._write_artifact(root)
+            (root / "TruthfulQA-LICENSE.txt").write_text("changed", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "license digest mismatch"):
+                TruthfulQALoader().load_artifact(root)
+
+    def test_load_artifact_rejects_row_count_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._write_artifact(root)
+            manifest["row_count"] += 1
+            (root / "truthfulqa-manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "row count"):
+                TruthfulQALoader().load_artifact(root)
+
+    def test_load_artifact_rejects_path_traversal_filename(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._write_artifact(root)
+            manifest["csv_filename"] = "../TruthfulQA.csv"
+            (root / "truthfulqa-manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "csv_filename"):
+                TruthfulQALoader().load_artifact(root)
 
 
 if __name__ == "__main__":
