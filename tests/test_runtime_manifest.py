@@ -114,6 +114,45 @@ class ModelRuntimeManifestTests(unittest.TestCase):
                     hardware={"api-key": "must-not-be-recorded"},
                 )
 
+    def test_manifest_rejects_credentialed_or_local_source_uris(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            runtime = Path(directory) / "llama-server"
+            model.write_bytes(b"model")
+            runtime.write_bytes(b"runtime")
+            for uri in ("file:///tmp/model.gguf", "https://user:password@example.invalid/model"):
+                with self.subTest(uri=uri):
+                    with self.assertRaisesRegex(ValueError, "HTTP\\(S\\) URL"):
+                        ModelRuntimeManifest.create_from_files(
+                            model, runtime,
+                            model_source_uri=uri,
+                            model_source_revision="a" * 40,
+                            model_license="fixture-license",
+                            runtime_name="llama.cpp",
+                            runtime_version="1.2.0",
+                            runtime_revision="b" * 40,
+                        )
+
+    def test_manifest_rejects_additional_secret_key_variants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            runtime = Path(directory) / "llama-server"
+            model.write_bytes(b"model")
+            runtime.write_bytes(b"runtime")
+            for options in ({"client_secret": "x"}, {"private-key": "x"}, {"credential_file": "x"}):
+                with self.subTest(options=options):
+                    with self.assertRaisesRegex(ValueError, "secret-bearing"):
+                        ModelRuntimeManifest.create_from_files(
+                            model, runtime,
+                            model_source_uri="https://models.example.invalid/model",
+                            model_source_revision="a" * 40,
+                            model_license="fixture-license",
+                            runtime_name="llama.cpp",
+                            runtime_version="1.2.0",
+                            runtime_revision="b" * 40,
+                            server_options=options,
+                        )
+
     def test_rejects_unpinned_model_and_runtime_revisions(self):
         with tempfile.TemporaryDirectory() as directory:
             model = Path(directory) / "model.gguf"
