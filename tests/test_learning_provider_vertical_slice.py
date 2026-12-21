@@ -174,8 +174,8 @@ class LearningProviderVerticalSliceTests(unittest.TestCase):
                 knowledge_store.assess_claim(
                     "signed-request-claim",
                     status="verified",
-                    assessed_by="independent-reviewer",
-                    rationale="Checked against the authoritative specification.",
+                    assessed_by="synthetic-test-reviewer",
+                    rationale="Synthetic fixture label for persistence and context-flow testing.",
                 )
 
             with SQLiteConfidenceStore(confidence_db) as confidence_store:
@@ -184,8 +184,8 @@ class LearningProviderVerticalSliceTests(unittest.TestCase):
                         id=f"independent-outcome-{index}",
                         confidence=0.95,
                         correct=True,
-                        assessed_by="independent-reviewer",
-                        rationale="Compared with an authoritative reference.",
+                        assessed_by="synthetic-test-fixture",
+                        rationale="Synthetic calibration fixture; not a real-world truth label.",
                         scope="global",
                     ))
 
