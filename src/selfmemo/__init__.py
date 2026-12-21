@@ -15,6 +15,7 @@ from .reviewed_assessment import ReviewedAssessmentRecord, ReviewedFactualityAss
 from .review_workflow import ReviewQueueSummary, ReviewedAssessmentWorkflow
 from .training_data import ReviewedPreferencePair, ReviewedSFTExample, ReviewedTrainingDataset, ReviewedTrainingDatasetBuilder
 from .training_adapter import AdapterTrainingResult, LoRATrainingConfig, train_lora_adapter
+from .training_artifact_manifest import TrainingArtifactManifest
 from .reproducible_evaluation import ReproducibleFactualityRun, dataset_fingerprint
 from .runtime_manifest import ModelRuntimeManifest, capture_host_metadata
 from .factuality_gate import FactualityEvaluationPlan, FactualityGateArtifact, FactualityGateCheck, FactualityGateCriteria, FactualityQualityGate
@@ -48,7 +49,7 @@ from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimod
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
-    "AbstentionDecision", "AbstentionPolicy", "AdapterTrainingResult", "LoRATrainingConfig", "train_lora_adapter", "ArtifactSegment", "BackendHealth", "BackendQueryFailure",
+    "AbstentionDecision", "AbstentionPolicy", "TrainingArtifactManifest", "AdapterTrainingResult", "LoRATrainingConfig", "train_lora_adapter", "ArtifactSegment", "BackendHealth", "BackendQueryFailure",
     "CalibrationEstimate", "CalibrationMetrics", "ConfidenceCalibrator", "ConfidenceObservation",
     "SQLiteConfidenceStore", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore",
     "MilvusVectorStore", "WeaviateVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore",
