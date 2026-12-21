@@ -596,9 +596,11 @@ This section supersedes the prior current-state snapshot. Earlier sections remai
 ## Local test console — extended feature coverage
 
 - The owner-authorized test-console scope was extended without changing Selfmemo core contracts or the owner-controlled factuality gates.
-- The console now exposes the actual provider/backend registries, local SQLite vector CRUD/search, optional cached-only FastEmbed configuration for semantic/hybrid RAG, retrieval evaluation for document and memory retrieval, SQL primary/replica replication with fenced reconciliation and consistency audit, model/runtime manifest creation and verification, and deterministic multimodal fixture pipeline execution.
+- The console now exposes the actual provider/backend registries, local SQLite vector CRUD/search, optional cached-only FastEmbed configuration for semantic/hybrid RAG, retrieval evaluation for document and memory retrieval, local backend/provider registry discovery, model/runtime manifest creation and verification, and deterministic multimodal fixture pipeline execution.
 - Semantic embedding configuration enforces FastEmbed `local_files_only=True`; no model downloads are started. Raw vector CRUD uses caller-supplied vectors and is not presented as semantic model output.
 - Multimodal fixtures validate pipeline routing, partial failures, and provenance but do not decode media or substitute for production OCR/document processors.
 - Retrieval evaluation reports only retrieval metrics from caller-supplied relevance IDs. Factuality capture/review/replay and PEFT/QLoRA training remain CLI/operator workflows. Reviewer authentication and Stages 4/5 remain owner-controlled.
 - Destructive UI operations now require browser confirmation. HTTP Host/Origin checks require loopback and matching same-origin host/port. IPv4 and IPv6 loopback binding are supported.
 - Next validation: targeted console tests plus the existing GitHub-hosted CI matrix on the exact PR head. No benchmark/stress work is added to this phase.
+
+- SQL replication is intentionally not exposed in the local console. The built-in SQLiteStore lacks the durable replication journal, fencing, and lease methods required by SQLReplicationEngine. Do not register it as a replication primary or invent a SQLite replica; validate SQL replication only with a conforming DBAPIStorageProvider and explicit PostgreSQL/MySQL/MariaDB test infrastructure.

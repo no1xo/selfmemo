@@ -204,14 +204,18 @@ class WebConsoleTests(unittest.TestCase):
 
 
 
-    def test_backend_registry_and_sql_replication_are_operational(self) -> None:
+    def test_local_backend_registry_exposes_only_configured_adapters(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state = ConsoleState(Path(directory))
             try:
                 registrations = state.dispatch("backend.list", {})
                 self.assertEqual(
                     {item.role for item in registrations if item.kind == "sql"},
-                    {"primary", "replica"},
+                    {"primary"},
+                )
+                self.assertEqual(
+                    {item.kind for item in registrations},
+                    {"sql", "vector"},
                 )
                 self.assertEqual(
                     state.dispatch("backend.resolve", {
@@ -219,16 +223,8 @@ class WebConsoleTests(unittest.TestCase):
                     }).backend_id,
                     "sqlite-primary",
                 )
-                result = state.dispatch("replication.upsert", {
-                    "id": "replication-test-doc",
-                    "text": "A durable primary outbox replicates documents to a fenced SQLite replica.",
-                })
-                self.assertEqual(result["document_id"], "replication-test-doc")
-                report = state.dispatch("replication.reconcile", {"limit": 20})
-                self.assertEqual(report.replicated, 1)
-                self.assertEqual(report.failed, 0)
-                audit = state.dispatch("replication.audit", {})
-                self.assertTrue(audit.consistent)
+                with self.assertRaisesRegex(KeyError, "unsupported console operation"):
+                    state.dispatch("replication.status", {})
             finally:
                 state.close()
 

@@ -37,8 +37,6 @@ from .sqlite_store import SQLiteStore
 from .vector_store import SQLiteVectorStore
 from .backends import BackendDescriptor, BackendRegistry
 from .providers import ProviderCapability, ProviderDescriptor, ProviderRegistry
-from .sql_replication import SQLReplicationEngine
-from .chunking import chunk_document
 from .evaluation import EvaluationDataset, EvaluationQuery, RetrievalEvaluator
 from .media import (
     ExtractedArtifact, MediaReference, ProcessingResult, Provenance,
@@ -146,12 +144,15 @@ _FEATURES = [
         "id": "backends",
         "label": "Backend registry and SQL replication",
         "status": "available",
-        "operations": [
-            "backend.list", "backend.resolve", "replication.upsert",
-            "replication.delete", "replication.reconcile",
-            "replication.status", "replication.audit",
-        ],
-        "note": "Exercises local SQLite primary/replica and vector backends. Remote SQL adapters still require explicit optional dependencies and caller-managed connection configuration.",
+        "operations": ["backend.list", "backend.resolve"],
+        "note": "Exposes the configured local SQLite document and vector stores. Remote SQL adapters require explicit DBAPI connection configuration and optional drivers.",
+    },
+    {
+        "id": "sql_replication",
+        "label": "SQL replication",
+        "status": "adapter_required",
+        "operations": [],
+        "note": "SQLReplicationEngine requires a DBAPIStorageProvider with durable replication journal, fencing, and lease contracts. The built-in SQLiteStore does not implement that contract, so this console does not simulate SQL replication.",
     },
     {
         "id": "runtime",
@@ -264,7 +265,6 @@ class ConsoleState:
         self.calibrator = ConfidenceCalibrator(self.confidence_store)
         self.abstention = AbstentionPolicy(self.calibrator)
         self.document_store = SQLiteStore(self.data_dir / "documents.sqlite3")
-        self.replica_store = SQLiteStore(self.data_dir / "replica.sqlite3")
         self.vector_store = SQLiteVectorStore(self.data_dir / "vectors.sqlite3")
         self.backends = BackendRegistry()
         self.backends.register(
@@ -272,15 +272,8 @@ class ConsoleState:
             self.document_store,
         )
         self.backends.register(
-            BackendDescriptor("sqlite-replica", "sql", "sqlite", "local", role="replica"),
-            self.replica_store,
-        )
-        self.backends.register(
             BackendDescriptor("sqlite-vectors", "vector", "sqlite", "local", role="independent"),
             self.vector_store,
-        )
-        self.replication = SQLReplicationEngine(
-            self.backends, primary_backend_id="sqlite-primary"
         )
         self.providers = ProviderRegistry()
         self.document_fixture = _FixtureDocumentProcessor()
@@ -312,7 +305,6 @@ class ConsoleState:
                 "knowledge": "SQLite",
                 "confidence": "SQLite",
                 "documents": "SQLite",
-                "replica": "SQLite",
                 "vectors": "SQLite",
             },
             "backends": [item.descriptor for item in self.backends.list()],
@@ -513,31 +505,6 @@ class ConsoleState:
                     "fail": a.get("fail_ocr", False),
                 },
             ))
-
-        if op == "replication.upsert":
-            document = Document(
-                id=a.get("id") or str(uuid4()), text=_required(a, "text"),
-                metadata=a.get("metadata") or {},
-            )
-            chunks = chunk_document(
-                document, chunk_size=a.get("chunk_size", 800),
-                overlap=a.get("overlap", 120),
-            )
-            result = self.replication.upsert(document, chunks)
-            return {"document_id": document.id, "chunk_count": len(chunks), "outbox": result}
-        if op == "replication.delete":
-            return {"outbox": self.replication.delete(_required(a, "document_id"))}
-        if op == "replication.reconcile":
-            return self.replication.reconcile_pending(
-                limit=a.get("limit", 100), batch_size=a.get("batch_size", 1),
-                parallel_targets=False,
-            )
-        if op == "replication.status":
-            return self.replication.status()
-        if op == "replication.audit":
-            return self.replication.audit_replica_consistency(
-                repair=a.get("repair", False)
-            )
 
         if op == "runtime_manifest.create":
             manifest = ModelRuntimeManifest.create_from_files(
@@ -765,8 +732,7 @@ class ConsoleState:
                 closer()
         for store in (
             self.learning_store, self.memory_store, self.knowledge,
-            self.confidence_store, self.document_store, self.replica_store,
-            self.vector_store,
+            self.confidence_store, self.document_store, self.vector_store,
         ):
             store.close()
 
@@ -843,11 +809,6 @@ const examples={
 "evaluation.retrieval":{name:"lexical-smoke",mode:"lexical",k:3,queries:[{id:"q1",query:"SQLite lexical retrieval",relevant_ids:["doc-1"]}]},
 "evaluation.memory":{name:"memory-smoke",k:3,queries:[{id:"q1",query:"SQLite persistence",relevant_ids:["memory-1"]}]},
 "media.pipeline_fixture":{uri:"fixture://local/sample.pdf",media_type:"application/pdf",document_processing:true,ocr:true,document_text:"Fixture document text",ocr_text:"Fixture OCR text",languages:["en"],page_numbers:[1]},
-"replication.upsert":{id:"replicated-doc-1",text:"Replicated SQLite document content",chunk_size:800,overlap:120},
-"replication.delete":{document_id:"replicated-doc-1"},
-"replication.reconcile":{limit:100,batch_size:1},
-"replication.status":{},
-"replication.audit":{repair:false},
 "runtime_manifest.create":{model_path:"/path/to/model.gguf",runtime_binary_path:"/path/to/llama-server",model_source_uri:"https://example.invalid/model",model_source_revision:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",model_license:"Apache-2.0",runtime_name:"llama.cpp",runtime_version:"1.0",runtime_revision:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 "runtime_manifest.verify":{manifest:{}},
 "generation.llama_cpp":{base_url:"http://127.0.0.1:8080",model:"local-model",prompt:"Explain the difference between evidence integrity and truth.",temperature:0.2,max_tokens:256},
@@ -859,7 +820,7 @@ function loadExample(){const op=$("operation").value;$("args").value=JSON.string
 async function request(path,body){const r=await fetch(path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw d;return d}
 async function refresh(){try{const d=await request("/api/status");$("connection").textContent="API connected";$("status").textContent=JSON.stringify(d,null,2)}catch(e){$("connection").textContent="API unavailable";$("status").textContent=JSON.stringify(e,null,2)}}
 $("operation").onchange=loadExample;$("refresh").onclick=refresh;
-$("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","replication.delete","learning.retract_rule","learning.resolve_rule_conflict"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true)||(op==="replication.audit"&&args.repair===true);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false}};
+$("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","learning.retract_rule","learning.resolve_rule_conflict"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false}};
 (async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
 </script></body></html>"""
 
