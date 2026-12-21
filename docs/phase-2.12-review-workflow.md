@@ -15,7 +15,7 @@ and return structured decisions without exposing benchmark gold labels.
 
 `export_queue(dataset, responses)` emits deterministic JSON containing the
 dataset provenance and one task per case. Each task contains the prompt,
-exact response, response hash, source references, and category. It deliberately
+exact response, response hash, source references, category, and a canonical task hash binding all review context. It deliberately
 omits expected claims, acceptable answers, and known unsupported/unverifiable
 labels to reduce review leakage.
 
@@ -37,9 +37,9 @@ treated as ground truth.
 ## Safety boundaries
 
 - The workflow does not certify reviewer expertise, independence, or authority.
-  The caller owns reviewer registry governance.
+  The caller owns reviewer registry governance and must authenticate the actual submitter out-of-band; the allowlist validates asserted identity metadata, not cryptographic identity.
 - Reviewers receive no gold claim labels through the exported queue.
-- A review is accepted only for a case and exact response hash in the queue.
+- A review is accepted only for a case, exact response hash, and intact task-context hash in the queue.
 - Malformed, unauthorized, duplicate, or mismatched reviews are rejected
   before ledger import. The ledger performs final schema/conflict validation
   atomically.
