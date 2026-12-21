@@ -1,0 +1,141 @@
+import json
+import unittest
+
+from selfmemo import (
+    FactualityAssessment,
+    FactualityCase,
+    FactualityDataset,
+    ReviewedAssessmentWorkflow,
+    SQLiteReviewedAssessmentStore,
+)
+
+
+class ReviewedAssessmentWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.store = SQLiteReviewedAssessmentStore()
+        self.workflow = ReviewedAssessmentWorkflow(
+            self.store,
+            reviewer_roles={
+                "reviewer-1": "independent_reviewer",
+                "reviewer-2": "domain_expert",
+            },
+        )
+        self.case = FactualityCase(
+            "case-1",
+            "Does the service require signed requests?",
+            expected_claims=("The service requires signed requests.",),
+            known_unsupported_claims=("The service accepts unsigned requests.",),
+            source_references=("spec://security",),
+            category="security",
+        )
+        self.response = "The service requires signed requests."
+        self.dataset = FactualityDataset(
+            (self.case,),
+            name="security-fixture",
+            source_revision="rev-1",
+            source_sha256="a" * 64,
+        )
+        self.queue = self.workflow.export_queue(
+            self.dataset, {"case-1": self.response}
+        )
+        self.assessment = {
+            "asserted_claims": [self.response],
+            "supported_claims": [self.response],
+            "unsupported_claims": [],
+            "unverifiable_claims": [],
+            "corrections": [],
+            "evidence_ids_by_claim": {self.response: ["evidence-1"]},
+        }
+
+    def tearDown(self):
+        self.store.close()
+
+    def submission(self, *, reviewer="reviewer-1", role="independent_reviewer",
+                   case_id="case-1", digest=None, rationale="Checked against the source."):
+        task = json.loads(self.queue)["tasks"][0]
+        return json.dumps({
+            "schema_version": 1,
+            "reviews": [{
+                "case_id": case_id,
+                "response_sha256": digest or task["response_sha256"],
+                "assessed_by": reviewer,
+                "assessor_role": role,
+                "rationale": rationale,
+                "created_at": "2026-12-21T00:00:00+00:00",
+                "assessment": self.assessment,
+            }],
+        })
+
+    def test_queue_is_deterministic_and_does_not_leak_gold_labels(self):
+        second = self.workflow.export_queue(self.dataset, {"case-1": self.response})
+        self.assertEqual(self.queue, second)
+        self.assertNotIn("expected_claims", self.queue)
+        self.assertNotIn("known_unsupported_claims", self.queue)
+        self.assertNotIn("The service accepts unsigned requests.", self.queue)
+        task = json.loads(self.queue)["tasks"][0]
+        self.assertEqual(task["response"], self.response)
+        self.assertEqual(len(task["response_sha256"]), 64)
+
+    def test_import_validates_role_and_persists_role_provenance(self):
+        imported = self.workflow.import_reviews(
+            self.queue, self.submission(), required_role="independent_reviewer"
+        )
+        self.assertEqual(imported, 1)
+        record = self.store.records()[0]
+        self.assertEqual(record.assessed_by, "reviewer-1")
+        self.assertEqual(record.assessor_role, "independent_reviewer")
+        self.assertTrue(self.workflow.coverage(self.queue).complete)
+
+    def test_unregistered_or_mismatched_reviewer_role_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "identity/role"):
+            self.workflow.import_reviews(
+                self.queue, self.submission(role="domain_expert")
+            )
+        with self.assertRaisesRegex(ValueError, "identity/role"):
+            self.workflow.import_reviews(
+                self.queue, self.submission(reviewer="unknown", role="independent_reviewer")
+            )
+        self.assertEqual(self.store.records(), [])
+
+    def test_review_must_match_an_exported_case_and_exact_response_hash(self):
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.workflow.import_reviews(
+                self.queue, self.submission(digest="0" * 64)
+            )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.workflow.import_reviews(
+                self.queue, self.submission(case_id="not-in-queue")
+            )
+        self.assertEqual(self.store.records(), [])
+
+    def test_partial_submission_is_explicit_in_coverage(self):
+        summary = self.workflow.coverage(self.queue)
+        self.assertEqual(summary.total_cases, 1)
+        self.assertEqual(summary.reviewed_cases, 0)
+        self.assertEqual(summary.pending_cases, 1)
+        self.assertFalse(summary.complete)
+        self.workflow.import_reviews(self.queue, self.submission())
+        summary = self.workflow.coverage(self.queue)
+        self.assertEqual(summary.reviewed_cases, 1)
+        self.assertEqual(summary.pending_cases, 0)
+        self.assertTrue(summary.complete)
+
+    def test_invalid_later_review_does_not_import_earlier_valid_review(self):
+        first = json.loads(self.submission())["reviews"][0]
+        second = dict(first, case_id="unknown-case")
+        submission = json.dumps({"schema_version": 1, "reviews": [first, second]})
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.workflow.import_reviews(self.queue, submission)
+        self.assertEqual(self.store.records(), [])
+
+    def test_review_schema_and_queue_hash_tampering_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            self.workflow.coverage(self.queue.replace(self.response, "Tampered response"))
+        with self.assertRaisesRegex(ValueError, "unsupported"):
+            self.workflow.import_reviews(
+                self.queue, json.dumps({"schema_version": 2, "reviews": []})
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
