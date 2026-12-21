@@ -280,7 +280,7 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated after completion of the implementation roadmap and creation of the final validation runbook.
+Snapshot updated after the final validation runbook was merged.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
@@ -288,12 +288,13 @@ Snapshot updated after completion of the implementation roadmap and creation of 
 - Phase 2.13: merged via PR #92; merge commit `fa9d014c552b2b44c4bdb12e19138778ab6aa367`; PR CI Run #1050 and post-merge main CI Run #1051 passed.
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
 - Phase 2.15: merged via PR #94; merge commit `6daabc2c2457c5e240bb9cadc7db0d5d679e51fe`; PR CI Run #1059 and post-merge main CI Run #1060 passed.
-- Current work: final validation runbook.
-- Branch: `uclf/final-validation-runbook`
-- Added `docs/final-validation-runbook.md` covering dataset/license pinning, local model/runtime provenance, predeclared plan, exact output capture/replay, blind review, immutable ledger import, review-backed gate, calibration, and final stress/benchmark checklist.
-- Final empirical validation is blocked on external prerequisites: operator-provided license-verified dataset, pinned local model/runtime artifact, authenticated independent reviewers, and predeclared acceptance thresholds. Do not fabricate review labels or claim factuality improvement from fixtures.
-- Latest implementation commit before handoff update: `b7df70e14951cf87aac56fb55368dc1e636c7bb9`.
-- **Next operational action:** validate runbook accuracy and CI; merge documentation PR. Then request only the missing external validation inputs before executing the final empirical campaign. Long benchmarks remain outside routine CI.
+- Final validation runbook: merged via PR #95; merge commit `cb071531b0ab62f3b2fd914f1f12755a5b241b7e`; PR CI Run #1061 and post-merge main CI Run #1062 passed.
+- Implementation roadmap: complete through Phase 2.15. Final empirical validation is pending external prerequisites, not code implementation.
+- Runbook: `docs/final-validation-runbook.md`.
+- Outstanding prerequisites: operator-provided local dataset with verified license and immutable source revision; pinned local model artifact and runtime metadata; trusted reviewer registry plus authenticated independent reviewers; predeclared quality criteria.
+- No full factuality benchmark, model comparison, or long stress/performance campaign has been run. Routine CI skipped long benchmark steps as required.
+- No factuality improvement claim is supported yet; fixture tests validate the gate mechanics only.
+- **Next operational action:** obtain the local dataset first. Then pin the local model/runtime, create the predeclared evaluation plan, export review queues, collect real human assessments, and execute the quality gate. Only after that run the deferred final stress/performance campaign with explicit final-validation authorization.
 
 
 ## 12. Session-independent, scheduled autonomous agent operation
