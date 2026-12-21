@@ -412,5 +412,87 @@ class LocalFactualityRunnerTests(unittest.TestCase):
 
 
 
+    def test_capture_cli_dispatches_and_emits_machine_readable_result(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        config = {"fixture": "capture-config"}
+        output = StringIO()
+        with (
+            patch.object(sys, "argv", [
+                "run_local_factuality_evaluation.py",
+                "capture",
+                "--config",
+                "private-config.json",
+            ]),
+            patch.object(runner, "load_config", return_value=config),
+            patch.object(
+                runner, "_capture",
+                return_value={"status": "captured", "case_count": 1},
+            ) as capture,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(runner.main(), 0)
+
+        capture.assert_called_once_with(config)
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {"status": "captured", "case_count": 1},
+        )
+
+    def test_score_cli_resolves_review_paths_from_config_directory(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "private-config.json"
+            baseline_path = root / "baseline-reviews.json"
+            augmented_path = root / "augmented-reviews.json"
+            baseline_path.write_text("{}", encoding="utf-8")
+            augmented_path.write_text("{}", encoding="utf-8")
+            config = {"fixture": "score-config"}
+            output = StringIO()
+            expected = {"status": "scored", "passed": False}
+            with (
+                patch.object(sys, "argv", [
+                    "run_local_factuality_evaluation.py",
+                    "score",
+                    "--config", str(config_path),
+                    "--baseline-reviews", baseline_path.name,
+                    "--augmented-reviews", augmented_path.name,
+                ]),
+                patch.object(runner, "load_config", return_value=config),
+                patch.object(runner, "_score", return_value=expected) as score,
+                redirect_stdout(output),
+            ):
+                self.assertEqual(runner.main(), 0)
+
+            score.assert_called_once_with(config, baseline_path, augmented_path)
+            self.assertEqual(json.loads(output.getvalue()), expected)
+
+    def test_cli_validation_failure_returns_nonzero_without_success_payload(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        errors = StringIO()
+        with (
+            patch.object(sys, "argv", [
+                "run_local_factuality_evaluation.py",
+                "capture",
+                "--config", "private-config.json",
+            ]),
+            patch.object(
+                runner, "load_config",
+                side_effect=ValueError("invalid fixture configuration"),
+            ),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(runner.main(), 2)
+
+        self.assertIn("invalid fixture configuration", errors.getvalue())
+
+
+
 if __name__ == "__main__":
     unittest.main()
