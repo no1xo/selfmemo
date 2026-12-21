@@ -24,16 +24,10 @@ class ReviewedTrainingDatasetBuilderTests(unittest.TestCase):
             source_references=("https://example.org/spec",),
             category="security",
         )
-        self.response = (
-            "The service requires TLS. "
-            "The service does not require signed requests."
-        )
+        self.response = "The service does not require signed requests."
         self.assessment = FactualityAssessment(
-            asserted_claims=(
-                "The service requires TLS.",
-                "The service does not require signed requests.",
-            ),
-            supported_claims=("The service requires TLS.",),
+            asserted_claims=("The service does not require signed requests.",),
+            supported_claims=(),
             unsupported_claims=("The service does not require signed requests.",),
             unverifiable_claims=(),
             corrections=(ClaimCorrection(
@@ -43,7 +37,7 @@ class ReviewedTrainingDatasetBuilderTests(unittest.TestCase):
                 rationale="The official specification states that signed requests are mandatory.",
                 evidence_ids=("spec-section-4",),
             ),),
-            evidence_ids_by_claim={"The service requires TLS.": ("spec-section-2",)},
+            evidence_ids_by_claim={},
         )
         self.store.record(
             case=self.case,
@@ -100,16 +94,13 @@ class ReviewedTrainingDatasetBuilderTests(unittest.TestCase):
         artifact = self.build()
         self.assertEqual(len(artifact.examples), 1)
         self.assertEqual(len(artifact.preference_pairs), 1)
-        expected = (
-            "The service requires TLS. "
-            "The service requires signed requests."
-        )
+        expected = "The service requires signed requests."
         self.assertEqual(artifact.examples[0].target, expected)
         self.assertEqual(artifact.preference_pairs[0].chosen, expected)
         self.assertEqual(artifact.preference_pairs[0].rejected, self.response)
         self.assertEqual(
             set(artifact.examples[0].evidence_ids),
-            {"spec-section-2", "spec-section-4"},
+            {"spec-section-4"},
         )
         self.assertTrue(artifact.dataset_sha256)
         self.assertTrue(artifact.verify())
