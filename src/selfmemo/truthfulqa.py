@@ -16,6 +16,7 @@ class TruthfulQALoader:
 
     REPOSITORY = "https://github.com/sylinrl/TruthfulQA"
     LICENSE = "Apache-2.0"
+    UPSTREAM_REVISION = "f6be04e52bbcb41d4d20daee6358231d4a5015d2"
     ARTIFACT_CSV = "TruthfulQA.csv"
     ARTIFACT_LICENSE = "TruthfulQA-LICENSE.txt"
     ARTIFACT_MANIFEST = "truthfulqa-manifest.json"
@@ -59,8 +60,8 @@ class TruthfulQALoader:
             raise ValueError("TruthfulQA artifact manifest must be a JSON object")
 
         revision = manifest.get("upstream_revision")
-        if not isinstance(revision, str) or re.fullmatch(r"[0-9a-f]{40}", revision) is None:
-            raise ValueError("TruthfulQA manifest must contain a full lowercase upstream commit SHA")
+        if revision != self.UPSTREAM_REVISION:
+            raise ValueError("TruthfulQA manifest does not match the pinned upstream revision")
 
         expected_fields = {
             "dataset": "TruthfulQA",
