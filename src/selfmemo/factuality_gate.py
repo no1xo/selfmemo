@@ -298,9 +298,6 @@ class FactualityQualityGate:
         report_ids = [item.case_id for item in report.cases]
         if report_ids != [case.id for case in dataset.cases]:
             raise ValueError("report case IDs/order do not match dataset")
-        if len(dataset.cases) < criteria.minimum_cases:
-            raise ValueError("dataset does not meet the predeclared minimum case count")
-
         expected_baseline = FactualityEvaluator._metrics(
             dataset, [item.baseline_assessment for item in report.cases], 0
         )
@@ -431,7 +428,7 @@ class FactualityQualityGate:
         }
         checks: list[FactualityGateCheck] = []
 
-        def check(name: str, observed: float | int, threshold: float | int, comparison: str, passed: bool) -> None:
+        def check(name: str, observed: float | int | None, threshold: float | int, comparison: str, passed: bool) -> None:
             checks.append(FactualityGateCheck(name, passed, observed, threshold, comparison))
 
         check("minimum_cases", len(dataset.cases), criteria.minimum_cases, ">=", len(dataset.cases) >= criteria.minimum_cases)
