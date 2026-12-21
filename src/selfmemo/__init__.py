@@ -9,6 +9,10 @@ from .fastembed import FastEmbedBackend
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
 from .learning import LearningEngine, LearningExperience, LearningFeedback, LearnedRule, SQLiteLearningStore
 from .knowledge import ClaimAssessment, EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
+from .confidence import (
+    AbstentionDecision, AbstentionPolicy, CalibrationEstimate, CalibrationMetrics,
+    ConfidenceCalibrator, ConfidenceObservation, SQLiteConfidenceStore,
+)
 from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
 from .llama_cpp import LlamaCppGenerationProvider
 from .memory import MemoryEngine
@@ -33,23 +37,31 @@ from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimod
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
-    "ArtifactSegment", "BackendHealth", "BackendQueryFailure", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore", "MilvusVectorStore", "WeaviateVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore", "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner", "ContextAssembler", "ContextCandidate",
-    "ContextFormatter", "ContextPolicy", "ContextReport", "Chunk", "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
+    "AbstentionDecision", "AbstentionPolicy", "ArtifactSegment", "BackendHealth", "BackendQueryFailure",
+    "CalibrationEstimate", "CalibrationMetrics", "ConfidenceCalibrator", "ConfidenceObservation",
+    "SQLiteConfidenceStore", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore",
+    "MilvusVectorStore", "WeaviateVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore",
+    "PostgreSQLStore", "BackendDescriptor", "BackendRegistration", "BackendRegistry", "BenchmarkRunner",
+    "ContextAssembler", "ContextCandidate", "ContextFormatter", "ContextPolicy", "ContextReport", "Chunk",
+    "ConsistencyReport", "Document", "DocumentProcessRequest", "EmbeddingMigrationReport",
     "DocumentProcessor", "DocumentProcessorAdapter", "EmbeddingBackend", "EmbeddingProvider",
-    "EmbeddingProviderAdapter", "FederatedSearchError", "FederatedSearchReport", "FederatedVectorStore", "EmbeddingSpace", "FastEmbedBackend", "FederatedSQLSearch", "FederatedSQLSearchError", "FederatedSQLSearchReport", "EvaluationDataset", "EvaluationMetrics",
-    "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
-    "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
-    "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
-    "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule", "SQLiteLearningStore",
-    "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
-    "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference",
-    "LlamaCppGenerationProvider", "MemoryEngine", "MemoryRecall", "MemoryRecord",
-    "MultimodalProvider", "MultimodalProviderAdapter", "MultimodalRequest", "MultimodalResponse",
-    "OCRProvider", "OCRProviderAdapter", "OCRRequest", "ProcessingResult", "ProviderAdapterBase",
-    "ProviderCapability", "ProviderDescriptor", "ProviderExecutionError",
-    "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry", "Provenance", "ReplicaSyncError", "ReplicatedVectorStore",
-    "QueryEvaluation", "RAGEngine", "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore",
-    "SQLBackendRouter", "SQLLease", "SQLLeaseCoordinator", "SQLQueryFailure", "SQLReplicationBootstrapReport", "SQLReplicationEngine", "SQLReplicationFailure", "SQLReplicationReport", "SQLReplicationTargetStatus", "StaleReplicationTokenError", "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
+    "EmbeddingProviderAdapter", "FederatedSearchError", "FederatedSearchReport", "FederatedVectorStore",
+    "EmbeddingSpace", "FastEmbedBackend", "FederatedSQLSearch", "FederatedSQLSearchError",
+    "FederatedSQLSearchReport", "EvaluationDataset", "EvaluationMetrics", "EvaluationQuery", "EvaluationReport",
+    "ExtractedArtifact", "FakeDocumentProcessor", "FakeGenerationProvider", "FakeMultimodalProvider",
+    "FakeOCRProvider", "GenerationConfig", "GenerationError", "GenerationProvider", "GenerationRequest",
+    "GenerationResponse", "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule",
+    "SQLiteLearningStore", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
+    "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "LlamaCppGenerationProvider",
+    "MemoryEngine", "MemoryRecall", "MemoryRecord", "MultimodalProvider", "MultimodalProviderAdapter",
+    "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRProviderAdapter", "OCRRequest",
+    "ProcessingResult", "ProviderAdapterBase", "ProviderCapability", "ProviderDescriptor",
+    "ProviderExecutionError", "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry",
+    "Provenance", "ReplicaSyncError", "ReplicatedVectorStore", "QueryEvaluation", "RAGEngine",
+    "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore", "SQLBackendRouter", "SQLLease",
+    "SQLLeaseCoordinator", "SQLQueryFailure", "SQLReplicationBootstrapReport", "SQLReplicationEngine",
+    "SQLReplicationFailure", "SQLReplicationReport", "SQLReplicationTargetStatus", "StaleReplicationTokenError",
+    "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
     "VectorBackendRouter", "VectorRecord", "BatchVectorStore", "VectorStore", "VectorStoreInspection",
 ]
 __version__ = "0.11.0"
