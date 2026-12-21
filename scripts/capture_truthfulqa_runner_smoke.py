@@ -349,7 +349,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--manifest-output", type=Path, required=True)
     parser.add_argument("--progress-output", type=Path)
-    parser.add_argument("--case-limit", type=int, default=25)
+    parser.add_argument("--case-limit", type=int, required=True)
     args = parser.parse_args()
     print(json.dumps(capture(
         dataset_artifact_dir=args.dataset_artifact_dir,
