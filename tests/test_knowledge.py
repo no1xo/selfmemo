@@ -100,6 +100,18 @@ class EvidenceKnowledgeTests(unittest.TestCase):
                 self.assertEqual(reopened.get_claim("claim-1").status, "verified")
                 self.assertEqual(len(reopened.usable_claims()), 1)
 
+    def test_rejected_opposite_claim_no_longer_blocks_verified_claim(self):
+        self.store.add_claim(self.claim())
+        self.store.add_claim(self.claim("claim-2", polarity=False))
+        self.store.assess_claim(
+            "claim-1", status="verified", assessed_by="reviewer", rationale="supported"
+        )
+        self.store.assess_claim(
+            "claim-2", status="rejected", assessed_by="reviewer", rationale="refuted"
+        )
+        self.assertEqual(self.store.find_contradictions("claim-1"), [])
+        self.assertEqual([item.id for item in self.store.usable_claims()], ["claim-1"])
+
 
 if __name__ == "__main__":
     unittest.main()
