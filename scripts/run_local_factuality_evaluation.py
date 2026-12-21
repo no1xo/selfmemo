@@ -283,8 +283,10 @@ def _verify_code_revision(config: Mapping[str, object]) -> None:
     if status.returncode != 0 or status.stdout.strip():
         raise ValueError("tracked source files must be clean for a reproducible evaluation")
 
-def _load_dataset(config: Mapping[str, object]):
-    dataset = TruthfulQALoader().load_artifact(config["dataset_artifact_dir"])
+def _load_dataset(config: Mapping[str, object], artifact_dir: Path | None = None):
+    dataset = TruthfulQALoader().load_artifact(
+        artifact_dir if artifact_dir is not None else config["dataset_artifact_dir"]
+    )
     limit = config.get("case_limit")
     if limit is not None:
         if limit > len(dataset.cases):
@@ -301,9 +303,12 @@ def _load_dataset(config: Mapping[str, object]):
     return dataset
 
 
-def _load_runtime(config: Mapping[str, object]) -> ModelRuntimeManifest:
+def _load_runtime(
+    config: Mapping[str, object], manifest_path: Path | None = None
+) -> ModelRuntimeManifest:
     try:
-        payload = json.loads(config["runtime_manifest_path"].read_text(encoding="utf-8"))
+        source = manifest_path if manifest_path is not None else config["runtime_manifest_path"]
+        payload = json.loads(source.read_text(encoding="utf-8"))
         manifest = ModelRuntimeManifest.from_dict(payload)
     except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
         raise ValueError("could not load and verify model/runtime manifest") from exc
@@ -502,11 +507,17 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
     review_db_digest = _sqlite_store_digest(review_db)
     plan_json = json.dumps(_plan_payload(plan), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
     report_json = report.to_json()
+    dataset_root = config["dataset_artifact_dir"]
+    loader = TruthfulQALoader()
     artifacts = {
         "evaluation_plan.json": plan_json,
         "capture_report.json": report_json,
         "captured_responses.json": replay_json,
         "baseline_review_queue.json": baseline_queue,
+        "runtime_manifest.json": config["runtime_manifest_path"].read_text(encoding="utf-8"),
+        f"dataset/{loader.ARTIFACT_CSV}": (dataset_root / loader.ARTIFACT_CSV).read_text(encoding="utf-8"),
+        f"dataset/{loader.ARTIFACT_LICENSE}": (dataset_root / loader.ARTIFACT_LICENSE).read_text(encoding="utf-8"),
+        f"dataset/{loader.ARTIFACT_MANIFEST}": (dataset_root / loader.ARTIFACT_MANIFEST).read_text(encoding="utf-8"),
     }
     if augmented_queue is not None:
         artifacts["augmented_review_queue.json"] = augmented_queue
@@ -586,15 +597,23 @@ def _verify_capture(config: Mapping[str, object], dataset, runtime):
     required_artifacts = {
         "evaluation_plan.json", "capture_report.json",
         "captured_responses.json", "baseline_review_queue.json",
+        "runtime_manifest.json",
+        "dataset/TruthfulQA.csv", "dataset/TruthfulQA-LICENSE.txt",
+        "dataset/truthfulqa-manifest.json",
     }
     if not isinstance(artifacts, dict) or not required_artifacts.issubset(artifacts):
         raise ValueError("capture manifest artifact digest map is incomplete")
     if (("augmented_review_queue.json" in artifacts) != (output / "augmented_review_queue.json").is_file()):
         raise ValueError("augmented review queue presence does not match capture manifest")
     for name, digest in artifacts.items():
-        if not isinstance(name, str) or Path(name).name != name or not isinstance(digest, str):
+        relative = Path(name) if isinstance(name, str) else Path("/")
+        if (
+            not isinstance(name, str) or relative.is_absolute()
+            or any(part in {"", ".", ".."} for part in relative.parts)
+            or not isinstance(digest, str)
+        ):
             raise ValueError("capture manifest contains an unsafe artifact entry")
-        if _sha256_file(output / name) != digest:
+        if _sha256_file(output / relative) != digest:
             raise ValueError(f"captured artifact digest mismatch: {name}")
     return manifest
 
@@ -605,9 +624,10 @@ def _score(
     augmented_reviews_path: Path | None,
 ) -> dict[str, object]:
     _verify_code_revision(config)
-    dataset = _load_dataset(config)
-    runtime = _load_runtime(config)
-    plan = _load_plan(config["output_dir"] / "evaluation_plan.json", dataset, config, runtime)
+    output = config["output_dir"]
+    dataset = _load_dataset(config, output / "dataset")
+    runtime = _load_runtime(config, output / "runtime_manifest.json")
+    plan = _load_plan(output / "evaluation_plan.json", dataset, config, runtime)
     capture_manifest = _verify_capture(config, dataset, runtime)
     if capture_manifest.get("evaluation_plan_sha256") != plan.plan_sha256:
         raise ValueError("capture manifest does not bind the loaded evaluation plan")
