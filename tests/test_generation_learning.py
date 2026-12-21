@@ -137,7 +137,8 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
                 expected_claims=(SUPPORTED,),
                 known_unsupported_claims=(UNSUPPORTED,),
             ),
-        ), name="signed-request-fixture", source_uri="https://example.org/dataset.csv",\n            source_license="Apache-2.0", source_revision="a1b2c3d4", source_sha256="a" * 64)
+        ), name="signed-request-fixture", source_uri="https://example.org/dataset.csv",
+            source_license="Apache-2.0", source_revision="a1b2c3d4", source_sha256="a" * 64)
         report = FactualityEvaluator().evaluate(
             dataset, provider, self.build_packet, LiteralPhraseAssessor()
         )
