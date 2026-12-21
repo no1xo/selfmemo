@@ -76,6 +76,8 @@ class ContextTests(unittest.TestCase):
             ContextCandidate("x", "text", "rag", relevance=huge)
         with self.assertRaisesRegex(ValueError, "policy weights must be finite"):
             ContextPolicy(relevance_weight=huge)
+        with self.assertRaisesRegex(ValueError, "policy weights must be finite"):
+            ContextPolicy(relevance_weight=1e308, importance_weight=1e308)
         with self.assertRaisesRegex(ValueError, "recency_half_life_seconds must be positive and finite"):
             ContextPolicy(recency_half_life_seconds=huge)
         with self.assertRaisesRegex(ValueError, "source priority values must be finite"):
