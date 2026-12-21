@@ -294,9 +294,9 @@ Snapshot updated at Phase 2.14 implementation checkpoint; CI/merge acceptance is
 - Phase 2.13: merged via PR #92; merge commit `fa9d014c552b2b44c4bdb12e19138778ab6aa367`; PR CI Run #1050 and post-merge main CI Run #1051 passed.
 - Current work: Phase 2.14 — learning safety, lifecycle, and correction governance.
 - Branch: `uclf/phase-2.14-learning-rule-lifecycle`
-- Implemented so far: append-only `learned_rule_events`, current-state projection, active-only FTS retrieval, explicit supersede/retract/conflict/resolve APIs, transactional lifecycle transitions, migration of legacy rules as active, public audit-event export, focused lifecycle and context-exclusion tests, and phase documentation.
+- Implemented so far: append-only `learned_rule_events`, current-state projection, active-only FTS retrieval, explicit supersede/retract/conflict/resolve APIs, transactional lifecycle transitions, migration of legacy rules as active, public audit-event export, focused lifecycle, context-exclusion, and concurrent-transition tests, and phase documentation.
 - Changed files so far: `src/selfmemo/learning.py`, `src/selfmemo/__init__.py`, `tests/test_learning_rule_lifecycle.py`, `docs/phase-2.14-learning-rule-lifecycle.md`, and this handoff.
-- Latest implementation commit before handoff update: `b5803f33c628c89c2d7107cd4e79a1d3de6a01a5`.
+- Latest implementation commit before handoff update: `174bcc946a2e7e53b42bb1ebb0e4271c56039636`.
 - Focused tests and PR CI: pending.
 - **Next operational action:** complete code review and targeted tests; fix any issues without weakening lifecycle, immutability, migration, or abstention invariants; then open PR and follow the required CI/merge/main-CI gates before Phase 2.15.
 
