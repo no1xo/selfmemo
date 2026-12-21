@@ -54,12 +54,23 @@ class LearningFeedback:
     created_at: str = field(default_factory=_timestamp)
 
     def __post_init__(self) -> None:
-        if not self.id.strip() or not self.experience_id.strip():
-            raise ValueError("feedback and experience IDs must not be empty")
-        if isinstance(self.score, bool) or not math.isfinite(self.score) or not -1.0 <= self.score <= 1.0:
+        for name in ("id", "experience_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str):
+                raise TypeError(f"{name} must be a string")
+            if not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        if isinstance(self.score, bool) or not isinstance(self.score, (int, float)):
+            raise TypeError("score must be numeric")
+        if not math.isfinite(self.score) or not -1.0 <= self.score <= 1.0:
             raise ValueError("score must be finite and between -1 and 1")
-        if self.correction is not None and not self.correction.strip():
-            raise ValueError("correction must be non-empty when supplied")
+        if self.correction is not None:
+            if not isinstance(self.correction, str):
+                raise TypeError("correction must be a string when supplied")
+            if not self.correction.strip():
+                raise ValueError("correction must be non-empty when supplied")
+        if not isinstance(self.notes, str):
+            raise TypeError("notes must be a string")
         object.__setattr__(self, "created_at", _timestamp(self.created_at))
 
 
