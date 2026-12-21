@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from pathlib import Path
 import sqlite3
 from typing import Any, Literal
@@ -235,6 +236,34 @@ class SQLiteKnowledgeStore:
             ORDER BY created_at, id
         """, (claim.proposition_key, int(claim.polarity), claim.id)).fetchall()
         return [self.get_claim(row["id"]) for row in rows]
+
+    def search_claims(self, query: str, *, limit: int = 10) -> list[KnowledgeClaim]:
+        """Return lexically relevant claims, including non-usable states for safe filtering."""
+        _required(query, "query")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer")
+        terms = {item.casefold() for item in re.findall(r"[^\W_]+", query, flags=re.UNICODE)}
+        if not terms:
+            return []
+        rows = self._connection.execute("""
+            SELECT id, statement, proposition_key, created_at
+            FROM knowledge_claims
+            ORDER BY created_at, id
+        """).fetchall()
+        ranked = []
+        for row in rows:
+            claim_terms = {
+                item.casefold()
+                for item in re.findall(
+                    r"[^\W_]+", row["statement"] + " " + row["proposition_key"],
+                    flags=re.UNICODE,
+                )
+            }
+            overlap = len(terms.intersection(claim_terms))
+            if overlap:
+                ranked.append((overlap, row["created_at"], row["id"]))
+        ranked.sort(key=lambda item: (-item[0], item[1], item[2]))
+        return [self.get_claim(item[2]) for item in ranked[:limit]]
 
     def usable_claims(self, proposition_key: str | None = None) -> list[KnowledgeClaim]:
         """Return explicitly verified claims with no opposite-polarity claim."""

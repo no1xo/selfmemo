@@ -8,6 +8,7 @@ from .embedding import EmbeddingBackend, EmbeddingProviderAdapter
 from .fastembed import FastEmbedBackend
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
 from .learning import LearningEngine, LearningExperience, LearningFeedback, LearnedRule, SQLiteLearningStore
+from .learning_context import ExcludedKnowledge, LearningContextAssembler, LearningContextPacket
 from .knowledge import ClaimAssessment, EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
 from .confidence import (
     AbstentionDecision, AbstentionPolicy, CalibrationEstimate, CalibrationMetrics,
@@ -51,7 +52,7 @@ __all__ = [
     "ExtractedArtifact", "FakeDocumentProcessor", "FakeGenerationProvider", "FakeMultimodalProvider",
     "FakeOCRProvider", "GenerationConfig", "GenerationError", "GenerationProvider", "GenerationRequest",
     "GenerationResponse", "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule",
-    "SQLiteLearningStore", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
+    "SQLiteLearningStore", "ExcludedKnowledge", "LearningContextAssembler", "LearningContextPacket", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
     "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "LlamaCppGenerationProvider",
     "MemoryEngine", "MemoryRecall", "MemoryRecord", "MultimodalProvider", "MultimodalProviderAdapter",
     "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRProviderAdapter", "OCRRequest",
