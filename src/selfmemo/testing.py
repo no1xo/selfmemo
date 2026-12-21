@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
+from .generation_learning import FactualityDataset, FactualityEvaluationReport
 from .media import ExtractedArtifact, ProcessingResult, Provenance
 from .processing import DocumentProcessRequest, OCRRequest
 from .runtime import (
@@ -116,8 +117,6 @@ class ReplayGenerationProvider:
         cls, dataset: FactualityDataset, report: FactualityEvaluationReport
     ) -> ReplayGenerationProvider:
         """Create the exact interleaved baseline/augmented call sequence."""
-        from .generation_learning import FactualityDataset, FactualityEvaluationReport
-
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
         if not isinstance(report, FactualityEvaluationReport):
