@@ -1,5 +1,7 @@
 # Local model/runtime manifest generation
 
+**Status:** merged via PR #106 (`37bd725b839d98ad945df433e443ee6276f928a6`). PR CI Run #1097 and post-merge main CI Run #1098 passed.
+
 The local CLI creates and verifies a schema-v2 manifest without third-party
 dependencies or network access.
 

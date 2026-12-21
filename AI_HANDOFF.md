@@ -179,13 +179,14 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - Verifies deterministic ordering, aggregate digests, total sizes, duplicate basename rejection, and exact file-set matching.
 - Tests cover tampering, missing shards/auxiliary files, duplicate basenames, and legacy v1 manifests.
 
-#### Phase 2.20 — Local runtime manifest generation CLI (implementation in progress)
-- Add a standard-library-only CLI and example private input JSON.
-- Resolve runtime version from the exact binary with --version; optionally resolve full runtime revision from a local Git checkout.
-- Hash and verify every model shard, auxiliary inference artifact, and runtime binary; write output atomically only after read-back verification.
-- Reject unknown config keys, invalid revisions, missing files, and accidental output overwrite; do not persist local absolute paths or private input JSON.
-- Add subprocess tests for multi-file generation, version detection, Git revision resolution, path privacy, and safe output handling.
-- Branch: phase-2.20-runtime-manifest-cli-pr; PR #106 is the active implementation/validation PR.
+#### Phase 2.20 — Local runtime manifest generation CLI (merged)
+- PR #106 merged as `37bd725b839d98ad945df433e443ee6276f928a6`.
+- PR CI Run #1097 (`50728948207`) and post-merge main CI Run #1098 (`50729085554`) passed.
+- Added standard-library-only CLI and example private input JSON.
+- Resolves runtime version from the exact binary with --version; optionally resolves full runtime revision from a local Git checkout.
+- Hashes and verifies every model shard, auxiliary inference artifact, and runtime binary; writes output atomically only after read-back verification.
+- Rejects unknown config keys, invalid revisions, missing files, and accidental output overwrite; does not persist local absolute paths or private input JSON.
+- Subprocess tests cover multi-file generation, version detection, Git revision resolution, path privacy, relative config paths, and safe output handling.
 
 ### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
@@ -316,7 +317,7 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated after Phase 2.19 merge and post-merge main CI; Phase 2.20 local manifest CLI is in progress.
+Snapshot updated after Phase 2.20 merge and post-merge main CI.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
@@ -325,12 +326,12 @@ Snapshot updated after Phase 2.19 merge and post-merge main CI; Phase 2.20 local
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
 - Phase 2.15: merged via PR #94; merge commit `6daabc2c2457c5e240bb9cadc7db0d5d679e51fe`; PR CI Run #1059 and post-merge main CI Run #1060 passed.
 - Final validation runbook: merged via PR #95; merge commit `cb071531b0ab62f3b2fd914f1f12755a5b241b7e`; PR CI Run #1061 and post-merge main CI Run #1062 passed.
-- Implementation roadmap: Phase 2.19 is merged. PR #104 CI Run #1093 and post-merge main CI Run #1094 passed. TruthfulQA run #4 artifact was downloaded and its archive digest, manifest hashes, license, and 790-row CSV verified. `TruthfulQALoader.load_artifact()` verifies the full acquisition package. `ModelRuntimeManifest` schema v2 hashes every model shard, auxiliary inference artifact, and runtime binary; the digest is bound into plan, run, and gate artifacts. Final empirical validation still requires a verified local schema-v2 model/runtime manifest, authenticated independent reviewers, and predeclared criteria.
+- Implementation roadmap: Phase 2.20 is merged. PR #106 CI Run #1097 and post-merge main CI Run #1098 passed. TruthfulQA run #4 artifact was downloaded and its archive digest, manifest hashes, license, and 790-row CSV verified. `TruthfulQALoader.load_artifact()` verifies the full acquisition package. `ModelRuntimeManifest` schema v2 hashes every model shard, auxiliary inference artifact, and runtime binary; the digest is bound into plan, run, and gate artifacts. The local CLI now creates and verifies that sidecar without third-party dependencies. Final empirical validation still requires the actual local schema-v2 sidecar, authenticated independent reviewers, and predeclared criteria.
 - Runbook: `docs/final-validation-runbook.md`.
-- Outstanding prerequisites: preserve the acquired dataset artifact in the approved evaluation workspace before its 30-day expiry; create and locally verify a schema-v2 manifest covering every model shard, auxiliary inference artifact, and llama.cpp binary; establish a trusted reviewer registry plus authenticated independent reviewers; predeclare quality criteria.
+- Outstanding prerequisites: preserve the acquired dataset artifact in the approved evaluation workspace before its 30-day expiry; run the local CLI and provide only the verified schema-v2 sidecar (never the private input JSON); establish a trusted reviewer registry plus authenticated independent reviewers; predeclare quality criteria.
 - No full factuality benchmark, model comparison, or long stress/performance campaign has been run. Routine CI skipped long benchmark steps as required.
 - No factuality improvement claim is supported yet; fixture tests validate the gate mechanics only.
-- **Next operational action:** complete Phase 2.20 CLI CI and merge. Then use the CLI on the machine that owns the model shards, auxiliary files, and llama.cpp binary; upload only the verified sidecar, never the private input JSON. Bind its digest into the predeclared evaluation plan and reproducible run; then capture baseline/augmented outputs, export review queues, collect authenticated independent human assessments, and execute the quality gate. Only after the quality gate passes should the deferred final stress/performance campaign run with explicit final-validation authorization.
+- **Next operational action:** use `docs/runtime-manifest-cli.md` and `docs/runtime-manifest-input.example.json` to create the sidecar on the machine that owns the model shards, auxiliary files, and llama.cpp binary. Upload only the verified `runtime-manifest.json`, never the private input JSON. Then bind its digest into the predeclared evaluation plan and reproducible run; capture baseline/augmented outputs, export review queues, collect authenticated independent human assessments, and execute the quality gate. Only after the quality gate passes should the deferred final stress/performance campaign run with explicit final-validation authorization.
 
 
 ## 12. Session-independent, scheduled autonomous agent operation
