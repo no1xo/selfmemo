@@ -1039,7 +1039,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/status":
             self._send(200, self.server.state.status())
         elif self.path == "/api/features":
-            self._send(200, _FEATURES)
+            features = [dict(feature) for feature in _FEATURES]
+            if self.server.state.test_root is None:
+                for feature in features:
+                    if feature["id"] == "test_center":
+                        feature["status"] = "unavailable"
+            self._send(200, features)
         else:
             self._send(404, {"error": "not found"})
 

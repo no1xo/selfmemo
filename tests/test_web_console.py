@@ -427,5 +427,17 @@ class WebConsoleTests(unittest.TestCase):
                 state.close()
 
 
+    def test_test_center_executes_only_a_named_unittest_group(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory), test_root=Path(__file__).parent)
+            try:
+                result = state.dispatch("test.run", {"group": "quickstart"})
+                self.assertTrue(result["successful"], result["output"])
+                self.assertGreater(result["tests_run"], 0)
+                self.assertEqual(result["group"], "quickstart")
+            finally:
+                state.close()
+
+
 if __name__ == "__main__":
     unittest.main()
