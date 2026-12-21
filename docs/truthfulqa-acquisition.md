@@ -47,7 +47,7 @@ final validation prerequisites.
 
 ## Bounded hosted-runner inference capture
 
-The manual **Qwen 0.6B runner runtime validation** workflow now also performs a
+The **Qwen 0.6B runner runtime validation** workflow (manual dispatch, and automatically after the relevant capture/runtime changes merge to main) also performs a
 bounded, label-free TruthfulQA capture after it has verified the pinned dataset,
 built the pinned llama.cpp CPU runtime, run a real inference smoke, and created
 the schema-v2 runtime manifest. It sends only the first 25 questions in pinned
