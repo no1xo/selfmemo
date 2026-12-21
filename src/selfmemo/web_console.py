@@ -6,6 +6,9 @@ separate SQLite files, and exposes only an explicit allowlist of operations.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import math
+import re
 import io
 from dataclasses import asdict, is_dataclass
 import ipaddress
@@ -100,8 +103,12 @@ _FEATURES = [
             "rag.add_document", "rag.search", "rag.search_semantic",
             "rag.search_hybrid", "rag.search_semantic_batch",
             "rag.search_hybrid_batch", "rag.configure_fastembed",
-            "rag.reconcile_pending", "rag.vector_sync_status",
-            "rag.audit_vector_consistency", "rag.delete_document",
+            "rag.prepare_fastembed", "rag.configure_fixture_embeddings",
+            "rag.prepare_fixture_embeddings", "rag.migrate_embedding_space",
+            "rag.compare_embedding_spaces", "rag.cutover_embedding_space",
+            "rag.rollback_embedding_space", "rag.reconcile_pending",
+            "rag.vector_sync_status", "rag.audit_vector_consistency",
+            "rag.delete_document",
         ],
     },
     {
@@ -118,8 +125,12 @@ _FEATURES = [
         "operations": [
             "vector.upsert", "vector.search", "vector.list",
             "vector.delete_document", "rag.configure_fastembed",
+            "rag.prepare_fastembed", "rag.configure_fixture_embeddings",
+            "rag.prepare_fixture_embeddings", "rag.migrate_embedding_space",
+            "rag.compare_embedding_spaces", "rag.cutover_embedding_space",
+            "rag.rollback_embedding_space",
         ],
-        "note": "Raw vector operations accept caller-supplied vectors. Real semantic RAG requires the optional FastEmbed extra and an already cached model; local_files_only is enforced and no download is initiated.",
+        "note": "Raw vector operations accept caller-supplied vectors. Deterministic hash embeddings are fixture-only and have no semantic quality claim. Real semantic RAG requires the optional FastEmbed extra and an already cached model; local_files_only is enforced and no download is initiated.",
     },
     {
         "id": "evaluation",
@@ -160,7 +171,7 @@ _FEATURES = [
         "id": "runtime",
         "label": "Model/runtime manifests",
         "status": "available",
-        "operations": ["runtime_manifest.create", "runtime_manifest.verify"],
+        "operations": ["runtime_manifest.create", "runtime_manifest.verify", "runtime_manifest.verify_files"],
         "note": "Creates content-addressed manifests by hashing user-specified local files. It does not download models or attest to source claims.",
     },
     {
@@ -304,6 +315,33 @@ def _embedding_space(args: dict[str, Any]) -> EmbeddingSpace:
     )
 
 
+
+class _HashEmbeddingProvider:
+    """Deterministic token-hash fixture; exercises vector lifecycle, not semantics."""
+
+    def __init__(self, version: str, dimensions: int) -> None:
+        self.version = version
+        self.space = EmbeddingSpace(
+            provider="fixture-hash", model=f"token-hash-v{version}",
+            version=version, dimensions=dimensions,
+        )
+
+    def embed(self, texts: Any) -> list[list[float]]:
+        output: list[list[float]] = []
+        for text in texts:
+            vector = [0.0] * self.space.dimensions
+            for token in re.findall(r"[\w]+", str(text).casefold()):
+                digest = hashlib.sha256(token.encode("utf-8")).digest()
+                index = int.from_bytes(digest[:4], "big") % self.space.dimensions
+                vector[index] += 1.0 if digest[4] & 1 else -1.0
+            norm = math.sqrt(sum(value * value for value in vector))
+            if norm == 0.0:
+                vector[0] = 1.0
+                norm = 1.0
+            output.append([value / norm for value in vector])
+        return output
+
+
 class ConsoleState:
     """Owns local stores and routes allowlisted requests to real package APIs."""
 
@@ -354,7 +392,62 @@ class ConsoleState:
             self.ocr_fixture,
         )
         self.embedding_provider = None
+        self.active_embedding_provider_key: str | None = None
+        self.embedding_providers: dict[str, Any] = {}
         self.rag = RAGEngine(self.document_store)
+
+
+    def _register_fixture_embedding(self, version: str, dimensions: int) -> tuple[str, Any]:
+        version = str(version).strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,24}", version):
+            raise ValueError("fixture embedding version must be 1-24 alphanumeric, underscore, or hyphen characters")
+        provider = _HashEmbeddingProvider(version, dimensions)
+        key = f"fixture-hash-v{version}"
+        descriptor = ProviderDescriptor(
+            key, "Deterministic token-hash fixture", version,
+            (ProviderCapability("embedding.generate", modalities=("text",)),),
+            metadata={"fixture_only": True, "algorithm": "sha256-token-hash"},
+        )
+        self.providers.register(descriptor, provider, replace=True)
+        self.embedding_providers[key] = provider
+        return key, provider
+
+    def _register_fastembed(self, model_name: str, cache_dir: str | None) -> tuple[str, Any]:
+        from .adapter import ProviderExecutionPolicy
+        from .embedding import EmbeddingProviderAdapter
+        from .fastembed import FastEmbedBackend
+
+        backend = FastEmbedBackend(
+            model_name=model_name,
+            cache_dir=Path(cache_dir).expanduser() if cache_dir else None,
+            local_files_only=True,
+        )
+        descriptor = ProviderDescriptor(
+            "fastembed", "FastEmbed local embedding", "1",
+            (ProviderCapability("embedding.generate", modalities=("text",)),),
+            metadata={"model_name": model_name, "local_files_only": True},
+        )
+        space = EmbeddingSpace(
+            provider="fastembed", model=model_name, version="1",
+            dimensions=backend.embedding_size,
+        )
+        provider = EmbeddingProviderAdapter(
+            descriptor, space, backend,
+            execution_policy=ProviderExecutionPolicy(timeout_seconds=None),
+        )
+        key = f"fastembed:{model_name}"
+        self.providers.register(descriptor, provider, replace=True)
+        self.embedding_providers[key] = provider
+        return key, provider
+
+    def _activate_embedding_provider(self, key: str, provider: Any) -> None:
+        rag = RAGEngine(
+            self.document_store, embedding_provider=provider,
+            vector_store=self.vector_store,
+        )
+        self.rag = rag
+        self.embedding_provider = provider
+        self.active_embedding_provider_key = key
 
     def status(self) -> dict[str, Any]:
         return {
@@ -377,6 +470,7 @@ class ConsoleState:
             "embedding_space": (
                 self.embedding_provider.space if self.embedding_provider is not None else None
             ),
+            "embedding_provider_key": self.active_embedding_provider_key,
             "test_center": (
                 {"status": "available", "test_root": str(self.test_root)}
                 if self.test_root is not None else {"status": "unavailable", "reason": "test directory not found"}
@@ -510,39 +604,71 @@ class ConsoleState:
                 space=_embedding_space(a["space"]) if a.get("space") else None,
             )}
 
+        if op == "rag.configure_fixture_embeddings":
+            key, provider = self._register_fixture_embedding(
+                a.get("version", "1"), a.get("dimensions", 32)
+            )
+            self._activate_embedding_provider(key, provider)
+            return {"configured": True, "provider_key": key, "space": provider.space, "fixture_only": True}
+        if op == "rag.prepare_fixture_embeddings":
+            key, provider = self._register_fixture_embedding(
+                a.get("version", "2"), a.get("dimensions", 48)
+            )
+            return {"prepared": True, "provider_key": key, "space": provider.space, "fixture_only": True}
         if op == "rag.configure_fastembed":
-            from .adapter import ProviderExecutionPolicy
-            from .embedding import EmbeddingProviderAdapter
-            from .fastembed import FastEmbedBackend
             model_name = a.get(
                 "model_name", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
             )
-            backend = FastEmbedBackend(
-                model_name=model_name,
-                cache_dir=Path(a["cache_dir"]).expanduser() if a.get("cache_dir") else None,
-                local_files_only=True,
+            key, provider = self._register_fastembed(model_name, a.get("cache_dir"))
+            self._activate_embedding_provider(key, provider)
+            return {"configured": True, "provider_key": key, "space": provider.space, "local_files_only": True}
+        if op == "rag.prepare_fastembed":
+            model_name = _required(a, "model_name")
+            key, provider = self._register_fastembed(model_name, a.get("cache_dir"))
+            return {"prepared": True, "provider_key": key, "space": provider.space, "local_files_only": True}
+        if op == "rag.migrate_embedding_space":
+            target_key = _required(a, "target_provider_key")
+            target = self.embedding_providers.get(target_key)
+            if target is None:
+                raise KeyError(f"unknown prepared embedding provider: {target_key}")
+            return self.rag.migrate_embedding_space(
+                target, batch_size=a.get("batch_size", 32),
+                dry_run=a.get("dry_run", True),
             )
-            descriptor = ProviderDescriptor(
-                "fastembed", "FastEmbed local embedding", "1",
-                (ProviderCapability("embedding.generate", modalities=("text",)),),
-                metadata={"model_name": model_name, "local_files_only": True},
+        if op == "rag.compare_embedding_spaces":
+            target_key = _required(a, "target_provider_key")
+            target = self.embedding_providers.get(target_key)
+            if target is None or self.embedding_provider is None:
+                raise KeyError(f"unknown target provider or no active source provider: {target_key}")
+            queries = tuple(
+                EvaluationQuery(
+                    id=_required(item, "id"), query=_required(item, "query"),
+                    relevant_ids=tuple(item.get("relevant_ids", ())),
+                )
+                for item in a.get("queries", ())
             )
-            space = EmbeddingSpace(
-                provider="fastembed", model=model_name, version="1",
-                dimensions=backend.embedding_size,
+            dataset = EvaluationDataset(queries, name=a.get("name", "embedding-space-comparison"))
+            return self.rag.compare_embedding_spaces(
+                dataset, self.embedding_provider, target, k=a.get("k", 5)
             )
-            provider = EmbeddingProviderAdapter(
-                descriptor, space, backend,
-                execution_policy=ProviderExecutionPolicy(timeout_seconds=None),
-            )
-            rag = RAGEngine(
-                self.document_store, embedding_provider=provider,
-                vector_store=self.vector_store,
-            )
-            self.providers.register(descriptor, provider, replace=True)
-            self.embedding_provider = provider
-            self.rag = rag
-            return {"configured": True, "space": space, "local_files_only": True}
+        if op == "rag.cutover_embedding_space":
+            target_key = _required(a, "target_provider_key")
+            target = self.embedding_providers.get(target_key)
+            if target is None:
+                raise KeyError(f"unknown prepared embedding provider: {target_key}")
+            report = self.rag.cutover_embedding_space(target)
+            self.embedding_provider = target
+            self.active_embedding_provider_key = target_key
+            return report
+        if op == "rag.rollback_embedding_space":
+            previous_key = _required(a, "previous_provider_key")
+            previous = self.embedding_providers.get(previous_key)
+            if previous is None:
+                raise KeyError(f"unknown previous embedding provider: {previous_key}")
+            report = self.rag.rollback_embedding_space(previous)
+            self.embedding_provider = previous
+            self.active_embedding_provider_key = previous_key
+            return report
         if op == "rag.search_semantic":
             return self.rag.search_semantic(
                 _required(a, "query"), limit=a.get("limit", 5)
@@ -660,6 +786,16 @@ class ConsoleState:
             manifest = ModelRuntimeManifest.from_dict(a.get("manifest"))
             return {
                 "valid": manifest.verify(),
+                "manifest_sha256": manifest.manifest_sha256,
+            }
+        if op == "runtime_manifest.verify_files":
+            manifest = ModelRuntimeManifest.from_dict(a.get("manifest"))
+            return {
+                "valid": manifest.verify_files(
+                    model_path=a.get("model_path"),
+                    runtime_binary_path=_required(a, "runtime_binary_path"),
+                    auxiliary_paths=a.get("auxiliary_paths", ()),
+                ),
                 "manifest_sha256": manifest.manifest_sha256,
             }
 
@@ -933,6 +1069,7 @@ const examples={
 "rag.search_semantic_batch":{queries:["provider-neutral learning","durable memory"],limit:5},
 "rag.search_hybrid_batch":{queries:["provider-neutral learning","durable memory"],limit:5},
 "rag.configure_fastembed":{model_name:"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",cache_dir:"~/.cache/fastembed"},
+"rag.prepare_fastembed":{model_name:"sentence-transformers/all-MiniLM-L6-v2",cache_dir:"~/.cache/fastembed"},
 "vector.upsert":{space:{provider:"manual",model:"test-3d",version:"1",dimensions:3},records:[{document_id:"doc-1",chunk_id:"chunk-1",values:[0.1,0.2,0.3],text:"fixture vector"}]},
 "vector.search":{space:{provider:"manual",model:"test-3d",version:"1",dimensions:3},query_vector:[0.1,0.2,0.3],limit:5},
 "vector.list":{space:{provider:"manual",model:"test-3d",version:"1",dimensions:3}},
@@ -946,6 +1083,13 @@ const examples={
 "media.pipeline_fixture":{uri:"fixture://local/sample.pdf",media_type:"application/pdf",document_processing:true,ocr:true,document_text:"Fixture document text",ocr_text:"Fixture OCR text",languages:["en"],page_numbers:[1]},
 "runtime_manifest.create":{model_path:"/path/to/model.gguf",runtime_binary_path:"/path/to/llama-server",model_source_uri:"https://example.invalid/model",model_source_revision:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",model_license:"Apache-2.0",runtime_name:"llama.cpp",runtime_version:"1.0",runtime_revision:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 "runtime_manifest.verify":{manifest:{}},
+"runtime_manifest.verify_files":{manifest:{},model_path:"/path/to/model.gguf",runtime_binary_path:"/path/to/llama-server"},
+"rag.configure_fixture_embeddings":{version:"1",dimensions:32},
+"rag.prepare_fixture_embeddings":{version:"2",dimensions:48},
+"rag.migrate_embedding_space":{target_provider_key:"fixture-hash-v2",dry_run:true,batch_size:32},
+"rag.compare_embedding_spaces":{target_provider_key:"fixture-hash-v2",k:5,queries:[{id:"q1",query:"SQLite persistence",relevant_ids:["doc-1"]}]},
+"rag.cutover_embedding_space":{target_provider_key:"fixture-hash-v2"},
+"rag.rollback_embedding_space":{previous_provider_key:"fixture-hash-v1"},
 "test.catalog":{},
 "test.run":{group:"console"},
 "generation.llama_cpp":{base_url:"http://127.0.0.1:8080",model:"local-model",prompt:"Explain the difference between evidence integrity and truth.",temperature:0.2,max_tokens:256},
@@ -957,7 +1101,7 @@ function loadExample(){const op=$("operation").value;$("args").value=JSON.string
 async function request(path,body){const r=await fetch(path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw d;return d}
 async function refresh(){try{const d=await request("/api/status");$("connection").textContent="API connected";$("status").textContent=JSON.stringify(d,null,2)}catch(e){$("connection").textContent="API unavailable";$("status").textContent=JSON.stringify(e,null,2)}}
 $("operation").onchange=loadExample;$("refresh").onclick=refresh;
-$("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","learning.retract_rule","learning.resolve_rule_conflict"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false}};
+$("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","learning.retract_rule","learning.resolve_rule_conflict","rag.cutover_embedding_space","rag.rollback_embedding_space"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true)||(op==="rag.migrate_embedding_space"&&args.dry_run===false);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false}};
 (async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
 </script></body></html>"""
 

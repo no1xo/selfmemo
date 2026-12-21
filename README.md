@@ -1282,3 +1282,16 @@ allowlisted unit/contract groups. Live-service integrations, benchmark/stress
 tests, network acquisition, the legacy capture workflow, and owner-controlled
 review gates are intentionally excluded. Run the console from the repository
 root or pass the tests directory explicitly.
+
+
+Embedding-space lifecycle is available in the console: prepare a target provider,
+dry-run and execute migration, compare two already indexed spaces with a
+caller-supplied retrieval dataset, then explicitly cut over or roll back.
+Cutover and rollback require browser confirmation. The deterministic
+`fixture-hash` provider exists only to exercise this lifecycle; its vectors
+are token hashes, not semantic embeddings and must not be used to claim
+retrieval quality. For actual semantic retrieval, use a cached FastEmbed model.
+
+Runtime manifest testing includes both manifest-integrity verification and
+verification against the current bytes of the model/runtime files
+(`runtime_manifest.verify_files`).

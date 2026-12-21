@@ -612,3 +612,12 @@ This section supersedes the prior current-state snapshot. Earlier sections remai
 - The test root is selected at server startup via `--test-root`; the HTTP API can only choose from the static allowlist.
 - Live-service integration suites, network acquisition, benchmark/stress suites, the legacy capture workflow, and owner-controlled review gates are excluded. Stage 4/5 review remains outside assistant-owned scope.
 - The Test Center runs test code in-process and synchronously; it is an operator tool, not a hosted multi-user service. It must remain loopback-only.
+
+
+## Embedding-space lifecycle test coverage
+
+- The console now exposes prepare, dry-run, migrate, compare, cutover, and rollback operations for embedding spaces, using the existing RAGEngine lifecycle APIs and durable local vector store.
+- A deterministic SHA-256 token-hash provider is available only as a clearly labelled fixture to exercise the lifecycle without model downloads. It is not a semantic model and must never be used to claim semantic retrieval quality.
+- Real FastEmbed provider preparation remains cached-only (`local_files_only=True`); no model downloads are started by the console.
+- Runtime manifest checks now include both manifest self-integrity and actual model/runtime file-hash verification.
+- Cutover, rollback, non-dry-run migration, and vector consistency repair require explicit browser confirmation.

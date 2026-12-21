@@ -330,6 +330,18 @@ class WebConsoleTests(unittest.TestCase):
                     verification["manifest_sha256"],
                     envelope["integrity"]["manifest_sha256"],
                 )
+                file_verification = state.dispatch("runtime_manifest.verify_files", {
+                    "manifest": envelope,
+                    "model_path": str(model),
+                    "runtime_binary_path": str(runtime),
+                })
+                self.assertTrue(file_verification["valid"])
+                model.write_bytes(b"modified model bytes")
+                self.assertFalse(state.dispatch("runtime_manifest.verify_files", {
+                    "manifest": envelope,
+                    "model_path": str(model),
+                    "runtime_binary_path": str(runtime),
+                })["valid"])
             finally:
                 state.close()
 
@@ -437,6 +449,64 @@ class WebConsoleTests(unittest.TestCase):
                 self.assertEqual(result["group"], "quickstart")
             finally:
                 state.close()
+
+
+
+    def test_embedding_migration_dry_run_copy_compare_cutover_and_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                state.dispatch("rag.configure_fixture_embeddings", {
+                    "version": "1", "dimensions": 16,
+                })
+                state.dispatch("rag.add_document", {
+                    "id": "migration-doc",
+                    "text": "SQLite vector migration preserves document chunks and provenance.",
+                })
+                state.dispatch("rag.reconcile_pending", {})
+                prepared = state.dispatch("rag.prepare_fixture_embeddings", {
+                    "version": "2", "dimensions": 24,
+                })
+                target_key = prepared["provider_key"]
+
+                dry_run = state.dispatch("rag.migrate_embedding_space", {
+                    "target_provider_key": target_key, "dry_run": True,
+                })
+                self.assertTrue(dry_run.dry_run)
+                migrated = state.dispatch("rag.migrate_embedding_space", {
+                    "target_provider_key": target_key, "dry_run": False,
+                    "batch_size": 2,
+                })
+                self.assertTrue(migrated.successful)
+                self.assertEqual(migrated.documents_migrated, ("migration-doc",))
+
+                comparison = state.dispatch("rag.compare_embedding_spaces", {
+                    "target_provider_key": target_key, "k": 1,
+                    "queries": [{
+                        "id": "q1", "query": "SQLite vector migration",
+                        "relevant_ids": ["migration-doc"],
+                    }],
+                })
+                self.assertTrue(comparison)
+
+                cutover = state.dispatch("rag.cutover_embedding_space", {
+                    "target_provider_key": target_key,
+                })
+                self.assertTrue(cutover.is_consistent)
+                self.assertEqual(state.embedding_provider.space, prepared["space"])
+                results = state.dispatch("rag.search_semantic", {
+                    "query": "SQLite vector migration",
+                })
+                self.assertEqual(results[0].document_id, "migration-doc")
+
+                rollback = state.dispatch("rag.rollback_embedding_space", {
+                    "previous_provider_key": "fixture-hash-v1",
+                })
+                self.assertTrue(rollback.is_consistent)
+                self.assertEqual(state.embedding_provider.space.version, "1")
+            finally:
+                state.close()
+
 
 
 if __name__ == "__main__":
