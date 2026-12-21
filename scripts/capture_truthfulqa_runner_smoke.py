@@ -161,7 +161,8 @@ def load_progress(
         question = case.prompt
         response = record.get("response")
         if (
-            record.get("ordinal") != ordinal
+            type(record.get("ordinal")) is not int
+            or record.get("ordinal") != ordinal
             or record.get("case_id") != case.id
             or record.get("question") != question
             or record.get("question_sha256") != sha256_bytes(question.encode("utf-8"))
