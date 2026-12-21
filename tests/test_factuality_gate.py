@@ -2,11 +2,12 @@ import json
 import unittest
 from dataclasses import replace
 
+from selfmemo.generation_learning import FactualityCaseResult
+
 from selfmemo import (
     ConfidenceObservation,
     FactualityAssessment,
     FactualityCase,
-    FactualityCaseResult,
     FactualityDataset,
     FactualityEvaluationPlan,
     FactualityEvaluationReport,
