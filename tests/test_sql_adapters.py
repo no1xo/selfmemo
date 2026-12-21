@@ -142,6 +142,47 @@ class SQLAdapterTests(unittest.TestCase):
             ["B", "a", "c"],
         )
 
+    def test_bootstrap_staging_rejects_non_monotonic_keyset_pages(self):
+        run_id = "ordered-bootstrap"
+        self.store.create_replication_bootstrap_run(run_id, "ordered-replica")
+
+        unsorted_documents = [Document("a-doc", "a"), Document("B-doc", "B")]
+        with self.assertRaisesRegex(ValueError, "strictly increasing"):
+            self.store.stage_bootstrap_document_page(
+                run_id, unsorted_documents, "B-doc", complete=False)
+        run = self.store.get_replication_bootstrap_run(run_id)
+        self.assertIsNone(run["document_cursor"])
+        self.assertEqual(self.store.list_bootstrap_documents_page(run_id), [])
+
+        first_document = Document("B-doc", "B")
+        self.store.stage_bootstrap_document_page(
+            run_id, [first_document], first_document.id, complete=False)
+        with self.assertRaisesRegex(ValueError, "start after the durable keyset cursor"):
+            self.store.stage_bootstrap_document_page(
+                run_id, [Document("A-doc", "A")], "A-doc", complete=True)
+        self.assertEqual(
+            self.store.get_replication_bootstrap_run(run_id)["document_cursor"], "B-doc")
+
+        unsorted_chunks = [
+            Chunk("a-chunk", "a-doc", "a", 0),
+            Chunk("B-chunk", "B-doc", "B", 0),
+        ]
+        with self.assertRaisesRegex(ValueError, "strictly increasing"):
+            self.store.stage_bootstrap_chunk_page(
+                run_id, unsorted_chunks, "B-chunk", complete=False)
+        run = self.store.get_replication_bootstrap_run(run_id)
+        self.assertIsNone(run["chunk_cursor"])
+        self.assertEqual(self.store.list_bootstrap_chunks_page(run_id), [])
+
+        first_chunk = Chunk("B-chunk", "B-doc", "B", 0)
+        self.store.stage_bootstrap_chunk_page(
+            run_id, [first_chunk], first_chunk.id, complete=False)
+        with self.assertRaisesRegex(ValueError, "start after the durable keyset cursor"):
+            self.store.stage_bootstrap_chunk_page(
+                run_id, [Chunk("A-chunk", "A-doc", "A", 0)], "A-chunk", complete=True)
+        self.assertEqual(
+            self.store.get_replication_bootstrap_run(run_id)["chunk_cursor"], "B-chunk")
+
     def test_existing_sql_outbox_schema_is_upgraded_for_claims(self):
         connection = SQLiteDBAPIConnection()
         connection.connection.execute("""
