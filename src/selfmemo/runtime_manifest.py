@@ -104,10 +104,18 @@ class ModelRuntimeManifest:
 
         model_uri = _text(model_source_uri, "model_source_uri")
         model_revision = _text(model_source_revision, "model_source_revision")
+        if re.fullmatch(r"[0-9a-fA-F]{7,64}", model_revision) is None:
+            raise ValueError("model_source_revision must be a 7-64 character hexadecimal revision")
         license_name = _text(model_license, "model_license")
         runtime_id = _text(runtime_name, "runtime_name")
         runtime_ver = _text(runtime_version, "runtime_version")
         runtime_rev = _text(runtime_revision, "runtime_revision")
+        if re.fullmatch(r"[0-9a-fA-F]{7,64}", runtime_rev) is None:
+            raise ValueError("runtime_revision must be a 7-64 character hexadecimal revision")
+        if hardware is not None and not isinstance(hardware, Mapping):
+            raise TypeError("hardware must be a mapping")
+        if server_options is not None and not isinstance(server_options, Mapping):
+            raise TypeError("server_options must be a mapping")
         host = dict(hardware) if hardware is not None else capture_host_metadata()
         options = dict(server_options or {})
         _canonical(host)
@@ -170,6 +178,39 @@ class ModelRuntimeManifest:
         if not isinstance(self.manifest_sha256, str) or re.fullmatch(r"[0-9a-f]{64}", self.manifest_sha256) is None:
             return False
         try:
+            model = self.manifest.get("model")
+            runtime = self.manifest.get("runtime")
+            if self.manifest.get("schema") != "selfmemo.model-runtime-manifest" or self.manifest.get("schema_version") != 1:
+                return False
+            if not isinstance(model, Mapping) or not isinstance(runtime, Mapping):
+                return False
+            for metadata, digest_key, size_key, filename_key in (
+                (model, "sha256", "size_bytes", "filename"),
+                (runtime, "binary_sha256", "binary_size_bytes", "binary_filename"),
+            ):
+                digest = metadata.get(digest_key)
+                size = metadata.get(size_key)
+                filename = metadata.get(filename_key)
+                if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                    return False
+                if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+                    return False
+                if not isinstance(filename, str) or not filename or Path(filename).name != filename:
+                    return False
+            for field in ("source_uri", "license"):
+                if not isinstance(model.get(field), str) or not model[field].strip():
+                    return False
+            for field in ("name", "version"):
+                if not isinstance(runtime.get(field), str) or not runtime[field].strip():
+                    return False
+            if re.fullmatch(r"[0-9a-fA-F]{7,64}", str(model.get("source_revision", ""))) is None:
+                return False
+            if re.fullmatch(r"[0-9a-fA-F]{7,64}", str(runtime.get("revision", ""))) is None:
+                return False
+            if not isinstance(self.manifest.get("hardware"), Mapping) or not isinstance(self.manifest.get("server_options"), Mapping):
+                return False
+            if not isinstance(self.manifest.get("created_at"), str):
+                return False
             return hashlib.sha256(_canonical(dict(self.manifest)).encode("utf-8")).hexdigest() == self.manifest_sha256
         except (TypeError, ValueError):
             return False
