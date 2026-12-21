@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 from scripts import capture_truthfulqa_runner_smoke as runner
+from selfmemo import ModelRuntimeManifest
 
 
 class FakeResponse:
@@ -72,10 +73,20 @@ class TruthfulQARunnerCaptureTests(unittest.TestCase):
         runtime_path = root / "llama-server"
         runtime_path.write_bytes(b"runtime-bytes")
         runtime_manifest = root / "runtime-manifest.json"
-        runtime_manifest.write_text(json.dumps({
-            "schema_version": 2,
-            "manifest_sha256": "a" * 64,
-        }), encoding="utf-8")
+        manifest = ModelRuntimeManifest.create_from_files(
+            model_path=model_path,
+            runtime_binary_path=runtime_path,
+            model_source_uri="https://huggingface.co/example/model",
+            model_source_revision="d" * 40,
+            model_license="Apache-2.0",
+            runtime_name="llama.cpp",
+            runtime_version="fixture",
+            runtime_revision="b" * 40,
+            hardware={"gpu_model": "CPU-only"},
+            server_options={"host": "127.0.0.1"},
+            created_at="2026-01-01T00:00:00Z",
+        )
+        runtime_manifest.write_text(manifest.to_json() + "\\n", encoding="utf-8")
         return dataset_dir, model_path, runtime_path, runtime_manifest
 
     def _capture(self, root: Path, opener, **overrides):
