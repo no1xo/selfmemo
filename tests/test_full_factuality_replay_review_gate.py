@@ -3,6 +3,10 @@ import json
 import unittest
 
 from selfmemo import (
+    AbstentionPolicy,
+    ConfidenceCalibrator,
+    ConfidenceObservation,
+    EvidenceSource,
     FactualityAssessment,
     FactualityCase,
     FactualityDataset,
@@ -11,12 +15,14 @@ from selfmemo import (
     FactualityGateCriteria,
     GenerationConfig,
     FactualityQualityGate,
+    KnowledgeClaim,
     LearningContextAssembler,
     LearningEngine,
     ReplayGenerationProvider,
     ReproducibleFactualityRun,
     ReviewedAssessmentWorkflow,
     ReviewedFactualityAssessor,
+    SQLiteConfidenceStore,
     SQLiteKnowledgeStore,
     SQLiteLearningStore,
     SQLiteReviewedAssessmentStore,
@@ -118,15 +124,52 @@ class FullFactualityReplayReviewGateTests(unittest.TestCase):
         with (
             SQLiteLearningStore() as learning_store,
             SQLiteKnowledgeStore() as knowledge_store,
+            SQLiteConfidenceStore() as confidence_store,
             SQLiteReviewedAssessmentStore() as review_store,
         ):
+            knowledge_store.add_evidence(EvidenceSource.from_content(
+                source_uri="https://example.org/api-security",
+                source_type="official-documentation",
+                content=EXPECTED,
+                evidence_id="api-security-evidence",
+            ))
+            knowledge_store.add_claim(KnowledgeClaim(
+                id="signed-requests",
+                statement=EXPECTED,
+                proposition_key="api requires signed requests",
+                polarity=True,
+                evidence_ids=("api-security-evidence",),
+            ))
+            knowledge_store.assess_claim(
+                "signed-requests",
+                status="verified",
+                assessed_by="independent-reviewer",
+                rationale="The authoritative API specification confirms the requirement.",
+            )
+            for index in range(20):
+                confidence_store.record(ConfidenceObservation(
+                    id=f"calibration-{index}",
+                    confidence=0.95,
+                    correct=True,
+                    assessed_by="independent-reviewer",
+                    rationale="Independently compared with authoritative references.",
+                ))
+            policy = AbstentionPolicy(
+                ConfidenceCalibrator(confidence_store),
+                minimum_observations=20,
+                minimum_lower_bound=0.80,
+            )
             assembler = LearningContextAssembler(
-                LearningEngine(learning_store), knowledge_store
+                LearningEngine(learning_store),
+                knowledge_store,
+                abstention_policy=policy,
             )
 
             def context_builder(case):
                 return assembler.assemble(
-                    case.prompt, TokenBudget(10000), allow_guidance_only=True
+                    case.prompt,
+                    TokenBudget(10000),
+                    claim_confidences={"signed-requests": 0.95},
                 )
 
             # Capture is deliberately label-free; the fixed fixture assessor is
