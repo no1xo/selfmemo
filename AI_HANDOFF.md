@@ -280,7 +280,7 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated at Phase 2.15 implementation start.
+Snapshot updated at Phase 2.15 implementation checkpoint; focused validation and PR CI are pending.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
@@ -289,9 +289,11 @@ Snapshot updated at Phase 2.15 implementation start.
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
 - Current work: Phase 2.15 — measured factuality improvement and regression gates.
 - Branch: `uclf/phase-2.15-factuality-quality-gates`
-- Existing foundations: response-bound immutable reviewed assessments, allowlist-aware review workflow, paired baseline/augmented evaluator, reproducible run manifests, and independently assessed confidence calibration ledger.
-- Design constraint: the gate must validate exact review provenance and response hashes itself; caller-supplied booleans or model judgments are not acceptable evidence. Criteria are supplied before the evaluation result and included in the gate artifact.
-- **Next operational action:** implement the review-backed paired gate and immutable result artifact with deterministic statistics and failure-path tests; then validate via GitHub-hosted PR CI, merge, and verify post-merge main CI.
+- Implemented so far: predeclared `FactualityEvaluationPlan`; run-manifest binding to plan SHA; exact baseline/augmented queue and ledger validation; allowlisted reviewer provenance; paired case outcomes and exact two-sided McNemar p-value; optional scope-bound Brier/ECE with observation digests; deterministic verifiable gate artifact; focused tests and docs.
+- Changed files so far: `src/selfmemo/factuality_gate.py`, `src/selfmemo/reproducible_evaluation.py`, `src/selfmemo/__init__.py`, `tests/test_factuality_gate.py`, `docs/phase-2.15-factuality-quality-gates.md`, and this handoff.
+- Latest implementation commit before handoff update: `db967f4db6bc53a6f1abb8ac6abc9bd5771e9b9a`.
+- Focused tests and PR CI: pending.
+- **Next operational action:** inspect contracts for fail-closed review completeness, abstention coverage, plan/run binding, and calibration provenance; then run GitHub-hosted PR CI, fix failures without weakening gates, merge only after required checks pass, and verify post-merge main CI.
 
 
 ## 12. Session-independent, scheduled autonomous agent operation
