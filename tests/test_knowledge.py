@@ -51,6 +51,14 @@ class EvidenceKnowledgeTests(unittest.TestCase):
         self.assertEqual([item.id for item in self.store.find_contradictions("claim-1")], ["claim-2"])
         self.assertEqual(self.store.usable_claims(), [])
 
+    def test_claim_cannot_be_inserted_as_verified(self):
+        verified = KnowledgeClaim(
+            id="preverified", statement="Claim", proposition_key="claim",
+            polarity=True, evidence_ids=("evidence-1",), status="verified",
+        )
+        with self.assertRaises(ValueError):
+            self.store.add_claim(verified)
+
     def test_claim_requires_existing_evidence(self):
         claim = KnowledgeClaim(
             id="orphan", statement="Claim", proposition_key="claim", polarity=True,
