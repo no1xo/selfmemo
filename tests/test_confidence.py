@@ -113,6 +113,17 @@ class ConfidenceCalibrationTests(unittest.TestCase):
         self.assertEqual(decision.reason, "sufficient_evidence_and_calibration")
         knowledge.close()
 
+    def test_confidence_observations_are_immutable(self):
+        self.record("immutable", 0.8, True)
+        with self.assertRaises(Exception):
+            self.store._connection.execute(
+                "UPDATE confidence_observations SET correct=0 WHERE id='immutable'"
+            )
+        with self.assertRaises(Exception):
+            self.store._connection.execute(
+                "DELETE FROM confidence_observations WHERE id='immutable'"
+            )
+
     def test_confidence_ledger_survives_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "confidence.db"
