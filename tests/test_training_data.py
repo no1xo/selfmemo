@@ -112,6 +112,7 @@ class ReviewedTrainingDatasetBuilderTests(unittest.TestCase):
             {"spec-section-2", "spec-section-4"},
         )
         self.assertTrue(artifact.dataset_sha256)
+        self.assertTrue(artifact.verify())
         self.assertIn('"kind":"sft"', artifact.to_jsonl())
         self.assertIn('"kind":"preference"', artifact.to_jsonl())
 
