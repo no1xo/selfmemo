@@ -41,29 +41,53 @@ Provider/model names are retained as provenance; they do not participate in rule
 
 ## Connect a generation provider
 
-The generation bridge is provider-neutral. For a local llama.cpp OpenAI-compatible server:
+The following is a complete provider-backed example for a caller-declared non-factual task. First run the offline quickstart above so the learning database contains a correction. Then start a local llama.cpp OpenAI-compatible server (default URL `http://127.0.0.1:8080`) with a model loaded.
 
 ```python
-from selfmemo import LlamaCppGenerationProvider, LearningAugmentedGenerator
+from selfmemo import (
+    LlamaCppGenerationProvider,
+    LearningAugmentedGenerator,
+    LearningContextAssembler,
+    LearningEngine,
+    SQLiteKnowledgeStore,
+    SQLiteLearningStore,
+    TokenBudget,
+)
 
-provider = LlamaCppGenerationProvider(
-    "http://127.0.0.1:8080",
-    model="your-local-model",
-)
-result = LearningAugmentedGenerator().generate(
-    provider,
-    prompt="Your task prompt",
-    packet=learning_context_packet,
-)
-if result.abstained:
-    print("Abstained:", result.abstention_reasons)
-else:
-    print(result.response.text)
+task = "write reliable Python tests"
+prompt = "Suggest a concise checklist for testing a Python parser."
+
+with (
+    SQLiteLearningStore("./selfmemo-learning.db") as learning_store,
+    SQLiteKnowledgeStore("./selfmemo-knowledge.db") as knowledge_store,
+):
+    learning = LearningEngine(learning_store)
+    assembler = LearningContextAssembler(learning, knowledge_store)
+    packet = assembler.assemble(
+        task,
+        TokenBudget(8192),
+        allow_guidance_only=True,
+    )
+
+    provider = LlamaCppGenerationProvider(
+        "http://127.0.0.1:8080",
+        model="your-loaded-model",
+    )
+    result = LearningAugmentedGenerator().generate(
+        provider,
+        prompt,
+        packet,
+    )
+
+    if result.abstained:
+        print("Abstained:", result.abstention_reasons)
+    else:
+        print(result.response.text)
 ```
 
-`learning_context_packet` is created by `LearningContextAssembler`. The assembler includes corrections only as unverified guidance. Factual claims enter the generation context only when they are explicitly verified, contradiction-free, and admitted by an `AbstentionPolicy` backed by independently assessed confidence observations. If no claim qualifies, the default behavior is abstention and the provider is not called.
+The example uses the same SQLite learning database created by `examples/quickstart.py`. It passes corrections only as unverified guidance. The `allow_guidance_only=True` opt-in is appropriate here because the prompt asks for a workflow checklist, not factual answers about an external system. Do not use it for factual question answering.
 
-For caller-declared non-factual tasks (for example, applying a writing preference or test-generation workflow rule), the assembler supports an explicit `allow_guidance_only=True` opt-in. This allows unverified guidance to reach the provider while retaining its `unverified` provenance and the system policy that it is not factual evidence. Do not use this opt-in for factual question answering; it is not an intent classifier or a substitute for evidence and calibration.
+For factual tasks, omit that opt-in. Factual claims enter the generation context only when explicitly verified, contradiction-free, and admitted by an `AbstentionPolicy` backed by independently assessed confidence observations. If no claim qualifies, the default behavior is abstention and the provider is not called.
 
 Do not seed confidence calibration with guessed, synthetic, or model-generated labels. Start with actual independent assessments, use defensible scopes, and preserve their provenance. See the API contracts and tests for `LearningContextAssembler`, `AbstentionPolicy`, and `LearningAugmentedGenerator`.
 
