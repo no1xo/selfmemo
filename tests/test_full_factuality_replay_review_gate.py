@@ -9,6 +9,7 @@ from selfmemo import (
     FactualityEvaluationPlan,
     FactualityEvaluator,
     FactualityGateCriteria,
+    GenerationConfig,
     FactualityQualityGate,
     LearningContextAssembler,
     LearningEngine,
@@ -107,7 +108,10 @@ class FullFactualityReplayReviewGateTests(unittest.TestCase):
             dataset,
             criteria,
             code_revision=CODE_REVISION,
-            generation_config={"temperature": 0.0, "seed": 7},
+            generation_config={
+                "temperature": 0.0, "top_p": 1.0, "max_tokens": 64,
+                "stop": [], "seed": 7,
+            },
             created_at="2026-12-21T00:00:00+00:00",
         )
 
@@ -129,7 +133,8 @@ class FullFactualityReplayReviewGateTests(unittest.TestCase):
             # not used as an evaluator or source of ground truth.
             capture_provider = CaptureProvider()
             capture_report = FactualityEvaluator().evaluate(
-                dataset, capture_provider, context_builder, CaptureOnlyAssessor()
+                dataset, capture_provider, context_builder, CaptureOnlyAssessor(),
+                config=GenerationConfig(temperature=0.0, max_tokens=64, seed=7),
             )
             self.assertEqual(capture_provider.calls, 2)
 
@@ -162,6 +167,7 @@ class FullFactualityReplayReviewGateTests(unittest.TestCase):
                 replay,
                 context_builder,
                 ReviewedFactualityAssessor(review_store),
+                config=GenerationConfig(temperature=0.0, max_tokens=64, seed=7),
             )
             replay.assert_consumed()
             self.assertEqual(scored_report.cases[0].baseline_response, BASELINE)
