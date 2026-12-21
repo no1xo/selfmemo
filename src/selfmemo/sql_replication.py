@@ -151,16 +151,19 @@ class SQLReplicationEngine:
             raise ValueError("at least one SQL replica must be registered or selected")
         if any(not isinstance(backend_id, str) or not backend_id.strip() for backend_id in ids):
             raise ValueError("target_backend_ids must contain non-empty strings")
-        if len(set(ids)) != len(ids):
-            raise ValueError("target_backend_ids must not contain duplicates")
+        resolved = []
         for backend_id in ids:
             entry = self.registry.require("sql", backend_id)
-            if backend_id == self.primary_backend_id or entry.descriptor.role != "replica":
+            canonical_id = entry.descriptor.backend_id
+            if canonical_id == self.primary_backend_id or entry.descriptor.role != "replica":
                 raise ValueError(f"target {backend_id!r} is not a distinct SQL replica")
             for name in ("advance_replication_fence", "apply_replication_fenced"):
                 if not callable(getattr(entry.provider, name, None)):
-                    raise TypeError(f"replica {backend_id!r} does not support {name}")
-        return ids
+                    raise TypeError(f"replica {canonical_id!r} does not support {name}")
+            resolved.append(canonical_id)
+        if len(set(resolved)) != len(resolved):
+            raise ValueError("target_backend_ids must not contain duplicate backend identities")
+        return tuple(resolved)
 
     def upsert(self, document: Document, chunks: Sequence[Chunk],
                *, target_backend_ids: Sequence[str] | None = None):
