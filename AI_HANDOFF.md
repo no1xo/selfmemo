@@ -325,11 +325,11 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot refreshed after Phase 2.21 and the Multi-Agent documentation merge.
+Snapshot refreshed after Phase 2.21, the Multi-Agent documentation merge, and the pinned GitHub-hosted runtime validation follow-up.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
-- Current main HEAD: `d680b2f5084f700ffa173aaf5d7a23e8778e177d`.
+- Current main HEAD: `810f9ab239cadc29b0794e3c049f42975468566f`.
 - Phase 2.12: merged via PR #91; merge commit `76771b03dc52448d2ed92df97125c0fc4f7df099`; post-merge CI Run #1043 passed.
 - Phase 2.13: merged via PR #92; merge commit `fa9d014c552b2b44c4bdb12e19138778ab6aa367`; PR CI Run #1050 and post-merge main CI Run #1051 passed.
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
@@ -341,6 +341,7 @@ Snapshot refreshed after Phase 2.21 and the Multi-Agent documentation merge.
 - Phase 2.19: merged via PR #104; PR CI Run #1093 and post-merge main CI Run #1094 passed. Schema-v2 manifests hash every model shard, auxiliary inference artifact, and runtime binary.
 - Phase 2.20: merged via PR #106; PR CI Run #1097 and post-merge main CI Run #1098 passed. The standard-library-only local CLI generates and verifies schema-v2 manifests without persisting private input JSON or absolute local paths.
 - Phase 2.21: merged via PR #108 as `b9c7d3b81e811ad6fcd975b484b539948823d405`. GitHub-hosted CPU-only Qwen3-0.6B/llama.cpp smoke performed real chat-completions inference and verified a schema-v2 runtime manifest. Workflow Run #50793145009 and post-merge main CI Run #1104 (`50794831377`) passed. Evidence artifact ID `17433064633`, digest `sha256:ffa1b96e8ea12fe384f00c80a1a84604739d8b2a0a6fe80b357078cf364469c7`, expires `2027-01-20T11:48:30Z`. It excludes model weights and private input JSON and proves runtime wiring only, not factuality improvement.
+- Phase 2.21 runner reproducibility follow-up: PR #112 merged as `810f9ab239cadc29b0794e3c049f42975468566f`. The Qwen3-0.6B GGUF is downloaded from immutable revision `23749fefcc72300e3a2ad315e1317431b06b590a` and fails closed unless its exact 639,446,688-byte size and SHA-256 `9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031` match. llama.cpp is built from immutable commit `ca717f3052fc52acb9c0849df901ced6dab34150`. GitHub-hosted workflow Run #4 (`50799630244`) completed successfully, including real inference and schema-v2 manifest verification; PR unit/integration CI Run `50799630180` passed. Evidence artifact ID `17436848108`, digest `sha256:3ace274aee0ea8be402f2e36be97c4019646cba45421c25547462c21fe05790c`, expires `2027-01-20T12:28:00Z`. It contains no model weights or private input JSON. The runner manifest attests only to runner-downloaded/built files; it does not attest to the model/runtime files on a developer workstation. Post-merge main CI Run `50800907442` was still in progress at this snapshot.
 - Handoff/runbook update PR #109 merged as `c1ab1e4a289a827b36ca4cc0d2edad80bd03490b`; PR CI Run #1106 passed. Its post-merge main CI was superseded by later main CI validation.
 - Multi-Agent engineering contract merged via PR #110 as `d680b2f5084f700ffa173aaf5d7a23e8778e177d`. Repository `AGENTS.md` and `docs/multi-agent/` role/protocol documents are now present. Post-merge main CI Run #1108 (`50798593901`) completed successfully: all unit and integration jobs passed; extended benchmark jobs were skipped as designed. These Markdown contracts do not launch agent processes; no AI-agent runtime or scheduler has been installed.
 - Runbook: `docs/final-validation-runbook.md`.
