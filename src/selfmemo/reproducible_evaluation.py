@@ -1,7 +1,7 @@
 """Deterministic provenance and integrity envelope for factuality evaluations."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 import hashlib
 import json
 import re
