@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 import json
+import math
 from typing import Callable, Mapping, Protocol, Sequence
 
 from .learning_context import LearningContextPacket
@@ -647,6 +648,15 @@ class FactualityEvaluator:
                     )
                 if not isinstance(confidence_scope, str) or not confidence_scope.strip():
                     raise ValueError("confidence scope resolver must return a non-empty string")
+                if predicted_confidence is not None:
+                    if isinstance(predicted_confidence, bool) or not isinstance(
+                        predicted_confidence, (int, float)
+                    ):
+                        raise TypeError("predicted confidence must be a number")
+                    if not math.isfinite(predicted_confidence) or not 0.0 <= predicted_confidence <= 1.0:
+                        raise ValueError(
+                            "predicted confidence must be finite and between 0 and 1"
+                        )
                 prepared_feedback.append((
                     case, response, assessment, predicted_confidence, confidence_scope,
                 ))
