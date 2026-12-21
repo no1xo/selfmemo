@@ -63,9 +63,11 @@ The capture phase creates:
   settings, reviewer allowlist, and local provider configuration.
 
 The runner creates a fresh SQLite review ledger at `review_db`. Do not reuse
-that path for another capture. If a capture is interrupted, preserve its
-artifacts for diagnosis and use a new output directory and review DB for a
-fresh run.
+that path for another capture. The score phase verifies that the ledger is
+still byte-identical to its empty capture-time state before importing review
+submissions. Scoring is intentionally one-shot: if a score run is interrupted
+after any reviews have been imported, preserve the artifacts for diagnosis and
+start a fresh capture with a new output directory and review DB.
 
 ## 2. Independent review
 
