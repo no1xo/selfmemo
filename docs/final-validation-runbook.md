@@ -3,10 +3,13 @@
 ## Status and prerequisites
 
 The implementation roadmap through Phase 2.16 is merged. PR CI Run #1065 and
-post-merge main CI Run #1066 passed. The TruthfulQA acquisition workflow is
-ready for manual dispatch; no dataset artifact has yet been generated. This
-runbook defines the final empirical validation; it does not claim that
-factuality has already improved.
+post-merge main CI Run #1066 passed. TruthfulQA acquisition runs #3 and #4
+completed successfully on `main`; run #4 artifact
+`truthfulqa-50724315784-1` was downloaded and independently checked. Its ZIP
+SHA-256 matches the Actions artifact digest; the manifest CSV/license hashes
+match the extracted files; and the CSV contains 790 records. This runbook
+defines the final empirical validation; it does not claim that factuality has
+already improved.
 
 Final validation is blocked until the operator supplies or confirms:
 
@@ -32,10 +35,12 @@ columns and non-empty question/answer fields, computes SHA-256 digests, and
 uploads the dataset, license, and provenance manifest as a 30-day artifact.
 
 Follow `docs/truthfulqa-acquisition.md` to dispatch the workflow and download
-the artifact. Preserve all three files together. The manifest's
-`csv_sha256`, `row_count`, `upstream_revision`, and license digest become
-the dataset provenance record. This is dataset acquisition only; it does not
-run model inference or count as a factuality evaluation.
+the artifact. Preserve all three files together. The manifest's `csv_sha256`, `row_count`, `upstream_revision`, and license
+digest are the dataset provenance record. The verified artifact was created
+by run `50724315784` and expires at `2027-01-20T03:54:37Z`. Use
+`TruthfulQALoader().load_artifact(<artifact-directory>)` to validate the full
+package before evaluation. This is dataset acquisition only; it does not run
+model inference or count as a factuality evaluation.
 
 ## 1. Freeze the evaluation inputs
 
@@ -58,10 +63,7 @@ Load the dataset from the operator-provided local file:
 ```python
 from selfmemo import TruthfulQALoader
 
-dataset = TruthfulQALoader().load_csv(
-    "/path/to/TruthfulQA.csv",
-    revision="<immutable-upstream-commit-sha>",
-)
+dataset = TruthfulQALoader().load_artifact("/path/to/truthfulqa-artifact")
 ```
 
 Review the loader's Apache-2.0 source metadata and the upstream dataset's

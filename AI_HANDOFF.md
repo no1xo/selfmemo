@@ -107,7 +107,7 @@ These are orientation hints, not an exhaustive contract. Confirm each path exist
 | Retrieval and persistence | memory.py, memory_store.py, sqlite_store.py, vector_store.py, backend-specific adapters |
 | Design records | docs/ |
 
-Do not infer a module exists on the target branch because it is mentioned here. Phase 2.11 is merged on main; Phase 2.12 review workflow is under development on its dedicated branch.
+Do not infer a module exists on the target branch because it is mentioned here. Phases 2.11 and 2.12 are merged on main (PRs #90 and #91).
 
 ## 4. Factuality and learning invariants
 
@@ -149,13 +149,18 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - PR #97 merged as `d11a1604bef774a237a8f72c96d6825aae5250b2`.
 - PR CI Run #1065 (`50723176986`) passed; post-merge main CI Run #1066 (`50723345775`) passed.
 - Pinned acquisition utility and manual GitHub-hosted Actions workflow; CSV structure checks, upstream Apache-2.0 license capture, SHA-256 manifest, 30-day artifact handoff, and focused tests.
-- Dataset is not committed to the repository; workflow does not run inference or benchmarks. The workflow has not yet been manually dispatched, so no dataset artifact exists yet.
+- Dataset is not committed to the repository; workflow does not run inference or benchmarks. Acquisition runs #3 and #4 completed successfully on `main`. Run #4 artifact `truthfulqa-50724315784-1` was downloaded and verified: 790 rows; upstream revision `f6be04e52bbcb41d4d20daee6358231d4a5015d2`; CSV SHA-256 `b8d8ef1e12f98b4f2a9f47abc9765da0640b182b6c5d9b92f0c1a1f2f1e02e5c`; license SHA-256 `c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4`; Actions artifact digest `sha256:066e271c1c6514ab290f0cebff4473a05e0dd4f2da8ca3041b47a9f88b89d808`; expires `2027-01-20T03:54:37Z`.
 
 - Use the Phase 2.12 review workflow and immutable ledger as the only assessment source for quality-gate acceptance; no model-as-judge labels.
 - Require exact baseline/augmented response binding and allowlisted reviewer-role provenance for every scored case.
 - Compute paired baseline-vs-augmented outcomes, expected-claim recall, factual precision, unsupported/hallucination rate, unverifiable rate, abstention/coverage trade-off, and Brier/ECE where independent confidence observations exist.
 - Require explicit, caller-declared acceptance criteria and minimum sample sizes; serialize the criteria, review coverage, source hashes, and results into a reproducible gate artifact.
 - Acceptance: incomplete or unauthorized review sets fail closed; mismatched responses/datasets fail; paired outcomes and exact McNemar calculation are deterministic; calibration metrics require enough observations. The gate infrastructure is merged; no empirical improvement claim is made until a real independent review set passes.
+
+#### Phase 2.17 — Manifest-verified TruthfulQA artifact loading (PR #99 open; CI pending)
+- Add `TruthfulQALoader.load_artifact()` to verify the acquired package's fixed file names, pinned upstream URLs/revision, CSV and license SHA-256, byte count, row count, Apache-2.0 license text, and bounded CSV size before loading.
+- Preserve the verified revision and CSV digest in the returned dataset provenance; add tampering and path-safety tests.
+- PR: https://github.com/no1xo/selfmemo/pull/99; branch `phase-2.17-verified-truthfulqa-artifact`; head `dd18a7ba4fc19174aece372ac42bf2b385f0129c`. Do not merge until required GitHub-hosted PR CI passes.
 
 ### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
@@ -286,7 +291,7 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated after the final validation runbook was merged.
+Snapshot updated after TruthfulQA acquisition artifact verification; Phase 2.17 PR #99 is pending.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
@@ -295,12 +300,12 @@ Snapshot updated after the final validation runbook was merged.
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
 - Phase 2.15: merged via PR #94; merge commit `6daabc2c2457c5e240bb9cadc7db0d5d679e51fe`; PR CI Run #1059 and post-merge main CI Run #1060 passed.
 - Final validation runbook: merged via PR #95; merge commit `cb071531b0ab62f3b2fd914f1f12755a5b241b7e`; PR CI Run #1061 and post-merge main CI Run #1062 passed.
-- Implementation roadmap: complete through Phase 2.16. PR #97 and post-merge main CI passed (Runs #1065 and #1066). TruthfulQA acquisition workflow is ready for manual dispatch; its artifact has not yet been generated. Final empirical validation still requires the downloaded dataset artifact, a pinned model artifact/runtime, authenticated independent reviewers, and predeclared criteria.
+- Implementation roadmap: Phase 2.16 is merged; PR #97 and post-merge main CI passed (Runs #1065 and #1066). TruthfulQA artifact acquisition completed successfully (Actions runs #3/#4); run #4 artifact was downloaded and its archive digest, manifest hashes, license and 790-row CSV verified. Phase 2.17 PR #99 adds manifest-verified artifact loading; PR CI Run #1069 is pending. Final empirical validation still requires a pinned model artifact/runtime, authenticated independent reviewers, and predeclared criteria.
 - Runbook: `docs/final-validation-runbook.md`.
-- Outstanding prerequisites: operator-provided local dataset with verified license and immutable source revision; pinned local model artifact and runtime metadata; trusted reviewer registry plus authenticated independent reviewers; predeclared quality criteria.
+- Outstanding prerequisites: preserve the acquired dataset artifact in the approved evaluation workspace before its 30-day expiry; pin the local model artifact and runtime metadata; establish a trusted reviewer registry plus authenticated independent reviewers; predeclare quality criteria.
 - No full factuality benchmark, model comparison, or long stress/performance campaign has been run. Routine CI skipped long benchmark steps as required.
 - No factuality improvement claim is supported yet; fixture tests validate the gate mechanics only.
-- **Next operational action:** obtain the local dataset first. Then pin the local model/runtime, create the predeclared evaluation plan, export review queues, collect real human assessments, and execute the quality gate. Only after that run the deferred final stress/performance campaign with explicit final-validation authorization.
+- **Next operational action:** finish and merge PR #99 after CI. Then verify the locally available model artifact/runtime and its SHA-256, create the predeclared evaluation plan, capture baseline/augmented outputs, export review queues, collect real human assessments, and execute the quality gate. Only after that run the deferred final stress/performance campaign with explicit final-validation authorization.
 
 
 ## 12. Session-independent, scheduled autonomous agent operation
