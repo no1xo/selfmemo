@@ -458,7 +458,7 @@ class ConsoleState:
         text = str(value)[:limit]
         text = re.sub(r"(?i)Bearer\s+[^\s,;]+", "Bearer [REDACTED]", text)
         text = re.sub(
-            r"""(?i)(["']?(?:api[_-]?key|authorization|password|passwd|secret|access[_-]?token|refresh[_-]?token)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)""",
+            r"""(?i)(["']?(?:api[_-]?key|authorization|password|passwd|secret|access[_-]?token|refresh[_-]?token|token|cookie|set-cookie|session(?:[_-]?id)?|private[_-]?key|credential)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)""",
             r"\1[REDACTED]", text,
         )
         text = re.sub(
@@ -470,11 +470,23 @@ class ConsoleState:
         self, *, layer: str, event: str, request_id: str | None = None,
         details: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        safe_details = {
-            str(key)[:80]: self._redact_diagnostic_text(value)
-            for key, value in (details or {}).items()
-            if value is not None
-        }
+        sensitive_key = re.compile(
+            r"(?:^|[_-])(?:api[_-]?key|authorization|password|passwd|secret|"
+            r"access[_-]?token|refresh[_-]?token|token|cookie|set-cookie|"
+            r"session(?:[_-]?id)?|private[_-]?key|credential)(?:$|[_-])",
+            re.IGNORECASE,
+        )
+        safe_details: dict[str, str] = {}
+        for index, (key, value) in enumerate((details or {}).items()):
+            if index >= 32:
+                break
+            if value is None:
+                continue
+            safe_key = str(key)[:80]
+            safe_details[safe_key] = (
+                "[REDACTED]" if sensitive_key.search(safe_key)
+                else self._redact_diagnostic_text(value)
+            )
         entry = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "request_id": self._redact_diagnostic_text(request_id or str(uuid4()), 128),
