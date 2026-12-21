@@ -625,7 +625,12 @@ class FactualityEvaluator:
         # Persist only after all cases have been evaluated. This prevents a
         # correction from an earlier case leaking into later cases in the same run.
         if feedback_recorder is not None:
-            feedback_ids: dict[str, tuple[str, str]] = {}
+            # Resolve every caller-provided confidence callback before the first
+            # persistent write. A late callback failure must not leave a partial
+            # learning/calibration batch behind.
+            prepared_feedback: list[
+                tuple[FactualityCase, GenerationResponse, FactualityAssessment, float | None, str]
+            ] = []
             for case, response, assessment in pending_feedback:
                 predicted_confidence = (
                     confidence_extractor(response)
@@ -642,6 +647,12 @@ class FactualityEvaluator:
                     )
                 if not isinstance(confidence_scope, str) or not confidence_scope.strip():
                     raise ValueError("confidence scope resolver must return a non-empty string")
+                prepared_feedback.append((
+                    case, response, assessment, predicted_confidence, confidence_scope,
+                ))
+
+            feedback_ids: dict[str, tuple[str, str]] = {}
+            for case, response, assessment, predicted_confidence, confidence_scope in prepared_feedback:
                 feedback_result = feedback_recorder.record(
                     case=case,
                     response=response,
