@@ -31,8 +31,9 @@ weights.
 - Abstained augmented responses are not turned into fabricated training
   targets.
 - All exported examples retain case, response digest, reviewer metadata,
-  evidence IDs, and source references. Output is deterministic and
-  content-addressed.
+  evidence IDs, and source references. The dataset sidecar also binds the
+  source URI, license, immutable revision, source SHA-256, and canonical
+  dataset fingerprint. Output is deterministic and content-addressed.
 
 ClaimCorrection.evidence_ids is optional for backward compatibility with
 older review records. A correction without evidence IDs remains reviewable but
