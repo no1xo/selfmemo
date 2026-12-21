@@ -21,7 +21,9 @@ New manifests use schema version 2. The model record contains:
 The top-level auxiliary artifact list records files that affect inference but
 are not model weight shards, such as PLE/lookup caches, draft-model weights,
 adapters, or other runtime-loaded assets. Its list, total byte count, and
-canonical digest are also bound into the manifest hash.
+canonical digest are also bound into the manifest hash. Auxiliary file bytes
+are pinned here; when an auxiliary artifact has an independent upstream source
+or generation procedure, record that source/revision/license separately.
 
 The API accepts one model path or a sequence of model paths:
 
