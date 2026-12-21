@@ -265,7 +265,7 @@ class SQLReplicationEngine:
                     # lease acquisition, and replaying that stale snapshot can
                     # regress the replica.
                     items = self.primary.pending_replication(
-                        limit=limit, target_backend_id=target_id
+                        limit=len(items), target_backend_id=target_id
                     )
                     if not items:
                         return 0, 0, 0, 0, failures
