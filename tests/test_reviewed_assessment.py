@@ -1,5 +1,8 @@
+import json
 import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 
 from selfmemo import (
     FactualityAssessment,
@@ -122,6 +125,50 @@ class ReviewedAssessmentStoreTests(unittest.TestCase):
     def test_jsonl_import_rejects_malformed_records(self):
         with self.assertRaisesRegex(ValueError, "line 1"):
             self.store.import_jsonl("{not-json}")
+
+    def test_existing_database_is_migrated_with_default_reviewer_role(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "legacy.sqlite3"
+            connection = sqlite3.connect(database)
+            connection.execute("""
+                CREATE TABLE reviewed_assessments (
+                    case_id TEXT NOT NULL,
+                    response_sha256 TEXT NOT NULL,
+                    assessed_by TEXT NOT NULL,
+                    rationale TEXT NOT NULL,
+                    assessment_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(case_id, response_sha256)
+                )
+            """)
+            payload = json.dumps({
+                "asserted_claims": [self.response],
+                "supported_claims": [self.response],
+                "unsupported_claims": [],
+                "unverifiable_claims": [],
+                "corrections": [],
+                "evidence_ids_by_claim": {self.response: ["security-evidence"]},
+            })
+            import hashlib
+            digest = hashlib.sha256(self.response.encode("utf-8")).hexdigest()
+            connection.execute("""
+                INSERT INTO reviewed_assessments
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (
+                self.case.id, digest, "legacy-reviewer", "Legacy review",
+                payload, "2026-12-20T00:00:00+00:00",
+            ))
+            connection.commit()
+            connection.close()
+
+            migrated = SQLiteReviewedAssessmentStore(database)
+            try:
+                records = migrated.records()
+                self.assertEqual(len(records), 1)
+                self.assertEqual(records[0].assessor_role, "reviewer")
+                self.assertEqual(records[0].assessment, self.assessment)
+            finally:
+                migrated.close()
 
     def test_invalid_review_metadata_and_unreviewed_response_are_rejected(self):
         with self.assertRaises(ValueError):
