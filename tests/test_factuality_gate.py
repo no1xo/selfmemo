@@ -1,5 +1,6 @@
 import json
 import unittest
+from dataclasses import replace
 
 from selfmemo import (
     ConfidenceObservation,
@@ -260,6 +261,83 @@ class FactualityQualityGateTests(unittest.TestCase):
                 augmented_review_queue=self.augmented_queue,
             )
         empty_store.close()
+
+    def test_review_from_unregistered_reviewer_fails_closed(self):
+        restricted = ReviewedAssessmentWorkflow(
+            self.store,
+            reviewer_roles={"different-reviewer": "independent_reviewer"},
+        )
+        with self.assertRaisesRegex(ValueError, "missing or unauthorized"):
+            FactualityQualityGate(restricted).evaluate(
+                self.dataset,
+                self.report,
+                self.plan_and_run(self.criteria())[1],
+                self.plan_and_run(self.criteria())[0],
+                baseline_review_queue=self.baseline_queue,
+                augmented_review_queue=self.augmented_queue,
+            )
+
+    def test_abstained_cases_need_no_augmented_review_and_hit_coverage_gate(self):
+        original = self.report.cases[0]
+        abstained_case = replace(
+            original,
+            augmented_response=None,
+            augmented_assessment=FactualityAssessment((), (), (), ()),
+            abstained=True,
+            abstention_reasons=("no_admissible_verified_claims",),
+            augmented_provider=None,
+            augmented_model=None,
+            augmented_usage=None,
+        )
+        cases = (abstained_case, self.report.cases[1])
+        augmented_assessments = [
+            item.augmented_assessment for item in cases
+        ]
+        report = replace(
+            self.report,
+            augmented=FactualityEvaluator._metrics(self.dataset, augmented_assessments, 1),
+            cases=cases,
+        )
+        subset = FactualityDataset(
+            cases=(self.dataset.cases[1],),
+            name=self.dataset.name,
+            source_uri=self.dataset.source_uri,
+            source_license=self.dataset.source_license,
+            source_revision=self.dataset.source_revision,
+            source_sha256=self.dataset.source_sha256,
+        )
+        augmented_queue = self.workflow.export_queue(
+            subset, {"case-b": self.augmented_responses["case-b"]}
+        )
+        criteria = FactualityGateCriteria(
+            minimum_cases=2,
+            minimum_paired_cases=2,
+            maximum_abstention_rate=0.25,
+        )
+        plan = FactualityEvaluationPlan.create(
+            self.dataset, criteria, code_revision=CODE_REVISION,
+            generation_config=GENERATION_CONFIG,
+            created_at="2026-12-20T23:00:00+00:00",
+        )
+        run = ReproducibleFactualityRun.create(
+            self.dataset, report, code_revision=CODE_REVISION,
+            assessor_id="reviewer-pool",
+            assessment_source="immutable-reviewed-assessment-ledger",
+            assessment_revision="fixture-review-batch-1",
+            evaluation_plan_sha256=plan.plan_sha256,
+        )
+        artifact = FactualityQualityGate(self.workflow).evaluate(
+            self.dataset, report, run, plan,
+            baseline_review_queue=self.baseline_queue,
+            augmented_review_queue=augmented_queue,
+        )
+        self.assertFalse(artifact.passed)
+        self.assertEqual(artifact.metrics["augmented"]["abstention_rate"], 0.5)
+        self.assertEqual(artifact.review_provenance["reviewed_response_count"], 3)
+        self.assertIn(
+            "maximum_abstention_rate",
+            [item.name for item in artifact.checks if not item.passed],
+        )
 
     def test_exact_response_mismatch_is_rejected(self):
         altered = self.baseline_queue.replace(
