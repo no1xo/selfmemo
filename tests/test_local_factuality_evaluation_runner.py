@@ -50,6 +50,14 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 runner._write_once(path, '{"schema": 2}')
 
+    def test_context_store_digest_includes_uncheckpointed_wal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "learning.db"
+            database.write_bytes(b"sqlite-main-db")
+            before = runner._sqlite_store_digest(database)
+            Path(str(database) + "-wal").write_bytes(b"uncheckpointed-commit")
+            after = runner._sqlite_store_digest(database)
+            self.assertNotEqual(before, after)
     def test_evaluation_plan_round_trip_binds_dataset_runtime_and_settings(self):
         dataset = FactualityDataset(
             (FactualityCase("case-1", "Is this statement true?"),),
