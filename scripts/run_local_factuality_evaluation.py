@@ -308,6 +308,8 @@ def _load_runtime(
 ) -> ModelRuntimeManifest:
     try:
         source = manifest_path if manifest_path is not None else config["runtime_manifest_path"]
+        if source.is_symlink() or not source.is_file():
+            raise ValueError("runtime manifest file is missing or unsafe")
         payload = json.loads(source.read_text(encoding="utf-8"))
         manifest = ModelRuntimeManifest.from_dict(payload)
     except (OSError, json.JSONDecodeError, TypeError, ValueError) as exc:
@@ -452,14 +454,27 @@ def _plan_for_capture(dataset, config, runtime):
 
 def _capture(config: Mapping[str, object]) -> dict[str, object]:
     _verify_code_revision(config)
-    dataset = _load_dataset(config)
-    runtime = _load_runtime(config)
-    plan = _plan_for_capture(dataset, config, runtime)
+    # Validate source inputs, then freeze the exact dataset/runtime sidecars
+    # before any model inference begins.
+    _load_dataset(config)
+    _load_runtime(config)
     output = config["output_dir"]
     output.mkdir(parents=True, exist_ok=True)
     review_db = config["review_db"]
     if review_db.exists():
         raise FileExistsError("review_db must be a new path for each capture run")
+
+    source_dataset = config["dataset_artifact_dir"]
+    loader = TruthfulQALoader()
+    for filename in (loader.ARTIFACT_CSV, loader.ARTIFACT_LICENSE, loader.ARTIFACT_MANIFEST):
+        _write_once(output / "dataset" / filename, (source_dataset / filename).read_text(encoding="utf-8"))
+    _write_once(
+        output / "runtime_manifest.json",
+        config["runtime_manifest_path"].read_text(encoding="utf-8"),
+    )
+    dataset = _load_dataset(config, output / "dataset")
+    runtime = _load_runtime(config, output / "runtime_manifest.json")
+    plan = _plan_for_capture(dataset, config, runtime)
 
     with ExitStack() as stack:
         learning, knowledge, confidence = _open_stores(config, stack)
@@ -507,14 +522,14 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
     review_db_digest = _sqlite_store_digest(review_db)
     plan_json = json.dumps(_plan_payload(plan), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
     report_json = report.to_json()
-    dataset_root = config["dataset_artifact_dir"]
+    dataset_root = output / "dataset"
     loader = TruthfulQALoader()
     artifacts = {
         "evaluation_plan.json": plan_json,
         "capture_report.json": report_json,
         "captured_responses.json": replay_json,
         "baseline_review_queue.json": baseline_queue,
-        "runtime_manifest.json": config["runtime_manifest_path"].read_text(encoding="utf-8"),
+        "runtime_manifest.json": (output / "runtime_manifest.json").read_text(encoding="utf-8"),
         f"dataset/{loader.ARTIFACT_CSV}": (dataset_root / loader.ARTIFACT_CSV).read_text(encoding="utf-8"),
         f"dataset/{loader.ARTIFACT_LICENSE}": (dataset_root / loader.ARTIFACT_LICENSE).read_text(encoding="utf-8"),
         f"dataset/{loader.ARTIFACT_MANIFEST}": (dataset_root / loader.ARTIFACT_MANIFEST).read_text(encoding="utf-8"),
