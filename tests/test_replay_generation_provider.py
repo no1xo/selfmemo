@@ -82,6 +82,38 @@ class ReplayGenerationProviderTests(unittest.TestCase):
             )
             self.assertEqual(replay.remaining, 0)
 
+
+    def test_abstained_augmented_case_consumes_only_baseline_response(self):
+        dataset = FactualityDataset(
+            (FactualityCase("no-evidence", "unsupported factual prompt"),),
+            name="abstention-replay",
+        )
+        with (
+            SQLiteLearningStore() as learning_store,
+            SQLiteKnowledgeStore() as knowledge_store,
+        ):
+            assembler = LearningContextAssembler(
+                LearningEngine(learning_store), knowledge_store
+            )
+
+            def build_context(case):
+                return assembler.assemble(case.prompt, TokenBudget(10000))
+
+            captured_provider = FixedProvider()
+            report = FactualityEvaluator().evaluate(
+                dataset, captured_provider, build_context, LiteralPhraseAssessor()
+            )
+            self.assertTrue(report.cases[0].abstained)
+            self.assertEqual(captured_provider.calls, 1)
+
+            replay = ReplayGenerationProvider.from_report(dataset, report)
+            replayed = FactualityEvaluator().evaluate(
+                dataset, replay, build_context, LiteralPhraseAssessor()
+            )
+            replay.assert_consumed()
+            self.assertTrue(replayed.cases[0].abstained)
+            self.assertIsNone(replayed.cases[0].augmented_response)
+
     def test_replay_rejects_prompt_mismatch_exhaustion_and_unused_outputs(self):
         response = GenerationResponse(
             text="captured", provider="fixture", model="replay-fixture"
