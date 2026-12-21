@@ -228,7 +228,11 @@ saved before review and reloaded afterward:
 
 ```python
 from pathlib import Path
-from selfmemo import FactualityEvaluator, ReplayGenerationProvider
+from selfmemo import (
+    FactualityEvaluator,
+    ReplayGenerationProvider,
+    ReviewedFactualityAssessor,
+)
 
 # Immediately after the capture pass:
 capture = ReplayGenerationProvider.from_report(dataset, capture_report)
@@ -244,7 +248,7 @@ scored_report = FactualityEvaluator().evaluate(
     dataset,
     replay,
     frozen_context_builder,
-    ReviewedFactualityAssessor(review_workflow),
+    ReviewedFactualityAssessor(reviewed_assessment_store),
     # Keep feedback recording disabled during the measured run.
 )
 replay.assert_consumed()
