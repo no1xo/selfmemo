@@ -7,7 +7,6 @@ context. The resulting JSON packet is data, never executable instructions.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
 from typing import Mapping
 
 from .confidence import AbstentionPolicy
@@ -79,8 +78,9 @@ class LearningContextAssembler:
             raise ValueError("task must be a non-empty string")
         if not isinstance(budget, TokenBudget):
             raise TypeError("budget must be a TokenBudget")
-        if max_rules < 0 or max_claims < 0:
-            raise ValueError("max_rules and max_claims must be non-negative")
+        for name, value in (("max_rules", max_rules), ("max_claims", max_claims)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
         if not isinstance(scope, str) or not scope.strip():
             raise ValueError("scope must be a non-empty string")
 
