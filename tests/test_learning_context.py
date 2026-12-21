@@ -134,7 +134,7 @@ class LearningContextAssemblerTests(unittest.TestCase):
             claim_confidences={"positive": 0.95, "negative": 0.95},
         )
         self.assertEqual(packet.claims, ())
-        self.assertEqual({item.reason for item in packet.excluded_claims}, {"claim_conflicted"})
+        self.assertEqual({item.reason for item in packet.excluded_claims}, {"contradictory_evidence"})
         self.assertTrue(packet.abstention_required)
 
     def test_insufficient_calibration_forces_abstention(self):
