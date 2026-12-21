@@ -52,3 +52,32 @@ The manifest is an integrity record, not a digital signature. It records the
 files that were hashed locally, but it cannot prove the inference server
 actually loaded those files or used the declared settings. Preserve the exact
 server launch log/config separately.
+
+
+## GitHub-hosted runner evidence versus a local sidecar
+
+The Qwen runtime-validation workflow also creates and verifies a schema-v2
+manifest on a GitHub-hosted runner. That manifest describes only the exact
+model file downloaded and runtime binary built inside that ephemeral runner.
+It is valid evidence for that workflow run and its uploaded evidence artifact;
+it is **not** a manifest of files on a developer workstation.
+
+Do not copy a runner manifest and present it as proof of a local installation.
+For a local evaluation, run the CLI above on the machine that owns the exact
+model shards, auxiliary inference files, and runtime binary that will be used.
+The resulting sidecar must be generated from those files and the actual
+runtime options. Keep the private input JSON local; preserve and share only the
+verified `runtime-manifest.json`.
+
+The two workflows are complementary:
+
+- **Runner validation:** proves that the pinned, reproducible CI model/runtime
+  pair can start, perform a real inference request, and produce a valid
+  schema-v2 manifest.
+- **Local validation:** binds the actual local model/runtime file set and
+  declared options to the evaluation artifacts.
+
+Neither manifest is a digital signature or proof that a particular inference
+process loaded the declared files. Preserve the server launch evidence and
+runtime configuration separately, and never infer factuality improvement from
+a successful runtime smoke test.
