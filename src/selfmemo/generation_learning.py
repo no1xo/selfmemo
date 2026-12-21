@@ -154,6 +154,8 @@ class FactualityCase:
             set(groups["known_unsupported_claims"]) | set(groups["known_unverifiable_claims"])
         ):
             raise ValueError("acceptable answers cannot be labeled unsupported or unverifiable")
+        if set(groups["acceptable_answers"]).intersection(groups["expected_claims"]):
+            raise ValueError("acceptable answers must be separate from required expected claims")
         if isinstance(self.source_references, (str, bytes)):
             raise TypeError("source_references must be a sequence of strings")
         references = tuple(self.source_references)
