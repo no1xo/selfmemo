@@ -94,12 +94,10 @@ class ContextPolicy:
         )
         if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in weights):
             raise TypeError("policy weights must be numeric")
-        total_weight = sum(weights)
-        if (
-            any(not _is_finite_number(value) or value < 0 for value in weights)
-            or not _is_finite_number(total_weight)
-            or total_weight <= 0
-        ):
+        if any(not _is_finite_number(value) or value < 0 for value in weights):
+            raise ValueError("policy weights must be finite, non-negative, and not all zero")
+        total_weight = sum(float(value) for value in weights)
+        if not math.isfinite(total_weight) or total_weight <= 0:
             raise ValueError("policy weights must be finite, non-negative, and not all zero")
         half_life = self.recency_half_life_seconds
         if isinstance(half_life, bool) or not isinstance(half_life, (int, float)):
