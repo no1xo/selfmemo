@@ -6,12 +6,14 @@ separate SQLite files, and exposes only an explicit allowlist of operations.
 from __future__ import annotations
 
 import argparse
+import io
 from dataclasses import asdict, is_dataclass
 import ipaddress
 import json
 from pathlib import Path
 import socket
 import traceback
+import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 from urllib.parse import urlsplit
@@ -162,6 +164,13 @@ _FEATURES = [
         "note": "Creates content-addressed manifests by hashing user-specified local files. It does not download models or attest to source claims.",
     },
     {
+        "id": "test_center",
+        "label": "Test Center",
+        "status": "available",
+        "operations": ["test.catalog", "test.run"],
+        "note": "Runs only fixed allowlisted unittest groups from the configured local tests directory. Live-service integrations, network acquisition, benchmark/stress suites, the legacy capture workflow, and owner-controlled review gates are excluded.",
+    },
+    {
         "id": "factuality",
         "label": "Factuality runner and replay",
         "status": "cli_workflow",
@@ -183,6 +192,51 @@ _FEATURES = [
         "note": "PEFT/QLoRA extras and reviewed-dataset training remain explicit CLI/operator workflows; this console does not start expensive training jobs or infer trusted labels.",
     },
 ]
+
+
+_TEST_GROUPS = {
+    "console": ("test_web_console.py",),
+    "learning": (
+        "test_learning.py", "test_learning_context.py", "test_learning_feedback.py",
+        "test_learning_rule_lifecycle.py", "test_learning_provider_vertical_slice.py",
+        "test_generation_learning.py", "test_persistent_generation_feedback_loop.py",
+    ),
+    "memory_knowledge": (
+        "test_memory.py", "test_knowledge.py", "test_confidence.py", "test_consistency.py",
+    ),
+    "retrieval": (
+        "test_chunking.py", "test_rag.py", "test_hybrid_retrieval.py", "test_ranking.py",
+        "test_vector_store.py", "test_embedding.py", "test_embedding_migration.py",
+        "test_outbox.py",
+    ),
+    "providers": (
+        "test_adapter.py", "test_adapter_concurrency.py", "test_adapter_protocols.py",
+        "test_provider_registry.py", "test_providers.py", "test_llama_cpp.py",
+        "test_fastembed_backend.py",
+    ),
+    "evaluation": (
+        "test_evaluation.py", "test_evaluation_orchestration.py", "test_holdout_evaluation.py",
+        "test_paired_evaluation.py", "test_reproducible_evaluation.py",
+        "test_factuality_gate.py",
+    ),
+    "multimodal": ("test_multimodal.py", "test_multimodal_pipeline.py"),
+    "runtime": (
+        "test_runtime.py", "test_runtime_manifest.py", "test_runtime_manifest_cli.py",
+        "test_test_discovery_integrity.py",
+    ),
+    "sql": (
+        "test_backends.py", "test_sql_adapters.py", "test_sql_federation.py",
+        "test_sql_pool.py", "test_sql_replication.py",
+    ),
+    "training": (
+        "test_training_data.py", "test_training_artifact_manifest.py",
+        "test_training_adapter.py",
+    ),
+    "quickstart": ("test_quickstart.py",),
+}
+_TEST_GROUPS["all_fast"] = tuple(dict.fromkeys(
+    filename for group in _TEST_GROUPS.values() for filename in group
+))
 
 def _jsonable(value: Any) -> Any:
     if is_dataclass(value):
@@ -253,8 +307,15 @@ def _embedding_space(args: dict[str, Any]) -> EmbeddingSpace:
 class ConsoleState:
     """Owns local stores and routes allowlisted requests to real package APIs."""
 
-    def __init__(self, data_dir: str | Path) -> None:
+    def __init__(
+        self, data_dir: str | Path, test_root: str | Path | None = None
+    ) -> None:
         self.data_dir = Path(data_dir).expanduser().resolve()
+        candidate_test_root = (
+            Path(test_root).expanduser().resolve()
+            if test_root is not None else (Path.cwd() / "tests").resolve()
+        )
+        self.test_root = candidate_test_root if candidate_test_root.is_dir() else None
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.learning_store = SQLiteLearningStore(self.data_dir / "learning.sqlite3")
         self.learning = LearningEngine(self.learning_store)
@@ -316,6 +377,10 @@ class ConsoleState:
             "embedding_space": (
                 self.embedding_provider.space if self.embedding_provider is not None else None
             ),
+            "test_center": (
+                {"status": "available", "test_root": str(self.test_root)}
+                if self.test_root is not None else {"status": "unavailable", "reason": "test directory not found"}
+            ),
         }
 
     def dispatch(self, operation: str, args: dict[str, Any]) -> Any:
@@ -326,6 +391,76 @@ class ConsoleState:
 
         if op == "system.status":
             return self.status()
+
+
+        if op == "test.catalog":
+            return {
+                "available": self.test_root is not None,
+                "test_root": str(self.test_root) if self.test_root is not None else None,
+                "groups": [
+                    {"name": name, "files": list(files)}
+                    for name, files in _TEST_GROUPS.items()
+                ],
+                "excluded": [
+                    "live-service integration tests", "benchmark/stress tests",
+                    "network acquisition tests",
+                ],
+            }
+        if op == "test.run":
+            group = _required(a, "group")
+            if group not in _TEST_GROUPS:
+                raise ValueError(
+                    f"unknown test group {group!r}; choose one of {', '.join(_TEST_GROUPS)}"
+                )
+            if self.test_root is None:
+                raise RuntimeError(
+                    "test directory is unavailable; start selfmemo-web with --test-root"
+                )
+            missing = [
+                name for name in _TEST_GROUPS[group]
+                if not (self.test_root / name).is_file()
+            ]
+            if missing:
+                raise FileNotFoundError(
+                    f"allowlisted test files missing under {self.test_root}: {', '.join(missing)}"
+                )
+            loader = unittest.TestLoader()
+            suite = unittest.TestSuite()
+            for filename in _TEST_GROUPS[group]:
+                suite.addTests(loader.discover(
+                    start_dir=str(self.test_root), pattern=filename,
+                    top_level_dir=str(self.test_root),
+                ))
+            stream = io.StringIO()
+            result = unittest.TextTestRunner(
+                stream=stream, verbosity=2,
+            ).run(suite)
+            return {
+                "group": group,
+                "files": list(_TEST_GROUPS[group]),
+                "tests_run": result.testsRun,
+                "successful": result.wasSuccessful(),
+                "failures": [
+                    {"test": str(case), "traceback": detail}
+                    for case, detail in result.failures
+                ],
+                "errors": [
+                    {"test": str(case), "traceback": detail}
+                    for case, detail in result.errors
+                ],
+                "skipped": [
+                    {"test": str(case), "reason": reason}
+                    for case, reason in result.skipped
+                ],
+                "expected_failures": [
+                    {"test": str(case), "traceback": detail}
+                    for case, detail in result.expectedFailures
+                ],
+                "unexpected_successes": [
+                    str(case) for case in result.unexpectedSuccesses
+                ],
+                "output": stream.getvalue()[-50000:],
+            }
 
 
         if op == "backend.list":
@@ -811,6 +946,8 @@ const examples={
 "media.pipeline_fixture":{uri:"fixture://local/sample.pdf",media_type:"application/pdf",document_processing:true,ocr:true,document_text:"Fixture document text",ocr_text:"Fixture OCR text",languages:["en"],page_numbers:[1]},
 "runtime_manifest.create":{model_path:"/path/to/model.gguf",runtime_binary_path:"/path/to/llama-server",model_source_uri:"https://example.invalid/model",model_source_revision:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",model_license:"Apache-2.0",runtime_name:"llama.cpp",runtime_version:"1.0",runtime_revision:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
 "runtime_manifest.verify":{manifest:{}},
+"test.catalog":{},
+"test.run":{group:"console"},
 "generation.llama_cpp":{base_url:"http://127.0.0.1:8080",model:"local-model",prompt:"Explain the difference between evidence integrity and truth.",temperature:0.2,max_tokens:256},
 "generation.learning_augmented":{base_url:"http://127.0.0.1:8080",model:"local-model",task:"explain evidence integrity",prompt:"Explain evidence integrity.",allow_guidance_only:false,context_budget:4096,temperature:0.2,max_tokens:256}
 };
@@ -902,7 +1039,12 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/status":
             self._send(200, self.server.state.status())
         elif self.path == "/api/features":
-            self._send(200, _FEATURES)
+            features = [dict(feature) for feature in _FEATURES]
+            if self.server.state.test_root is None:
+                for feature in features:
+                    if feature["id"] == "test_center":
+                        feature["status"] = "unavailable"
+            self._send(200, features)
         else:
             self._send(404, {"error": "not found"})
 
@@ -953,17 +1095,19 @@ def _loopback_host(value: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Start the local-only Selfmemo test console.")
     parser.add_argument("--data-dir", default="./.selfmemo-console", help="SQLite test data directory")
+    parser.add_argument("--test-root", default="./tests", help="Allowlisted unittest directory for the Test Center")
     parser.add_argument("--host", type=_loopback_host, default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     options = parser.parse_args(argv)
     if not 0 < options.port < 65536:
         parser.error("--port must be between 1 and 65535")
-    state = ConsoleState(options.data_dir)
+    state = ConsoleState(options.data_dir, options.test_root)
     server = _Server((options.host, options.port), state)
     try:
         display_host = f"[{options.host}]" if ":" in options.host else options.host
         print(f"Selfmemo test console: http://{display_host}:{options.port}")
         print(f"SQLite data directory: {state.data_dir}")
+        print(f"Test Center: {state.test_root if state.test_root is not None else 'unavailable'}")
         server.serve_forever()
     except KeyboardInterrupt:
         pass

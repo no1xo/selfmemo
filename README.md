@@ -1229,7 +1229,7 @@ Install the package, then start the dependency-free test console:
 
 ```bash
 python -m pip install .
-selfmemo-web --host 127.0.0.1 --port 8765 --data-dir ./.selfmemo-console
+selfmemo-web --host 127.0.0.1 --port 8765 --data-dir ./.selfmemo-console --test-root ./tests
 ```
 
 Open `http://127.0.0.1:8765`. The console is a technical test surface, not a customer-facing product. It calls the real Python APIs for persistent learning, memory lifecycle, evidence/claims, confidence/abstention, lexical RAG, and provider-neutral learning-augmented generation. Data is written to separate local SQLite databases under the selected data directory.
@@ -1271,3 +1271,14 @@ replication journal, fencing, and lease contracts. The built-in `SQLiteStore`
 does not implement that contract. PostgreSQL/MySQL/MariaDB replication must be
 tested against an explicitly configured DBAPI backend, not a simulated SQLite
 replica.
+
+
+### Test Center
+
+The browser Test Center can run fixed `unittest` groups from the configured
+`--test-root`. It exposes group discovery and test execution without shell
+commands or arbitrary module paths. The `all_fast` group combines the
+allowlisted unit/contract groups. Live-service integrations, benchmark/stress
+tests, network acquisition, the legacy capture workflow, and owner-controlled
+review gates are intentionally excluded. Run the console from the repository
+root or pass the tests directory explicitly.

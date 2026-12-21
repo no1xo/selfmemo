@@ -408,5 +408,36 @@ class WebConsoleTests(unittest.TestCase):
                 state.close()
 
 
+    def test_test_center_catalog_is_allowlisted_and_excludes_owner_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory), test_root=Path(__file__).parent)
+            try:
+                catalog = state.dispatch("test.catalog", {})
+                self.assertTrue(catalog["available"])
+                groups = {item["name"]: item["files"] for item in catalog["groups"]}
+                self.assertIn("all_fast", groups)
+                self.assertNotIn("review_contracts", groups)
+                files = set(groups["all_fast"])
+                self.assertNotIn("test_full_factuality_replay_review_gate.py", files)
+                self.assertNotIn("test_local_factuality_evaluation_runner.py", files)
+                self.assertFalse(any("benchmark" in name or "integration" in name for name in files))
+                with self.assertRaisesRegex(ValueError, "unknown test group"):
+                    state.dispatch("test.run", {"group": "arbitrary-path"})
+            finally:
+                state.close()
+
+
+    def test_test_center_executes_only_a_named_unittest_group(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory), test_root=Path(__file__).parent)
+            try:
+                result = state.dispatch("test.run", {"group": "quickstart"})
+                self.assertTrue(result["successful"], result["output"])
+                self.assertGreater(result["tests_run"], 0)
+                self.assertEqual(result["group"], "quickstart")
+            finally:
+                state.close()
+
+
 if __name__ == "__main__":
     unittest.main()
