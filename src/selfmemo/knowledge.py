@@ -231,6 +231,7 @@ class SQLiteKnowledgeStore:
         rows = self._connection.execute("""
             SELECT id FROM knowledge_claims
             WHERE proposition_key=? AND polarity<>? AND id<>?
+              AND status<>'rejected'
             ORDER BY created_at, id
         """, (claim.proposition_key, int(claim.polarity), claim.id)).fetchall()
         return [self.get_claim(row["id"]) for row in rows]
@@ -244,6 +245,7 @@ class SQLiteKnowledgeStore:
                 SELECT 1 FROM knowledge_claims other
                 WHERE other.proposition_key=c.proposition_key
                   AND other.polarity<>c.polarity
+                  AND other.status<>'rejected'
               )
         """
         params: tuple[Any, ...] = ()
