@@ -229,6 +229,27 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertEqual(self.store.search("old"), [])
         self.assertEqual([item.chunk_id for item in self.store.search("new")], ["new"])
 
+    def test_duplicate_chunk_ids_rejected_before_sql_mutation(self):
+        document = Document("duplicate-sql-chunks", "duplicate payload")
+        duplicate_chunks = [
+            Chunk("duplicate-sql-chunk", document.id, "first", 0),
+            Chunk("duplicate-sql-chunk", document.id, "second", 1),
+        ]
+        with self.assertRaisesRegex(ValueError, "chunk IDs must be unique"):
+            self.store.upsert_document(document, duplicate_chunks)
+        with self.assertRaisesRegex(ValueError, "chunk IDs must be unique"):
+            self.store.upsert_document_with_outbox(
+                document, duplicate_chunks, EmbeddingSpace("test", "model", "1", 2)
+            )
+        with self.assertRaisesRegex(ValueError, "chunk IDs must be unique"):
+            self.store.upsert_document_with_replication_outbox(
+                document, duplicate_chunks, ["replica-a"]
+            )
+
+        self.assertIsNone(self.store.get_document(document.id))
+        self.assertEqual(self.store.vector_sync_status()["pending"], 0)
+        self.assertEqual(self.store.replication_journal_high_watermark(), 0)
+
     def test_invalid_chunk_document_relationship_rejected(self):
         with self.assertRaises(ValueError):
             self.store.upsert_document(
