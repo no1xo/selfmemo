@@ -1952,6 +1952,8 @@ class DBAPIStorageProvider:
             raise ValueError("operation must be 'upsert' or 'delete'")
         if not isinstance(payload, dict) and payload is not None:
             raise TypeError("payload must be a dictionary or None")
+        if operation == "delete" and payload:
+            raise ValueError("bootstrap delete payload must be empty")
         with self._transaction() as connection:
             self._accept_bootstrap_fence(connection, replication_group, fencing_token)
             self._execute(connection,

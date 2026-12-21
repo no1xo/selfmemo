@@ -651,6 +651,12 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(self.store.audit_replication_bootstrap_staging_fenced(
             group, 5, run_id)["consistent"])
 
+        with self.assertRaisesRegex(ValueError, "bootstrap delete payload must be empty"):
+            self.store.begin_replication_bootstrap_document_fenced(
+                group, 5, run_id, revised.id, "delete", {"unexpected": "payload"})
+        self.assertEqual(self.store.get_document(revised.id), revised)
+        self.assertEqual(self.store.list_document_chunks(), [revised_chunk])
+
         self.assertTrue(self.store.begin_replication_bootstrap_document_fenced(
             group, 5, run_id, revised.id, "delete", {}))
         self.assertIsNone(self.store.get_document(revised.id))
