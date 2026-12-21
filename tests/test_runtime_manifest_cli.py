@@ -74,6 +74,18 @@ class RuntimeManifestCliTests(unittest.TestCase):
                 [model_one, model_two], runtime, auxiliary_paths=[auxiliary]
             ))
 
+    def test_cli_resolves_relative_paths_from_config_directory(self):
+        temporary, _root, config, config_path, output_path, model_one, model_two, auxiliary, runtime = self._workspace()
+        with temporary:
+            config["model_paths"] = [model_one.name, model_two.name]
+            config["auxiliary_paths"] = [auxiliary.name]
+            config["runtime_binary_path"] = runtime.name
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            result = self._run_cli(config_path, output_path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = ModelRuntimeManifest.from_dict(json.loads(output_path.read_text(encoding="utf-8")))
+            self.assertTrue(manifest.verify_files([model_one, model_two], runtime, auxiliary_paths=[auxiliary]))
+
     def test_cli_detects_runtime_version_from_binary(self):
         temporary, root, config, config_path, output_path, *_rest = self._workspace(runtime_version=None)
         runtime = Path(config["runtime_binary_path"])
