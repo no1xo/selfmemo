@@ -7,7 +7,8 @@
 learning-augmented response after independent assessment.
 
 - Baseline responses remain controls and are not written into the learning
-  ledger.
+  ledger. `AssessmentFeedbackRecorder.record()` rejects `mode="baseline"` so
+  direct callers cannot bypass this isolation boundary.
 - An augmented response is recorded with its provider/model provenance,
   evaluation case ID, assessor identity, rationale, and claim-level labels.
 - An explicit `ClaimCorrection` creates reusable learned guidance.

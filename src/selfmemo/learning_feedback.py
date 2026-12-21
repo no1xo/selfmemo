@@ -12,7 +12,7 @@ from .learning import LearningEngine, LearningExperience, LearningFeedback
 from .runtime import GenerationResponse
 
 
-EvaluationMode = Literal["baseline", "augmented"]
+EvaluationMode = Literal["augmented"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,8 +72,10 @@ class AssessmentFeedbackRecorder:
         for name, value in (("assessed_by", assessed_by), ("rationale", rationale)):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
-        if mode not in {"baseline", "augmented"}:
-            raise ValueError("mode must be 'baseline' or 'augmented'")
+        if mode != "augmented":
+            raise ValueError(
+                "baseline/control responses must not be recorded as learning feedback"
+            )
         if predicted_confidence is not None and self.confidence_store is None:
             raise ValueError("a confidence store is required when predicted_confidence is supplied")
         if predicted_confidence is not None and not (case.expected_claims or case.acceptable_answers):

@@ -103,7 +103,7 @@ class AssessmentFeedbackRecorderTests(unittest.TestCase):
         )
         result = self.recorder.record(
             case=self.case, response=self.response, assessment=assessment,
-            assessed_by="reviewer-2", rationale="Incorrect claim.", mode="baseline",
+            assessed_by="reviewer-2", rationale="Incorrect claim.", mode="augmented",
         )
         self.assertEqual(result.feedback.score, -1.0)
         self.assertIsNone(result.feedback.correction)
@@ -170,7 +170,7 @@ class AssessmentFeedbackRecorderTests(unittest.TestCase):
             self.recorder.record(
                 case=case, response=self.response, assessment=assessment,
                 assessed_by="reviewer", rationale="No expected claim labels.",
-                mode="baseline", predicted_confidence=0.9,
+                mode="augmented", predicted_confidence=0.9,
             )
 
     def test_confidence_prediction_requires_a_confidence_store(self):
@@ -179,7 +179,7 @@ class AssessmentFeedbackRecorderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             recorder.record(
                 case=self.case, response=self.response, assessment=assessment,
-                assessed_by="reviewer", rationale="Review", mode="baseline",
+                assessed_by="reviewer", rationale="Review", mode="augmented",
                 predicted_confidence=0.9,
             )
 
@@ -195,6 +195,22 @@ class AssessmentFeedbackRecorderTests(unittest.TestCase):
                     assessed_by="reviewer", rationale="No basis",
                 ),),
             )
+
+    def test_baseline_control_response_cannot_enter_learning_feedback(self):
+        assessment = FactualityAssessment(
+            asserted_claims=(FALSE_CLAIM,),
+            supported_claims=(),
+            unsupported_claims=(FALSE_CLAIM,),
+            unverifiable_claims=(),
+        )
+        with self.assertRaisesRegex(ValueError, "baseline/control"):
+            self.recorder.record(
+                case=self.case, response=self.response, assessment=assessment,
+                assessed_by="reviewer", rationale="Control condition assessment.",
+                mode="baseline",
+            )
+        self.assertEqual(self.learning.recall("service signed requests"), [])
+        self.assertEqual(self.confidence_store.observations(), [])
 
     def test_invalid_assessor_and_mode_are_rejected(self):
         assessment = FactualityAssessment((), (), (), ())
