@@ -62,7 +62,7 @@ class LearningFeedback:
                 raise ValueError(f"{name} must be non-empty")
         if isinstance(self.score, bool) or not isinstance(self.score, (int, float)):
             raise TypeError("score must be numeric")
-        if not math.isfinite(self.score) or not -1.0 <= self.score <= 1.0:
+        if not -1.0 <= self.score <= 1.0 or not math.isfinite(self.score):
             raise ValueError("score must be finite and between -1 and 1")
         if self.correction is not None:
             if not isinstance(self.correction, str):
