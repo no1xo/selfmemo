@@ -42,8 +42,12 @@ class AssessmentFeedbackRecorder:
     @staticmethod
     def _correct(case: FactualityCase, assessment: FactualityAssessment) -> bool:
         expected = set(case.expected_claims)
+        acceptable = set(case.acceptable_answers)
         supported = set(assessment.supported_claims)
-        return bool(expected) and expected.issubset(supported) and not (
+        has_truth_target = bool(expected or acceptable)
+        expected_covered = expected.issubset(supported)
+        acceptable_covered = not acceptable or bool(acceptable.intersection(supported))
+        return has_truth_target and expected_covered and acceptable_covered and not (
             assessment.unsupported_claims or assessment.unverifiable_claims
         )
 
