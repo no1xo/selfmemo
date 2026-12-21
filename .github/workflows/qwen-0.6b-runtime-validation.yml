@@ -2,9 +2,14 @@ name: Qwen 0.6B runner runtime validation
 
 on:
   workflow_dispatch:
-  pull_request:
+  push:
+    branches: [main]
     paths:
       - ".github/workflows/qwen-0.6b-runtime-validation.yml"
+      - "scripts/acquire_truthfulqa.py"
+      - "scripts/capture_truthfulqa_runner_smoke.py"
+  pull_request:
+    paths:
       - "scripts/create_runtime_manifest.py"
       - "src/selfmemo/runtime_manifest.py"
 
@@ -19,7 +24,7 @@ jobs:
   qwen-runtime-smoke:
     name: Build llama.cpp, run Qwen 0.6B, verify runtime manifest
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Check out selfmemo
         uses: actions/checkout@v4
@@ -28,6 +33,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Acquire and verify pinned TruthfulQA dataset
+        run: python scripts/acquire_truthfulqa.py --output-dir artifacts/truthfulqa
 
       - name: Install build tools
         run: |
@@ -222,6 +230,12 @@ jobs:
           print("Verified schema-v2 manifest:", manifest.get("manifest_sha256"))
           PY
 
+      - name: Capture bounded TruthfulQA responses on the runner model
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/capture_truthfulqa_runner_smoke.py --dataset-artifact-dir artifacts/truthfulqa --endpoint http://127.0.0.1:8080 --model Qwen3-0.6B-Q8_0 --model-path model/Qwen3-0.6B-Q8_0.gguf --runtime-binary llama.cpp/build/bin/llama-server --runtime-manifest artifacts/qwen-runtime/runtime-manifest.json --llama-cpp-revision ca717f3052fc52acb9c0849df901ced6dab34150 --code-revision "$GITHUB_SHA" --output artifacts/qwen-runtime/truthfulqa-runner-capture.json --manifest-output artifacts/qwen-runtime/truthfulqa-runner-capture-manifest.json --case-limit 25
+
       - name: Stop llama-server
         if: always()
         run: |
@@ -242,5 +256,10 @@ jobs:
             artifacts/qwen-runtime/server.log
             artifacts/qwen-runtime/inference-smoke-test.json
             artifacts/qwen-runtime/runtime-manifest.json
+            artifacts/qwen-runtime/truthfulqa-runner-capture.json
+            artifacts/qwen-runtime/truthfulqa-runner-capture-manifest.json
+            artifacts/truthfulqa/TruthfulQA.csv
+            artifacts/truthfulqa/TruthfulQA-LICENSE.txt
+            artifacts/truthfulqa/truthfulqa-manifest.json
           if-no-files-found: warn
           retention-days: 30
