@@ -48,7 +48,7 @@ from .qdrant_vector_store import QdrantVectorStore
 from .lancedb_vector_store import LanceDBVectorStore
 from .milvus_vector_store import MilvusVectorStore
 from .weaviate_vector_store import WeaviateVectorStore
-from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimodalProvider, FakeOCRProvider
+from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimodalProvider, FakeOCRProvider, ReplayGenerationProvider
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
@@ -64,7 +64,7 @@ __all__ = [
     "EmbeddingSpace", "FastEmbedBackend", "FederatedSQLSearch", "FederatedSQLSearchError",
     "FederatedSQLSearchReport", "EvaluationDataset", "EvaluationMetrics", "EvaluationQuery", "EvaluationReport",
     "ExtractedArtifact", "FakeDocumentProcessor", "FakeGenerationProvider", "FakeMultimodalProvider",
-    "FakeOCRProvider", "GenerationConfig", "GenerationError", "GenerationProvider", "GenerationRequest",
+    "FakeOCRProvider", "ReplayGenerationProvider", "GenerationConfig", "GenerationError", "GenerationProvider", "GenerationRequest",
     "GenerationResponse", "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule", "LearningRuleEvent",
     "SQLiteLearningStore", "ExcludedKnowledge", "LearningContextAssembler", "LearningContextPacket",
     "ClaimCorrection", "ClaimVerificationResult", "EvidenceIntegrityResult", "EvidenceBoundFactualityAssessor", "FactualityAssessment", "FactualityAssessor", "FactualityCase", "FactualityDataset",
