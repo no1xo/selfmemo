@@ -1246,3 +1246,52 @@ jobs:
           path: benchmark-results/sqlite-topk-heap.json
           if-no-files-found: error
           retention-days: 14
+
+  package-install-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Build distributable wheel
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist .
+      - name: Install wheel in an isolated environment
+        run: |
+          python -m venv /tmp/selfmemo-wheel-venv
+          /tmp/selfmemo-wheel-venv/bin/python -m pip install --no-deps dist/*.whl
+      - name: Verify installed package persistence outside the checkout
+        run: |
+          cd "$(mktemp -d)"
+          /tmp/selfmemo-wheel-venv/bin/python - <<'PY'
+          from importlib.metadata import version
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+
+          from selfmemo import LearningEngine, SQLiteLearningStore
+
+          assert version("selfmemo") == "0.11.0"
+          with TemporaryDirectory() as directory:
+              database = Path(directory) / "learning.db"
+              with SQLiteLearningStore(database) as store:
+                  learning = LearningEngine(store)
+                  experience = learning.observe(
+                      task="package installation smoke test",
+                      input_text="verify isolated wheel installation",
+                      output_text="initial package smoke test",
+                      provider="test",
+                      model="wheel-smoke",
+                  )
+                  learning.feedback(
+                      experience.id,
+                      score=-1.0,
+                      correction="Persisted guidance survives reopening the installed package.",
+                  )
+              with SQLiteLearningStore(database) as store:
+                  rules = LearningEngine(store).recall("package installation smoke test")
+              assert len(rules) == 1
+              assert "survives reopening" in rules[0].guidance
+          print("Isolated wheel installation and SQLite persistence smoke test passed.")
+          PY
