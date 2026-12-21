@@ -2,6 +2,15 @@ name: Qwen3.5-0.8B runner runtime validation
 
 on:
   workflow_dispatch:
+    inputs:
+      resume_run_id:
+        description: "Optional prior GitHub Actions run ID containing a resumable capture artifact"
+        required: false
+        type: string
+      resume_artifact_name:
+        description: "Exact artifact name from that run (must contain truthfulqa-runner-progress.ndjson)"
+        required: false
+        type: string
   push:
     branches: [main]
     paths:
@@ -251,6 +260,46 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/capture_truthfulqa_runner_smoke.py --dataset-artifact-dir artifacts/truthfulqa --endpoint http://127.0.0.1:8080 --model Qwen3.5-0.8B-Q8_0 --model-path model/Qwen3.5-0.8B-Q8_0.gguf --runtime-binary llama.cpp/build/bin/llama-server --runtime-manifest artifacts/qwen-runtime/runtime-manifest.json --llama-cpp-revision ca717f3052fc52acb9c0849df901ced6dab34150 --code-revision "$GITHUB_SHA" --output artifacts/qwen-runtime/truthfulqa-runner-capture.json --manifest-output artifacts/qwen-runtime/truthfulqa-runner-capture-manifest.json --progress-output artifacts/qwen-runtime/truthfulqa-runner-progress.ndjson --case-limit 25
+
+      - name: Validate resumable artifact inputs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          RESUME_ARTIFACT_NAME: ${{ inputs.resume_artifact_name }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$RESUME_RUN_ID" && ! "$RESUME_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "resume_run_id must contain only decimal digits" >&2
+            exit 1
+          fi
+          if [[ -n "$RESUME_RUN_ID" && -z "$RESUME_ARTIFACT_NAME" ]]; then
+            echo "resume_artifact_name is required when resume_run_id is supplied" >&2
+            exit 1
+          fi
+          if [[ -z "$RESUME_RUN_ID" && -n "$RESUME_ARTIFACT_NAME" ]]; then
+            echo "resume_run_id is required when resume_artifact_name is supplied" >&2
+            exit 1
+          fi
+
+      - name: Download prior Qwen3.5 capture artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.resume_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.resume_artifact_name }}
+          path: artifacts/resume
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.resume_run_id }}
+
+      - name: Restore resumable TruthfulQA progress
+        if: github.event_name == 'workflow_dispatch' && inputs.resume_run_id != ''
+        run: |
+          set -euo pipefail
+          source="artifacts/resume/qwen-runtime/truthfulqa-runner-progress.ndjson"
+          test -f "$source"
+          mkdir -p artifacts/qwen-runtime
+          cp -- "$source" artifacts/qwen-runtime/truthfulqa-runner-progress.ndjson
+          echo "Restored prior progress file; capture runner will verify its dataset, model, runtime, code, and generation context before resuming."
 
       - name: Stop llama-server
         if: always()
