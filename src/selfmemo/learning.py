@@ -206,36 +206,50 @@ class SQLiteLearningStore:
             metadata=json.loads(row["metadata_json"]), created_at=row["created_at"],
         )
 
+    def _insert_feedback(self, item: LearningFeedback) -> None:
+        self._connection.execute("""
+            INSERT INTO learning_feedback
+            (id, experience_id, score, correction, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (item.id, item.experience_id, item.score, item.correction, item.notes, item.created_at))
+
     def record_feedback(self, item: LearningFeedback) -> None:
         with self._connection:
-            self._connection.execute("""
-                INSERT INTO learning_feedback
-                (id, experience_id, score, correction, notes, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (item.id, item.experience_id, item.score, item.correction, item.notes, item.created_at))
+            self._insert_feedback(item)
+
+    def _insert_rule(self, rule: LearnedRule) -> None:
+        self._connection.execute("""
+            INSERT INTO learned_rules
+            (id, task, guidance, source_experience_id, source_feedback_id, confidence, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (rule.id, rule.task, rule.guidance, rule.source_experience_id,
+              rule.source_feedback_id, rule.confidence, rule.created_at))
+        self._connection.execute(
+            "INSERT INTO learned_rules_fts(rule_id, task, guidance) VALUES (?, ?, ?)",
+            (rule.id, rule.task, rule.guidance),
+        )
+        self._connection.execute(
+            "INSERT INTO learned_rule_state(rule_id, status, updated_at) VALUES (?, 'active', ?)",
+            (rule.id, rule.created_at),
+        )
+        self._append_rule_event(
+            rule_id=rule.id, event_type="created", previous_state=None,
+            new_state="active", related_rule_id=None, actor="learning_engine",
+            rationale="Created from explicit corrective feedback.",
+            created_at=rule.created_at,
+        )
 
     def record_rule(self, rule: LearnedRule) -> None:
         with self._connection:
-            self._connection.execute("""
-                INSERT INTO learned_rules
-                (id, task, guidance, source_experience_id, source_feedback_id, confidence, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (rule.id, rule.task, rule.guidance, rule.source_experience_id,
-                  rule.source_feedback_id, rule.confidence, rule.created_at))
-            self._connection.execute(
-                "INSERT INTO learned_rules_fts(rule_id, task, guidance) VALUES (?, ?, ?)",
-                (rule.id, rule.task, rule.guidance),
-            )
-            self._connection.execute(
-                "INSERT INTO learned_rule_state(rule_id, status, updated_at) VALUES (?, 'active', ?)",
-                (rule.id, rule.created_at),
-            )
-            self._append_rule_event(
-                rule_id=rule.id, event_type="created", previous_state=None,
-                new_state="active", related_rule_id=None, actor="learning_engine",
-                rationale="Created from explicit corrective feedback.",
-                created_at=rule.created_at,
-            )
+            self._insert_rule(rule)
+
+    def record_feedback_and_rule(
+        self, feedback: LearningFeedback, rule: LearnedRule,
+    ) -> None:
+        """Persist one correction and its derived rule as a single SQLite transaction."""
+        with self._write_transaction():
+            self._insert_feedback(feedback)
+            self._insert_rule(rule)
 
     def _append_rule_event(
         self, *, rule_id: str, event_type: str, previous_state: str | None,
@@ -496,17 +510,18 @@ class LearningEngine:
             id=feedback_id or str(uuid4()), experience_id=experience_id,
             score=score, correction=correction, notes=notes, created_at=_timestamp(now),
         )
-        self.store.record_feedback(item)
         # Ratings alone are evidence, not instructions. Only an explicit correction
         # can become reusable guidance; no model is called to infer a rule.
-        if correction is not None:
+        if correction is None:
+            self.store.record_feedback(item)
+        else:
             rule = LearnedRule(
                 id=str(uuid4()), task=experience.task, guidance=correction,
                 source_experience_id=experience.id, source_feedback_id=item.id,
                 confidence=0.5,
                 created_at=item.created_at,
             )
-            self.store.record_rule(rule)
+            self.store.record_feedback_and_rule(item, rule)
         return item
 
     def recall(self, task: str, *, limit: int = 5) -> list[LearnedRule]:

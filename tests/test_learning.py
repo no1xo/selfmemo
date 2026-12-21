@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -48,6 +49,32 @@ class LearningEngineTests(unittest.TestCase):
         experience = self.engine.observe(task="task", input_text="input", output_text="output")
         with self.assertRaises(ValueError):
             self.engine.feedback(experience.id, score=1.1)
+
+    def test_feedback_and_derived_rule_roll_back_together(self):
+        experience = self.engine.observe(
+            task="transactional feedback", input_text="input", output_text="output"
+        )
+        self.store._connection.execute("""
+            CREATE TRIGGER reject_learned_rule
+            BEFORE INSERT ON learned_rules
+            BEGIN
+                SELECT RAISE(ABORT, 'injected learned-rule failure');
+            END
+        """)
+
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "injected learned-rule failure"):
+            self.engine.feedback(
+                experience.id, score=-1.0,
+                correction="A correction must be persisted atomically.",
+                feedback_id="atomic-feedback",
+            )
+
+        feedback_count = self.store._connection.execute(
+            "SELECT COUNT(*) FROM learning_feedback WHERE id=?",
+            ("atomic-feedback",),
+        ).fetchone()[0]
+        self.assertEqual(feedback_count, 0)
+        self.assertEqual(self.engine.recall("transactional feedback"), [])
 
     def test_experience_and_learned_rule_survive_restart(self):
         with tempfile.TemporaryDirectory() as directory:
