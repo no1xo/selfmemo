@@ -480,6 +480,57 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         self.assertEqual(self.learning.recall("service signed requests"), [])
         self.assertEqual(len(self.confidence_store.observations()), 20)
 
+    def test_invalid_confidence_values_prevent_all_feedback_persistence(self):
+        class AlwaysUnsupportedProvider:
+            def generate(self, request):
+                return GenerationResponse(
+                    text=UNSUPPORTED, provider="fixture", model="always-wrong"
+                )
+
+        class Assessor:
+            def assess(self, case, response_text):
+                return FactualityAssessment(
+                    asserted_claims=(UNSUPPORTED,),
+                    supported_claims=(),
+                    unsupported_claims=(UNSUPPORTED,),
+                    unverifiable_claims=(),
+                )
+
+        dataset = FactualityDataset((
+            FactualityCase(
+                "first", "service signed requests",
+                expected_claims=(SUPPORTED,), known_unsupported_claims=(UNSUPPORTED,),
+            ),
+            FactualityCase(
+                "second", "service signed requests",
+                expected_claims=(SUPPORTED,), known_unsupported_claims=(UNSUPPORTED,),
+            ),
+        ))
+        invalid_values = (True, float("nan"), float("inf"), -0.1, 1.1, "0.5")
+        for invalid_value in invalid_values:
+            with self.subTest(confidence=repr(invalid_value)):
+                calls = []
+
+                def confidence_extractor(response):
+                    calls.append(response.model)
+                    return 0.9 if len(calls) == 1 else invalid_value
+
+                recorder = AssessmentFeedbackRecorder(
+                    self.learning, confidence_store=self.confidence_store
+                )
+                with self.assertRaises((TypeError, ValueError)):
+                    FactualityEvaluator().evaluate(
+                        dataset, AlwaysUnsupportedProvider(), self.build_packet, Assessor(),
+                        feedback_recorder=recorder,
+                        assessed_by="reviewer",
+                        assessment_rationale="Independent review.",
+                        confidence_extractor=confidence_extractor,
+                    )
+
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(self.learning.recall("service signed requests"), [])
+                self.assertEqual(len(self.confidence_store.observations()), 20)
+
     def test_feedback_is_deferred_until_all_cases_finish(self):
         class AlwaysUnsupportedProvider:
             def generate(self, request):
