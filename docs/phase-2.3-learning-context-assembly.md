@@ -9,7 +9,8 @@ provider, or alter model weights.
 ## API
 
 `LearningContextAssembler` accepts a `LearningEngine`, a
-`SQLiteKnowledgeStore`, and an `AbstentionPolicy`. Its `assemble()` method
+`SQLiteKnowledgeStore`, and an optional `AbstentionPolicy`. Without a policy,
+factual claims fail closed and are excluded. Its `assemble()` method
 returns a `LearningContextPacket` containing the serialized context, selected
 records, excluded claims, and abstention metadata.
 
@@ -39,6 +40,16 @@ The packet sets `abstention_required=true` when no factual claim survives the
 gates and budget. Callers must respect that flag rather than treating learned
 guidance as a substitute for evidence. A packet with verified claims may still
 contain excluded-claim reasons; those excluded claims must not be asserted.
+
+## Measurement boundary
+
+These tests establish context-layer safety properties: whether unverified,
+rejected, conflicted, or under-calibrated claims are withheld. They do not
+measure generated-answer factuality or prove a reduction in model hallucination,
+because this phase deliberately does not invoke a generation provider. That
+outcome must be measured in a later provider-neutral evaluation harness using
+fixed, independently labeled prompts and generated outputs; no improvement is
+claimed from context assembly alone.
 
 ## Acceptance tests
 
