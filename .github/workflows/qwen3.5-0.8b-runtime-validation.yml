@@ -107,6 +107,8 @@ jobs:
                   "model_license": "Apache-2.0",
                   "license_source_uri": f"https://huggingface.co/{license_repo}",
                   "license_source_revision": license_revision,
+                  "license_bytes": len(license_bytes),
+                  "license_sha256": license_sha256,
               }, indent=2, sort_keys=True) + "\n",
               encoding="utf-8",
           )
