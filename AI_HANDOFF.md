@@ -477,16 +477,15 @@ Every scheduled invocation follows this exact loop:
 **Agent instruction:** Be conservative with truth, exact with evidence, explicit about uncertainty, disciplined with changes, and honest about validation. The objective is measurable improvement in persistent cross-model learning and factual reliability—not merely more abstractions, stored records, commits, or passing tests.
 
 
-## 14. Phase 2.25–2.26 current checkpoint (2026-12-21)
+## 14. Phase 2.25–2.27 current checkpoint (2026-12-21)
 
-- Phase 2.25 merged as PR #120, merge commit `adb30cb2904ff686cb5e0ca1c3b08626c99bd554`.
-- Post-merge main CI Run #50818929266 completed successfully. Python 3.10–3.13 unit jobs, SQL/vector integrations, FastEmbed real-model, SQLite/NumPy and SQL license audit passed. Long benchmark jobs were skipped as designed.
-- Phase 2.26 branch: `phase-2.26-holdout-regression-gates`.
-- Phase 2.26 adds `HoldoutEvaluationManifest`, a content-addressed binding across the reviewed training corpus, disjoint factuality holdout, training adapter manifest, evaluation runtime manifest, source revision and deterministic evaluation configuration.
-- Holdout case IDs are checked against both SFT examples and preference-pair training case IDs; overlap fails closed. Verification rechecks dataset and manifest identities. Raw prompts, targets, reviewer IDs and local paths are not copied into the holdout manifest.
-- New focused tests cover manifest round-trip, train/holdout overlap rejection, dataset substitution, tampering, empty holdout, invalid revisions and non-finite configuration.
-- New design note: `docs/phase-2.26-holdout-evaluation.md`.
-- Public export added: `HoldoutEvaluationManifest`.
-- No inference, factuality scoring, reviewer authentication, adapter promotion, or model training is performed in this phase. Existing independent human review and factuality quality gate remain mandatory.
-- Current branch head is expected to be validated by PR CI before merge. Do not report Phase 2.26 complete until required checks pass and post-merge main CI is verified.
-- Next after Phase 2.26: implement a deterministic paired evaluation artifact that binds baseline/adapter outputs to this holdout plan and the existing exact-response review ledger; require existing factuality quality gate to pass before any human-controlled promotion. Actual human review and large-scale evaluation remain final-validation work.
+- Phase 2.25 merged as PR #120, merge commit `adb30cb2904ff686cb5e0ca1c3b08626c99bd554`; post-merge main CI Run #50818929266 passed.
+- Phase 2.26 merged as PR #121, merge commit `8d1acf57fca9b18e7c9f810a3d9f3f994c1a50d9`; PR CI Run #50819628444 passed. Post-merge main CI Run #50819959088 was queued at the latest checkpoint and must be verified before claiming the main branch validation is complete.
+- Phase 2.26 adds `HoldoutEvaluationManifest`, binding the reviewed training corpus, disjoint factuality holdout, training adapter manifest, evaluation runtime, source revision and evaluation configuration. Holdout case IDs are checked against SFT and preference-pair training IDs.
+- Phase 2.27 branch: `phase-2.27-paired-evaluation-artifact`.
+- Phase 2.27 adds `PairedEvaluationArtifact`, binding exact baseline/augmented UTF-8 response hashes to the Phase 2.26 holdout, training artifact and runtime manifests. It rejects incomplete/extra response maps and changed inputs; raw prompts and response text are not embedded in the integrity manifest.
+- Phase 2.27 adds `PairedReviewManifest`, requiring every paired response to have a matching immutable ledger record and binding each review record digest. Reviewer ID/role metadata is checked against the workflow's configured mapping. This is not identity authentication, qualification or proof of independence.
+- Focused tests cover output round-trip, response substitution, missing/empty responses, incomplete review ledger, role mismatch and tampering. New design note: `docs/phase-2.27-paired-evaluation.md`.
+- Public exports: `PairedEvaluationArtifact`, `PairedReviewManifest`.
+- No inference, actual human review, model training, adapter promotion or rollback is performed. Existing factuality quality gate remains mandatory; no hallucination-reduction claim is made.
+- Next: validate focused tests/PR CI, merge only after required checks pass, then verify post-merge main CI. Continue with safe in-scope deterministic evaluation orchestration while preserving the final-validation boundary.
