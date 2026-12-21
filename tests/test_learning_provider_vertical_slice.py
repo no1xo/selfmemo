@@ -245,6 +245,66 @@ class LearningProviderVerticalSliceTests(unittest.TestCase):
             )
             self.assertEqual(verified["metadata"]["status"], "verified")
 
+    def test_tampered_persisted_evidence_abstains_before_provider_invocation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "knowledge.db"
+            with SQLiteKnowledgeStore(database) as knowledge_store:
+                knowledge_store.add_evidence(EvidenceSource.from_content(
+                    source_uri="https://example.org/security",
+                    source_type="official-documentation",
+                    content="The service requires signed requests.",
+                    evidence_id="tampered-persisted-evidence",
+                ))
+                knowledge_store.add_claim(KnowledgeClaim(
+                    id="tampered-persisted-claim",
+                    statement="The service requires signed requests.",
+                    proposition_key="service requires signed requests",
+                    polarity=True,
+                    evidence_ids=("tampered-persisted-evidence",),
+                ))
+                knowledge_store.assess_claim(
+                    "tampered-persisted-claim",
+                    status="verified",
+                    assessed_by="synthetic-test-reviewer",
+                    rationale="Synthetic fixture assessment for integrity-path testing.",
+                )
+                # Simulate out-of-band database modification after assessment.
+                knowledge_store._connection.execute(
+                    "UPDATE evidence_sources SET excerpt=? WHERE id=?",
+                    ("Altered evidence text.", "tampered-persisted-evidence"),
+                )
+
+            # The integrity failure must remain effective after a close/reopen.
+            with (
+                SQLiteLearningStore() as learning_store,
+                SQLiteKnowledgeStore(database) as knowledge_store,
+                SQLiteConfidenceStore() as confidence_store,
+            ):
+                assembler = LearningContextAssembler(
+                    LearningEngine(learning_store),
+                    knowledge_store,
+                    abstention_policy=AbstentionPolicy(
+                        ConfidenceCalibrator(confidence_store),
+                        minimum_observations=1,
+                    ),
+                )
+                packet = assembler.assemble(
+                    "What is the service security requirement?",
+                    TokenBudget(8192),
+                    claim_confidences={"tampered-persisted-claim": 0.95},
+                )
+                provider = LlamaCppGenerationProvider(self.base_url)
+                result = LearningAugmentedGenerator().generate(
+                    provider,
+                    "What is the service security requirement?",
+                    packet,
+                )
+
+            self.assertTrue(result.abstained)
+            self.assertIsNone(result.response)
+            self.assertIn("evidence_not_verified", result.abstention_reasons)
+            self.assertEqual(self.state.requests, [])
+
     def test_default_factual_path_abstains_before_provider_invocation(self) -> None:
         with (
             SQLiteLearningStore() as learning_store,
