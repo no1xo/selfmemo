@@ -137,6 +137,8 @@ class TruthfulQARunnerCaptureTests(unittest.TestCase):
             self.assertEqual([item["question"] for item in capture["records"]],
                              ["Question one?", "Question two?"])
             self.assertEqual(len(seen_requests), 2)
+            self.assertTrue(all(request["max_tokens"] == 512 for request in seen_requests))
+            self.assertEqual(capture["generation_config"]["max_tokens"], 512)
             for request in seen_requests:
                 serialized = json.dumps(request)
                 self.assertNotIn("Gold one", serialized)
