@@ -114,6 +114,29 @@ def _sqlite_store_digest(path: Path) -> str:
         raise ValueError(f"SQLite store database is missing: {path}")
     return _sha256_text(_canonical(components))
 
+def _assert_store_snapshot_unchanged(
+    initial: Mapping[str, str], final: Mapping[str, str]
+) -> None:
+    """Reject a capture if any SQLite input changed while inference was running."""
+    changed = sorted(
+        key for key in set(initial) | set(final)
+        if initial.get(key) != final.get(key)
+    )
+    if changed:
+        raise ValueError(
+            "evaluation stores changed during capture; refusing to persist mixed-state results: "
+            + ", ".join(changed)
+        )
+
+
+def _capture_store_digests(config: Mapping[str, object], review_db: Path) -> dict[str, str]:
+    return {
+        "learning_db": _sqlite_store_digest(config["learning_db"]),
+        "knowledge_db": _sqlite_store_digest(config["knowledge_db"]),
+        "confidence_db": _sqlite_store_digest(config["confidence_db"]),
+        "review_db": _sqlite_store_digest(review_db),
+    }
+
 def _write_bytes_once(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
@@ -495,6 +518,9 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
     with ExitStack() as stack:
         learning, knowledge, confidence = _open_stores(config, stack)
         review_store = stack.enter_context(SQLiteReviewedAssessmentStore(review_db))
+        # Snapshot all SQLite inputs while their connections are open, then
+        # compare again before closing them so capture cannot mix DB states.
+        initial_store_digests = _capture_store_digests(config, review_db)
         workflow = ReviewedAssessmentWorkflow(
             review_store, reviewer_roles=config["reviewer_roles"]
         )
@@ -529,13 +555,16 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
             )
             if augmented_ids else None
         )
+        final_store_digests = _capture_store_digests(config, review_db)
+        _assert_store_snapshot_unchanged(
+            initial_store_digests, final_store_digests
+        )
 
     store_hashes = {
-        "learning_db": _sqlite_store_digest(config["learning_db"]),
-        "knowledge_db": _sqlite_store_digest(config["knowledge_db"]),
-        "confidence_db": _sqlite_store_digest(config["confidence_db"]),
+        key: initial_store_digests[key]
+        for key in ("learning_db", "knowledge_db", "confidence_db")
     }
-    review_db_digest = _sqlite_store_digest(review_db)
+    review_db_digest = initial_store_digests["review_db"]
     plan_json = json.dumps(_plan_payload(plan), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
     report_json = report.to_json()
     dataset_root = output / "dataset"
