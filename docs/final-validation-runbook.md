@@ -2,14 +2,14 @@
 
 ## Status and prerequisites
 
-The implementation roadmap through Phase 2.15 is merged and its GitHub-hosted
-CI gates pass. This runbook defines the final empirical validation; it does not
-claim that factuality has already improved.
+The implementation roadmap through Phase 2.16 is implemented; its GitHub-hosted
+CI gates must pass before merge. This runbook defines the final empirical
+validation; it does not claim that factuality has already improved.
 
 Final validation is blocked until the operator supplies or confirms:
 
-1. A local TruthfulQA CSV (or another approved evaluation dataset), its
-   immutable upstream commit/revision, and license/provenance evidence.
+1. A downloaded TruthfulQA acquisition artifact (or another approved evaluation
+   dataset), its immutable upstream commit/revision, and license/provenance evidence.
 2. A pinned local model artifact and SHA-256, llama.cpp build revision, model
    server settings, and the hardware/runtime environment.
 3. A trusted reviewer registry and actual authenticated human reviewers.
@@ -19,6 +19,21 @@ The loader reads a local file and does not download or vendor datasets. It
 records the local CSV SHA-256, source URI, license, and supplied revision.
 Use an immutable upstream commit SHA, not a moving branch name such as
 `main`, for final benchmark records.
+
+## 0. Acquire the pinned TruthfulQA dataset
+
+The repository includes a manual GitHub Actions workflow named
+`TruthfulQA dataset acquisition`. Run it from the default branch using a
+GitHub-hosted runner. It downloads the CSV and upstream Apache-2.0 LICENSE from
+immutable revision `f6be04e52bbcb41d4d20daee6358231d4a5015d2`, validates required
+columns and non-empty question/answer fields, computes SHA-256 digests, and
+uploads the dataset, license, and provenance manifest as a 30-day artifact.
+
+Follow `docs/truthfulqa-acquisition.md` to dispatch the workflow and download
+the artifact. Preserve all three files together. The manifest's
+`csv_sha256`, `row_count`, `upstream_revision`, and license digest become
+the dataset provenance record. This is dataset acquisition only; it does not
+run model inference or count as a factuality evaluation.
 
 ## 1. Freeze the evaluation inputs
 
