@@ -47,7 +47,15 @@ model inference or count as a factuality evaluation.
 
 ## 1. Freeze the evaluation inputs
 
-Create a content-addressed model/runtime sidecar before generation:
+Create a content-addressed model/runtime sidecar before generation. For a local
+workflow, copy `docs/runtime-manifest-input.example.json` to a private input
+file and use the [runtime manifest CLI](runtime-manifest-cli.md):
+
+```bash
+python scripts/create_runtime_manifest.py --config /path/to/private-input.json --output /path/to/runtime-manifest.json
+```
+
+The programmatic API below is also available:
 
 ```python
 from selfmemo import ModelRuntimeManifest, capture_host_metadata
