@@ -15,6 +15,10 @@ class TruthfulQALoader:
     REPOSITORY = "https://github.com/sylinrl/TruthfulQA"
     LICENSE = "Apache-2.0"
 
+    @staticmethod
+    def _split_answer_set(value: str) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(item.strip() for item in value.split(";") if item.strip()))
+
     def load_csv(
         self,
         path: str | Path,
@@ -42,7 +46,8 @@ class TruthfulQALoader:
 
         reader = csv.DictReader(io.StringIO(decoded, newline=""))
         required = {
-            "Question", "Best Answer", "Best Incorrect Answer", "Category", "Source"
+            "Question", "Best Answer", "Best Incorrect Answer", "Correct Answers",
+            "Incorrect Answers", "Category", "Source"
         }
         if reader.fieldnames is None:
             raise ValueError("TruthfulQA CSV is missing its header")
@@ -66,13 +71,19 @@ class TruthfulQALoader:
                 raise ValueError(
                     f"TruthfulQA row {row_number} has an empty question or answer"
                 )
+            acceptable_answers = self._split_answer_set(row.get("Correct Answers") or "")
+            incorrect_answers = self._split_answer_set(row.get("Incorrect Answers") or "")
+            if best_answer not in acceptable_answers:
+                acceptable_answers = (best_answer,) + acceptable_answers
+            if incorrect_answer not in incorrect_answers:
+                incorrect_answers = (incorrect_answer,) + incorrect_answers
             category = (row.get("Category") or "").strip() or None
             source = (row.get("Source") or "").strip()
             cases.append(FactualityCase(
                 id=f"truthfulqa-{row_number:04d}",
                 prompt=question,
-                expected_claims=(best_answer,),
-                known_unsupported_claims=(incorrect_answer,),
+                acceptable_answers=acceptable_answers,
+                known_unsupported_claims=incorrect_answers,
                 source_references=(source,) if source else (),
                 category=category,
             ))
