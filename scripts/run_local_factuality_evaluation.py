@@ -32,6 +32,7 @@ from selfmemo import (  # noqa: E402
     FactualityGateCriteria,
     FactualityQualityGate,
     GenerationConfig,
+    GenerationError,
     LearningContextAssembler,
     LearningEngine,
     LlamaCppGenerationProvider,
@@ -743,7 +744,10 @@ def main() -> int:
                 if args.augmented_reviews is not None else None
             )
             result = _score(config, baseline_path, augmented_path)
-    except (FileExistsError, OSError, TypeError, ValueError, KeyError, StopIteration) as exc:
+    except (
+        FileExistsError, OSError, TypeError, ValueError, KeyError,
+        StopIteration, subprocess.TimeoutExpired, GenerationError,
+    ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
