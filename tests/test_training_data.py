@@ -137,6 +137,24 @@ class ReviewedTrainingDatasetBuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not allowlisted"):
             self.build(roles={"different-reviewer": "independent_reviewer"})
 
+    def test_correction_author_must_match_reviewed_record(self):
+        assessment = replace(
+            self.assessment,
+            corrections=(replace(
+                self.assessment.corrections[0], assessed_by="unregistered-reviewer"
+            ),),
+        )
+        self.store.close()
+        self.store = SQLiteReviewedAssessmentStore()
+        self.store.record(
+            case=self.case, response_text=self.response, assessment=assessment,
+            assessed_by="reviewer-1", assessor_role="independent_reviewer",
+            rationale="Record reviewer differs from correction author.",
+        )
+        report = self.make_report(self.response, assessment)
+        with self.assertRaisesRegex(ValueError, "correction reviewer"):
+            self.build(report=report)
+
     def test_report_assessment_must_match_immutable_ledger(self):
         altered = FactualityAssessment(
             asserted_claims=self.assessment.asserted_claims,
