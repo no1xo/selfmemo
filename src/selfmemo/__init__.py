@@ -14,6 +14,7 @@ from .learning_feedback import AssessmentFeedbackRecorder, AssessmentFeedbackRes
 from .reviewed_assessment import ReviewedAssessmentRecord, ReviewedFactualityAssessor, SQLiteReviewedAssessmentStore
 from .review_workflow import ReviewQueueSummary, ReviewedAssessmentWorkflow
 from .reproducible_evaluation import ReproducibleFactualityRun, dataset_fingerprint
+from .runtime_manifest import ModelRuntimeManifest, capture_host_metadata
 from .factuality_gate import FactualityEvaluationPlan, FactualityGateArtifact, FactualityGateCheck, FactualityGateCriteria, FactualityQualityGate
 from .truthfulqa import TruthfulQALoader
 from .knowledge import ClaimAssessment, EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
@@ -63,7 +64,7 @@ __all__ = [
     "ClaimCorrection", "EvidenceBoundFactualityAssessor", "FactualityAssessment", "FactualityAssessor", "FactualityCase", "FactualityDataset",
     "FactualityEvaluationReport", "FactualityEvaluator", "FactualityMetrics",
     "LearningAugmentedGenerator", "LearningGenerationResult", "LiteralPhraseAssessor",
-    "AssessmentFeedbackRecorder", "AssessmentFeedbackResult", "ReviewedAssessmentRecord", "ReviewedFactualityAssessor", "SQLiteReviewedAssessmentStore", "ReviewQueueSummary", "ReviewedAssessmentWorkflow", "ReproducibleFactualityRun", "dataset_fingerprint", "FactualityEvaluationPlan", "FactualityGateArtifact", "FactualityGateCheck", "FactualityGateCriteria", "FactualityQualityGate", "TruthfulQALoader", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
+    "AssessmentFeedbackRecorder", "AssessmentFeedbackResult", "ReviewedAssessmentRecord", "ReviewedFactualityAssessor", "SQLiteReviewedAssessmentStore", "ReviewQueueSummary", "ReviewedAssessmentWorkflow", "ReproducibleFactualityRun", "dataset_fingerprint", "FactualityEvaluationPlan", "FactualityGateArtifact", "FactualityGateCheck", "FactualityGateCriteria", "FactualityQualityGate", "ModelRuntimeManifest", "capture_host_metadata", "TruthfulQALoader", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
     "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "LlamaCppGenerationProvider",
     "MemoryEngine", "MemoryRecall", "MemoryRecord", "MultimodalProvider", "MultimodalProviderAdapter",
     "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRProviderAdapter", "OCRRequest",
