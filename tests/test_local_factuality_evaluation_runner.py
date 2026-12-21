@@ -412,7 +412,7 @@ class LocalFactualityRunnerTests(unittest.TestCase):
 
 
 
-def test_capture_cli_dispatches_and_emits_machine_readable_result(self):
+    def test_capture_cli_dispatches_and_emits_machine_readable_result(self):
         from contextlib import redirect_stdout
         from io import StringIO
 
