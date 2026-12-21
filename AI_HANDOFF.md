@@ -764,3 +764,12 @@ This checkpoint records a narrowly scoped workaround for the unavailable GitHub 
 - Stage 3 only. Stages 4 and 5 remain user-owned and untouched. This is runtime/resume provenance, not factuality evaluation or evidence of hallucination reduction. GitHub-hosted runners only; self-hosted remains disabled; long benchmarks/stress tests remain deferred.
 
 **Resume rule:** verify PR checks on the exact head, merge only that tested head with the one-time `[qwen35-resume:50897617078]` marker while the fallback is still present, inspect the resulting runtime run and artifact, then remove the one-time marker fallback in a separate cleanup PR. Never repeat completed inference.
+
+
+## 36. Prevent duplicate capture after PR #195 merge (2026-12-22)
+
+- PR #195 merged at `b72868c8e422817652e625351e2483bc875c36f7` after exact-head PR CI run #50909618160 succeeded (all 13 non-benchmark jobs successful; 5 long benchmark jobs skipped by policy).
+- The merge push automatically queued runtime run #50909883104. Inspection of the workflow definition at that merge SHA showed its push fallback only matched the prior marker commit message; the PR #195 merge message did not contain that marker. The queued run therefore had empty resume inputs and would have started a duplicate 25-case capture from scratch.
+- The run was observed at build-tools setup before model download or capture. The available GitHub integration exposes no cancel-workflow-run or workflow_dispatch mutation, so the in-progress run could not be cancelled or safely converted. Do not count it as resume evidence. Inspect its final status/artifact; if it completes a fresh capture, preserve that artifact as a separate run and do not repeat either capture again.
+- Recovery PR temporarily configures main push runs to resume the already verified run #50897617078 artifact, checks out its exact capture-code revision `a474fb5940354dd616810ed9f238057224586071`, and sets same-ref concurrency cancellation so the recovery push supersedes the accidental non-resume run. The runtime identity fix from PR #195 is included from the workflow at the new main SHA, while the capture runner code revision remains the original revision bound into the 25 existing records.
+- Once the recovery run proves exact restoration and zero new inference requests, remove the temporary push fallback and restore `cancel-in-progress: false` in a separate cleanup PR. No Stage 4/5 work; no factuality or hallucination-reduction claim.

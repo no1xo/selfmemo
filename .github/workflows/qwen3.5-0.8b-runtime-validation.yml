@@ -28,7 +28,7 @@ permissions:
 
 concurrency:
   group: qwen35-08b-runtime-validation-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   qwen-runtime-smoke:
@@ -36,14 +36,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      # One-time push fallback: only the marked merge commit may resume this exact artifact.
-      RESUME_RUN_ID: ${{ (github.event_name == 'workflow_dispatch' && inputs.resume_run_id) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[qwen35-resume:50897617078]') && '50897617078') || '' }}
-      RESUME_ARTIFACT_NAME: ${{ (github.event_name == 'workflow_dispatch' && inputs.resume_artifact_name) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[qwen35-resume:50897617078]') && 'qwen3.5-0.8b-runtime-evidence-50897617078-1') || '' }}
+      # Temporary recovery fallback: resume the already verified 25-case artifact on every main push
+      # until the cross-run resume succeeds; remove this fallback in the cleanup PR afterward.
+      RESUME_RUN_ID: ${{ (github.event_name == 'workflow_dispatch' && inputs.resume_run_id) || (github.event_name == 'push' && '50897617078') || '' }}
+      RESUME_ARTIFACT_NAME: ${{ (github.event_name == 'workflow_dispatch' && inputs.resume_artifact_name) || (github.event_name == 'push' && 'qwen3.5-0.8b-runtime-evidence-50897617078-1') || '' }}
     steps:
       - name: Check out selfmemo at the exact capture-code revision
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[qwen35-resume:50897617078]') && 'a474fb5940354dd616810ed9f238057224586071' || github.sha }}
+          ref: ${{ github.event_name == 'push' && 'a474fb5940354dd616810ed9f238057224586071' || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
