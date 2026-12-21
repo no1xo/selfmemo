@@ -200,11 +200,11 @@ def load_config(path: Path) -> dict[str, object]:
             raise ValueError(f"claim confidence for {claim_id!r} must be between 0 and 1")
     try:
         resolved["generation_config_object"] = GenerationConfig(**dict(payload["generation_config"]))
-    if resolved["generation_config_object"].extra:
-        raise ValueError(
-            "generation_config.extra is not yet supported because the evaluation report "
-            "does not serialize provider-specific extension fields"
-        )
+        if resolved["generation_config_object"].extra:
+            raise ValueError(
+                "generation_config.extra is not yet supported because the evaluation report "
+                "does not serialize provider-specific extension fields"
+            )
         criteria = FactualityGateCriteria(**dict(payload["criteria"]))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"invalid generation_config or criteria: {exc}") from exc
