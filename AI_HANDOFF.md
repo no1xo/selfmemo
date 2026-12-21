@@ -188,6 +188,14 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - Rejects unknown config keys, invalid revisions, missing files, and accidental output overwrite; does not persist local absolute paths or private input JSON.
 - Subprocess tests cover multi-file generation, version detection, Git revision resolution, path privacy, relative config paths, and safe output handling.
 
+#### Phase 2.21 — Qwen3-0.6B GitHub-hosted runtime smoke (merged)
+- PR #108 merged as `b9c7d3b81e811ad6fcd975b484b539948823d405`.
+- PR workflow run #50793145009 completed successfully; post-merge `main` CI Run #1104 (`50794831377`) passed.
+- GitHub-hosted `ubuntu-latest` runner downloaded Qwen3-0.6B GGUF from immutable model revision `23749fefcc72300e3a2ad315e1317431b06b590a`, built CPU-only llama.cpp at `ca717f3052fc52acb9c0849df901ced6dab34150`, ran a real chat-completions inference, and verified a schema-v2 runtime manifest.
+- Verified manifest SHA-256: `99221503a6058b02cbb730a52e5eea120ef3e557ab8ab7ace83a8579a6c46de8`.
+- Evidence artifact `qwen-0.6b-runtime-evidence-50793145009-1`, artifact ID `17433064633`, digest `sha256:ffa1b96e8ea12fe384f00c80a1a84604739d8b2a0a6fe80b357078cf364469c7`, expires `2027-01-20T11:48:30Z`. Preserve the evidence package before expiry.
+- The workflow intentionally excludes model weights and private input JSON from the artifact. This smoke proves the pinned runner/runtime/inference/manifest path only; it is not a local evaluation dataset, a factuality benchmark, or evidence of hallucination reduction.
+
 ### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
 - Full/large TruthfulQA evaluation and additional broad factuality datasets after license and methodology review.
