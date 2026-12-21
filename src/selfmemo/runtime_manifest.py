@@ -74,13 +74,18 @@ def capture_host_metadata() -> dict[str, object]:
 
 def _reject_secret_fields(value: object, path: str = "server_options") -> None:
     forbidden_fragments = (
-        "password", "token", "secret", "credential", "authorization",
+        "password", "secret", "credential", "authorization",
         "api_key", "apikey", "private_key", "access_key",
     )
     if isinstance(value, Mapping):
         for key, child in value.items():
             normalized = re.sub(r"[^a-z0-9]+", "_", key.lower()) if isinstance(key, str) else ""
-            if any(fragment in normalized for fragment in forbidden_fragments):
+            parts = set(normalized.split("_"))
+            if (
+                any(fragment in normalized for fragment in forbidden_fragments)
+                or "token" in parts
+                or ("access" in parts and "tokens" in parts)
+            ):
                 raise ValueError(f"{path} contains a secret-bearing field")
             _reject_secret_fields(child, f"{path}.{key}")
     elif isinstance(value, str):
