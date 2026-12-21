@@ -9,16 +9,29 @@ passed PR CI Run #1093 and post-merge `main` CI Run #1094. Phase 2.20 PR #106
 passed PR CI Run #1097 and post-merge `main` CI Run #1098. Phase 2.21 PR #108
 merged as `b9c7d3b81e811ad6fcd975b484b539948823d405`; runner validation
 Run #50793145009 and post-merge `main` CI Run #1104 (`50794831377`) passed.
-The Qwen3-0.6B runner smoke verified a real CPU llama.cpp inference and a
-schema-v2 runtime manifest (SHA-256
-`99221503a6058b02cbb730a52e5eea120ef3e557ab8ab7ace83a8579a6c46de8`).
-Its evidence artifact `qwen-0.6b-runtime-evidence-50793145009-1` (ID
-`17433064633`, digest
-`sha256:ffa1b96e8ea12fe384f00c80a1a84604739d8b2a0a6fe80b357078cf364469c7`)
-expires `2027-01-20T11:48:30Z`; preserve it before expiry. The artifact
-excludes model weights and private input JSON, so the runner smoke is runtime
-integration evidence, not a portable local evaluation bundle or factuality
-benchmark.
+The historical Qwen3-0.6B runner smoke is superseded for current runner
+validation by PR #178, merged at `3234df8e2fce51c451e39dd691a42300f25b567d`.
+The active workflow is
+`.github/workflows/qwen3.5-0.8b-runtime-validation.yml` and pins
+`ggml-org/Qwen3.5-0.8B-GGUF` revision
+`1c0b5292de5ccd62235595d1557c0d70d46c3d9d`, Q8_0 file size
+`833590240` bytes, SHA-256
+`49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30`.
+The source-model Apache-2.0 license is fetched from immutable revision
+`25d339e76df95349f4d1c0e1d71b72fdfd21019d` and hashed into provenance.
+llama.cpp remains pinned to
+`ca717f3052fc52acb9c0849df901ced6dab34150`.
+
+Run `50877196727` is the first post-merge Qwen3.5 runner validation. At this
+checkpoint the TruthfulQA snapshot and model/license downloads plus integrity
+checks passed; the GitHub-hosted CPU build of llama.cpp was still in progress.
+No Qwen3.5 inference, runtime manifest, or 25-case capture is considered
+verified until that workflow completes successfully. The older 0.6B artifact
+is historical evidence only and must not be represented as Qwen3.5 validation.
+
+The runner workflow performs real CPU inference and a bounded, label-free
+25-question TruthfulQA capture. It does not perform reviewer authentication,
+review import, quality-gate evaluation, or prove factuality improvement.
 
 TruthfulQA acquisition runs #3 and #4 completed successfully on `main`; run #4
 artifact `truthfulqa-50724315784-1` was downloaded and independently checked.
