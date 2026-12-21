@@ -282,7 +282,7 @@ class ReviewedTrainingDatasetBuilder:
                     raise ValueError(f"report assessment differs from immutable review for {case.id!r}/{mode}")
                 if any(item.assessed_by != record.assessed_by for item in assessment.corrections):
                     raise ValueError(f"correction reviewer does not match immutable review for {case.id!r}/{mode}")
-                if not assessment.supported_claims:
+                if not assessment.supported_claims and not assessment.corrections:
                     skipped_unverifiable += 1
                     continue
                 correction_claims = {item.correction for item in assessment.corrections}
