@@ -97,7 +97,7 @@ jobs:
             -DLLAMA_CURL=OFF
           cmake --build llama.cpp/build --config Release --parallel 2 --target llama-server
           test -x llama.cpp/build/bin/llama-server
-          llama.cpp/build/bin/llama-server --version | tee artifacts/qwen-runtime/runtime-version.txt
+          llama.cpp/build/bin/llama-server --version 2>&1 | tee artifacts/qwen-runtime/runtime-version.txt
 
       - name: Start server and execute a real generation request
         shell: bash
@@ -131,8 +131,9 @@ jobs:
               "model": "Qwen3-0.6B-Q8_0",
               "messages": [{"role": "user", "content": "Reply with exactly: SELFMEMO_QWEN_RUNTIME_OK"}],
               "temperature": 0,
-              "max_tokens": 48,
+              "max_tokens": 96,
               "stream": False,
+              "chat_template_kwargs": {"enable_thinking": False},
           }
           request = urllib.request.Request(
               "http://127.0.0.1:8080/v1/chat/completions",
