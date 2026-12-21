@@ -173,11 +173,41 @@ class LearningContextAssemblerTests(unittest.TestCase):
         )
         self.assertEqual(self.knowledge.search_claims("unrelated database topic"), [])
 
+    def test_claim_excluded_by_context_budget_is_reported_and_abstains(self):
+        statement = "Python dictionaries preserve insertion order. " + ("details " * 300)
+        self.add_claim(
+            "long-dict-claim", statement,
+            "python dictionaries preserve insertion order",
+        )
+        self.calibrate_reliable_bucket()
+        packet = self.assembler.assemble(
+            "python dictionaries insertion order", TokenBudget(1000),
+            claim_confidences={"long-dict-claim": 0.95},
+        )
+        self.assertEqual(packet.claims, ())
+        self.assertEqual(packet.excluded_claims[0].reason, "token_budget_exceeded")
+        self.assertTrue(packet.abstention_required)
+
+    def test_without_abstention_policy_no_factual_claim_is_admitted(self):
+        self.add_claim(
+            "dict-order", "Python dictionaries preserve insertion order.",
+            "python dictionaries preserve insertion order",
+        )
+        assembler = LearningContextAssembler(self.learning, self.knowledge)
+        packet = assembler.assemble(
+            "python dictionaries insertion order", TokenBudget(10000),
+            claim_confidences={"dict-order": 0.99},
+        )
+        self.assertEqual(packet.excluded_claims[0].reason, "abstention_policy_missing")
+        self.assertTrue(packet.abstention_required)
+
     def test_invalid_limits_and_empty_task_are_rejected(self):
         with self.assertRaises(ValueError):
             self.assembler.assemble("", TokenBudget(100))
         with self.assertRaises(ValueError):
             self.assembler.assemble("python dictionaries", TokenBudget(100), max_rules=-1)
+        with self.assertRaises(ValueError):
+            self.assembler.assemble("python dictionaries", TokenBudget(100), max_claims=1.5)
 
 
 if __name__ == "__main__":
