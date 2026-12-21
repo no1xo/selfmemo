@@ -107,7 +107,7 @@ These are orientation hints, not an exhaustive contract. Confirm each path exist
 | Retrieval and persistence | memory.py, memory_store.py, sqlite_store.py, vector_store.py, backend-specific adapters |
 | Design records | docs/ |
 
-Do not infer a module exists on the target branch because it is mentioned here. Phase 2.11 is not part of main until its PR is merged.
+Do not infer a module exists on the target branch because it is mentioned here. Phase 2.11 is merged on main; Phase 2.12 review workflow is under development on its dedicated branch.
 
 ## 4. Factuality and learning invariants
 
@@ -299,19 +299,18 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot at authoring time; refresh after integration.
+Snapshot at Phase 2.12 implementation checkpoint; refresh after integration.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
-- Current work: Phase 2.11 — immutable reviewed-assessment ledger.
-- Branch: uclf/phase-2.11-reviewed-assessment-ledger
-- PR: [#90 — Phase 2.11: add immutable response-bound assessment reviews](https://github.com/no1xo/selfmemo/pull/90)
-- PR head at snapshot: 23aa32d98fe287d346301fc71ed4031a0aded2a3
-- PR state at snapshot: open, not merged.
-- Latest observed PR workflow run: [50714505697](https://github.com/no1xo/selfmemo/actions/runs/50714505697), conclusion success.
-- Phase 2.11 adds append-only SQLite review ledger, exact case/response SHA-256 binding, reviewer/rationale/claim labels/corrections/evidence IDs, and JSONL import/export. Import is prevalidated and atomic; identical imports are idempotent and conflicts are rejected.
-- The ledger does not establish reviewer qualifications or prove truth from a hash.
-- **Next operational action:** verify PR #90 current head and all required checks; merge only if current checks pass; then verify post-merge main CI. Do not begin Phase 2.12 before this gate.
+- Current work: Phase 2.12 — review workflow and adjudication operations.
+- Branch: uclf/phase-2.12-review-workflow
+- Previous phase: Phase 2.11 merged in PR #90; merge commit `f101324a`.
+- Post-merge main CI: [Run #1032](https://github.com/no1xo/selfmemo/actions/runs/50716031866), all unit and live integration jobs successful; long benchmark jobs skipped by policy.
+- Phase 2.12 adds deterministic blind review-queue export, exact case/response hash validation, caller-configured reviewer identity/role validation, persisted assessor-role provenance with additive SQLite migration, partial-review coverage reporting, and atomic review import through the immutable ledger.
+- Phase 2.12 acceptance remains pending until focused tests, PR CI, merge, and post-merge main CI pass.
+- **Next operational action:** complete Phase 2.12 validation, open/update its PR, merge only after all required checks pass, then verify post-merge main CI.
+
 
 
 ## 12. Session-independent, scheduled autonomous agent operation
