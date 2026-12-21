@@ -6,6 +6,8 @@ separate SQLite files, and exposes only an explicit allowlist of operations.
 from __future__ import annotations
 
 import argparse
+from collections import deque
+from datetime import datetime, timezone
 import hashlib
 import math
 import re
@@ -395,6 +397,8 @@ class ConsoleState:
         self.active_embedding_provider_key: str | None = None
         self.embedding_providers: dict[str, Any] = {}
         self.rag = RAGEngine(self.document_store)
+        # Session-only diagnostics: bounded memory, never written to SQLite or disk.
+        self._diagnostics: deque[dict[str, Any]] = deque(maxlen=250)
 
 
     def _register_fixture_embedding(self, version: str, dimensions: int) -> tuple[str, Any]:
@@ -448,6 +452,49 @@ class ConsoleState:
         self.rag = rag
         self.embedding_provider = provider
         self.active_embedding_provider_key = key
+
+    @staticmethod
+    def _redact_diagnostic_text(value: Any, limit: int = 4000) -> str:
+        text = str(value)[:limit]
+        text = re.sub(r"(?i)Bearer\s+[^\s,;]+", "Bearer [REDACTED]", text)
+        text = re.sub(
+            r"""(?i)(["']?(?:api[_-]?key|authorization|password|passwd|secret|access[_-]?token|refresh[_-]?token)["']?\s*[:=]\s*["']?)([^"'\s,;}]+)""",
+            r"\1[REDACTED]", text,
+        )
+        text = re.sub(
+            r"(?i)(https?://[^\s:/@]+:)[^\s/@]+@", r"\1[REDACTED]@", text,
+        )
+        return text
+
+    def record_diagnostic(
+        self, *, layer: str, event: str, request_id: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        safe_details = {
+            str(key)[:80]: self._redact_diagnostic_text(value)
+            for key, value in (details or {}).items()
+            if value is not None
+        }
+        entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "request_id": self._redact_diagnostic_text(request_id or str(uuid4()), 128),
+            "layer": self._redact_diagnostic_text(layer, 40),
+            "event": self._redact_diagnostic_text(event, 80),
+            "details": safe_details,
+        }
+        self._diagnostics.append(entry)
+        return entry
+
+    def diagnostics(self) -> dict[str, Any]:
+        return {
+            "retention": "in_memory_session_only",
+            "max_entries": self._diagnostics.maxlen,
+            "count": len(self._diagnostics),
+            "entries": list(self._diagnostics),
+        }
+
+    def clear_diagnostics(self) -> None:
+        self._diagnostics.clear()
 
     def status(self) -> dict[str, Any]:
         return {
@@ -1044,10 +1091,19 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#171d24;color:#dce5ee
 <div class="actions"><button class="run" id="execute">Execute operation</button><span class="meta" id="hint">Mutating operations write to the local SQLite test database.</span></div>
 </div>
 <div class="panel"><strong>Result / exception</strong><pre id="result">No operation executed.</pre></div>
+<div class="panel">
+<div class="actions"><strong>Session diagnostics</strong><span class="meta">Memory only · max 250 entries · secrets redacted</span><button id="refreshDiagnostics">Refresh</button><button id="copyDiagnostics">Copy JSON</button><button id="downloadDiagnostics">Download JSON</button><button id="clearDiagnostics">Clear</button></div>
+<pre id="diagnostics">No diagnostics captured.</pre>
+</div>
 <div class="panel"><strong>Capability boundaries</strong><div id="boundaries" class="meta"></div></div>
 </section></main>
 <script>
 const $=id=>document.getElementById(id);let features=[];let selected=null;
+const nativeFetch=window.fetch.bind(window);
+function sendClientDiagnostic(event,details,requestId){const id=requestId||(crypto.randomUUID?crypto.randomUUID():String(Date.now()));nativeFetch("/api/diagnostics/client",{method:"POST",headers:{"Content-Type":"application/json","X-Request-ID":id},body:JSON.stringify({event,details,request_id:id})}).catch(()=>{});}
+window.addEventListener("error",event=>sendClientDiagnostic("javascript_error",{message:event.message,source:event.filename,line:event.lineno,column:event.colno,stack:event.error?.stack}));
+window.addEventListener("unhandledrejection",event=>sendClientDiagnostic("unhandled_promise_rejection",{reason:event.reason?.message||String(event.reason),stack:event.reason?.stack}));
+window.fetch=async(input,init)=>{const url=typeof input==="string"?input:input.url;try{const response=await nativeFetch(input,init);if(!response.ok&&!url.includes("/api/diagnostics"))sendClientDiagnostic("http_request_failed",{url,method:init?.method||"GET",status:response.status,status_text:response.statusText},response.headers.get("X-Request-ID"));return response;}catch(error){if(!url.includes("/api/diagnostics"))sendClientDiagnostic("network_request_failed",{url,method:init?.method||"GET",message:error?.message||String(error)},init?.headers?.["X-Request-ID"]);throw error;}};
 const examples={
 "system.status":{},
 "learning.observe":{task:"summarize a technical document",input_text:"Summarize the API contract",output_text:"Initial summary",provider:"local",model:"test-model"},
@@ -1098,11 +1154,16 @@ const examples={
 function renderNav(){const nav=$("nav");nav.replaceChildren();for(const f of features){const b=document.createElement("button");b.textContent=f.label;b.className=selected===f.id?"active":"";b.onclick=()=>selectFeature(f.id);nav.append(b)}}
 function selectFeature(id){selected=id;const f=features.find(x=>x.id===id);renderNav();$("heading").textContent=f.label;$("description").textContent=f.note||"Operations call the actual Selfmemo API. Inputs are validated by the underlying contracts.";const s=$("operation");s.replaceChildren();for(const op of f.operations){const o=document.createElement("option");o.value=op;o.textContent=op;s.append(o)}if(f.operations.length){s.disabled=false;loadExample()}else{s.disabled=true;$("args").value="{}";$("hint").textContent=f.note||"No direct operation is exposed in this console."} $("boundaries").textContent=f.note||"Available in this console."}
 function loadExample(){const op=$("operation").value;$("args").value=JSON.stringify(examples[op]||{},null,2);$("hint").textContent=op.includes("delete")||op.includes("forget")||op.includes("retract")||op.includes("prune")?"Destructive: this changes the local test database. Verify the target ID before execution.":"Calls the actual Python implementation and persists changes to local SQLite."}
-async function request(path,body){const r=await fetch(path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw d;return d}
+async function request(path,body){const requestId=crypto.randomUUID?crypto.randomUUID():String(Date.now())+"-"+Math.random().toString(16).slice(2);const headers={"X-Request-ID":requestId,...(body?{"Content-Type":"application/json"}:{})};const r=await fetch(path,{method:body?"POST":"GET",headers,body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw d;return d}
 async function refresh(){try{const d=await request("/api/status");$("connection").textContent="API connected";$("status").textContent=JSON.stringify(d,null,2)}catch(e){$("connection").textContent="API unavailable";$("status").textContent=JSON.stringify(e,null,2)}}
+async function refreshDiagnostics(){try{const d=await request("/api/diagnostics");$("diagnostics").textContent=JSON.stringify(d,null,2)}catch(e){$("diagnostics").textContent=JSON.stringify(e,null,2)}}
+$("refreshDiagnostics").onclick=refreshDiagnostics;
+$("copyDiagnostics").onclick=async()=>{const d=await request("/api/diagnostics");await navigator.clipboard.writeText(JSON.stringify(d,null,2));$("diagnostics").textContent=JSON.stringify(d,null,2)};
+$("downloadDiagnostics").onclick=async()=>{const d=await request("/api/diagnostics");const blob=new Blob([JSON.stringify(d,null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="selfmemo-diagnostics.json";a.click();URL.revokeObjectURL(url);$("diagnostics").textContent=JSON.stringify(d,null,2)};
+$("clearDiagnostics").onclick=async()=>{await request("/api/diagnostics/clear",{});$("diagnostics").textContent="Diagnostics cleared.";};
 $("operation").onchange=loadExample;$("refresh").onclick=refresh;
-$("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","learning.retract_rule","learning.resolve_rule_conflict","rag.cutover_embedding_space","rag.rollback_embedding_space"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true)||(op==="rag.migrate_embedding_space"&&args.dry_run===false);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false}};
-(async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
+$("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);sendClientDiagnostic("invalid_operation_json",{message:e.message});return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","learning.retract_rule","learning.resolve_rule_conflict","rag.cutover_embedding_space","rag.rollback_embedding_space"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true)||(op==="rag.migrate_embedding_space"&&args.dry_run===false);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false;await refreshDiagnostics()}};
+(async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh();await refreshDiagnostics()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
 </script></body></html>"""
 
 
@@ -1123,13 +1184,15 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, _format: str, *args: Any) -> None:
         return
 
-    def _send(self, status: int, payload: Any, content_type: str = "application/json; charset=utf-8") -> None:
+    def _send(self, status: int, payload: Any, content_type: str = "application/json; charset=utf-8", request_id: str | None = None) -> None:
         raw = payload.encode("utf-8") if isinstance(payload, str) else json.dumps(
             _jsonable(payload), ensure_ascii=False, allow_nan=False
         ).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
+        if request_id:
+            self.send_header("X-Request-ID", request_id)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -1189,6 +1252,8 @@ class _Handler(BaseHTTPRequestHandler):
                     if feature["id"] == "test_center":
                         feature["status"] = "unavailable"
             self._send(200, features)
+        elif self.path == "/api/diagnostics":
+            self._send(200, self.server.state.diagnostics())
         else:
             self._send(404, {"error": "not found"})
 
@@ -1196,7 +1261,11 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._local_request() or not self._same_origin():
             self._send(403, {"error": "loopback same-origin access only"})
             return
-        if self.path != "/api/action":
+        if self.path == "/api/diagnostics/clear":
+            self.server.state.clear_diagnostics()
+            self._send(200, {"ok": True, "cleared": True})
+            return
+        if self.path not in {"/api/action", "/api/diagnostics/client"}:
             self._send(404, {"error": "not found"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -1210,19 +1279,58 @@ class _Handler(BaseHTTPRequestHandler):
         if length <= 0 or length > _MAX_BODY:
             self._send(413, {"error": f"request body must be between 1 and {_MAX_BODY} bytes"})
             return
+        request_id = self.headers.get("X-Request-ID") or str(uuid4())
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise TypeError("JSON body must be an object")
-            result = self.server.state.dispatch(payload.get("operation"), payload.get("args", {}))
-            self._send(200, {"ok": True, "result": _jsonable(result)})
+            if self.path == "/api/diagnostics/client":
+                event = payload.get("event")
+                details = payload.get("details", {})
+                if not isinstance(event, str) or not isinstance(details, dict):
+                    raise TypeError("diagnostic event and details must be strings/objects")
+                entry = self.server.state.record_diagnostic(
+                    layer="browser", event=event, request_id=payload.get("request_id") or request_id,
+                    details=details,
+                )
+                self._send(200, {"ok": True, "entry": entry}, request_id=request_id)
+                return
+            operation = payload.get("operation")
+            args = payload.get("args", {})
+            started = __import__("time").monotonic()
+            try:
+                result = self.server.state.dispatch(operation, args)
+            except Exception as exc:
+                self.server.state.record_diagnostic(
+                    layer="python", event="operation_failed", request_id=request_id,
+                    details={
+                        "operation": operation, "error": type(exc).__name__,
+                        "message": exc, "traceback": traceback.format_exc(limit=12),
+                    },
+                )
+                raise
+            self.server.state.record_diagnostic(
+                layer="api", event="operation_succeeded", request_id=request_id,
+                details={
+                    "operation": operation,
+                    "duration_ms": round((__import__("time").monotonic() - started) * 1000, 2),
+                },
+            )
+            self._send(200, {"ok": True, "request_id": request_id, "result": _jsonable(result)}, request_id=request_id)
         except Exception as exc:
-            self._send(400, {
-                "ok": False,
-                "error": type(exc).__name__,
-                "message": str(exc),
-                "traceback": traceback.format_exc(limit=8),
-            })
+            if self.path == "/api/action":
+                self._send(400, {
+                    "ok": False, "request_id": request_id,
+                    "error": type(exc).__name__,
+                    "message": ConsoleState._redact_diagnostic_text(exc),
+                    "traceback": ConsoleState._redact_diagnostic_text(traceback.format_exc(limit=12)),
+                }, request_id=request_id)
+            else:
+                self._send(400, {
+                    "ok": False, "request_id": request_id,
+                    "error": type(exc).__name__,
+                    "message": ConsoleState._redact_diagnostic_text(exc),
+                })
 
 
 def _loopback_host(value: str) -> str:
