@@ -331,6 +331,34 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(self.store.apply_replication_fenced(group, 4, "fenced-doc", "delete", {}))
         self.assertIsNone(self.store.get_document("fenced-doc"))
 
+    def test_fenced_replication_rejects_nonempty_delete_payloads_before_mutation(self):
+        group = "delete-payload-validation"
+        document = Document("delete-payload-doc", "preserve this document")
+        self.store.upsert_document(document, [])
+        self.assertTrue(self.store.advance_replication_fence(group, 7))
+
+        with self.assertRaisesRegex(ValueError, "delete payload must be empty"):
+            self.store.apply_replication_fenced(
+                group, 7, document.id, "delete", {"unexpected": "ignored before"},
+            )
+        self.assertEqual(self.store.get_document(document.id), document)
+
+        with self.assertRaisesRegex(ValueError, "delete payload must be empty"):
+            self.store.apply_replication_fenced_batch(
+                group, 7,
+                [
+                    (document.id, "delete", {}),
+                    ("another-document", "delete", {"unexpected": "payload"}),
+                ],
+            )
+        self.assertEqual(self.store.get_document(document.id), document)
+        self.assertIsNone(self.store.get_document("another-document"))
+
+        self.assertTrue(self.store.apply_replication_fenced(
+            group, 7, document.id, "delete", {},
+        ))
+        self.assertIsNone(self.store.get_document(document.id))
+
     def test_driver_factories_fail_with_actionable_optional_dependency_error(self):
         # Driver imports are lazy; construction of the protocol itself has no driver dependency.
         self.assertTrue(callable(DBAPIStorageProvider.connect_postgresql))
