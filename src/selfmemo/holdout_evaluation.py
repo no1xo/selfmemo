@@ -197,6 +197,13 @@ class HoldoutEvaluationManifest:
     ) -> bool:
         if not self.verify():
             return False
+        if (
+            not isinstance(training_dataset, ReviewedTrainingDataset)
+            or not isinstance(holdout_dataset, FactualityDataset)
+            or not isinstance(training_artifact, TrainingArtifactManifest)
+            or not isinstance(evaluation_runtime, ModelRuntimeManifest)
+        ):
+            return False
         try:
             if not training_dataset.verify() or not training_artifact.verify() or not evaluation_runtime.verify():
                 return False
