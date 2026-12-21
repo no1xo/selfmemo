@@ -63,7 +63,7 @@ class ContextTests(unittest.TestCase):
             ContextPolicy(relevance_weight=True)
         with self.assertRaisesRegex(TypeError, "recency_half_life_seconds must be numeric"):
             ContextPolicy(recency_half_life_seconds=False)
-        with self.assertRaisesRegex(TypeError, "source_priority values must be numeric"):
+        with self.assertRaisesRegex(TypeError, "source priority values must be numeric"):
             ContextPolicy(source_priority={"learned_guidance": True})
         with self.assertRaisesRegex(ValueError, "source priority keys must be non-empty"):
             ContextPolicy(source_priority={" ": 0.1})
