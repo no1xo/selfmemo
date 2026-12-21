@@ -2,6 +2,12 @@ name: Qwen 0.6B runner runtime validation
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/qwen-0.6b-runtime-validation.yml"
+      - "scripts/acquire_truthfulqa.py"
+      - "scripts/capture_truthfulqa_runner_smoke.py"
   pull_request:
     paths:
       - "scripts/create_runtime_manifest.py"
