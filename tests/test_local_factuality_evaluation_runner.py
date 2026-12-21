@@ -50,6 +50,15 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 runner._write_once(path, '{"schema": 2}')
 
+    def test_byte_artifacts_preserve_exact_trailing_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dataset.csv"
+            source = b"question,answer\\r\\nrow,answer\\r\\n\\r\\n"
+            runner._write_bytes_once(path, source)
+            self.assertEqual(path.read_bytes(), source)
+            runner._write_bytes_once(path, source)
+            with self.assertRaises(FileExistsError):
+                runner._write_bytes_once(path, source.rstrip())
     def test_context_store_digest_includes_uncheckpointed_wal(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "learning.db"
