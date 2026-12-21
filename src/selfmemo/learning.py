@@ -18,6 +18,8 @@ from uuid import uuid4
 
 
 def _timestamp(value: str | None = None) -> str:
+    if value is not None and not isinstance(value, str):
+        raise TypeError("timestamp must be a string")
     parsed = datetime.now(timezone.utc) if value is None else datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         raise ValueError("timestamps must include a timezone")

@@ -3,7 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from selfmemo import LearnedRule, LearningEngine, LearningFeedback, SQLiteLearningStore
+from selfmemo import (
+    LearnedRule, LearningEngine, LearningExperience, LearningFeedback,
+    SQLiteLearningStore,
+)
 
 
 class LearningEngineTests(unittest.TestCase):
@@ -13,6 +16,18 @@ class LearningEngineTests(unittest.TestCase):
 
     def tearDown(self):
         self.store.close()
+
+    def test_learning_records_reject_non_string_timestamps(self):
+        with self.assertRaisesRegex(TypeError, "timestamp must be a string"):
+            LearningExperience(
+                id="experience", task="task", input_text="input",
+                output_text="output", created_at=123,
+            )
+        with self.assertRaisesRegex(TypeError, "timestamp must be a string"):
+            LearningFeedback(
+                id="feedback", experience_id="experience", score=0.5,
+                created_at=123,
+            )
 
     def test_corrective_feedback_becomes_model_independent_guidance(self):
         experience = self.engine.observe(
