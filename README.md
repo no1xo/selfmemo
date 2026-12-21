@@ -40,6 +40,54 @@ candidate validation, contradiction handling, rule versioning/retraction,
 and closed-loop evaluation before enabling broader autonomous adaptation.
 
 
+## Phase 2.1 — Evidence-grounded knowledge and contradiction safety
+
+The knowledge ledger stores source references and excerpts separately from
+claims. Evidence records can include a SHA-256 digest of the captured excerpt.
+Every claim must reference one or more existing evidence records and begins as
+`unverified`; model output is never promoted automatically.
+
+A claim becomes `verified` or `rejected` only through an explicit assessment
+that records the assessor, rationale, and timestamp. The store exposes verified
+claims only when no opposite-polarity claim shares the same caller-supplied
+`proposition_key`. This contradiction check is deterministic and intentionally
+limited: it does not perform semantic inference or establish source truth.
+Applications must assign stable proposition keys and make the assessment
+decision using their own review/verification process.
+
+```python
+from selfmemo import EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
+
+with SQLiteKnowledgeStore("./knowledge.db") as knowledge:
+    evidence = EvidenceSource.from_content(
+        source_uri="https://example.org/spec",
+        source_type="documentation",
+        content="The protocol requires signed requests.",
+    )
+    knowledge.add_evidence(evidence)
+    claim = KnowledgeClaim(
+        id="claim-1",
+        statement="The protocol requires signed requests.",
+        proposition_key="protocol signed requests",
+        polarity=True,
+        evidence_ids=(evidence.id,),
+    )
+    knowledge.add_claim(claim)  # unverified by default
+    knowledge.assess_claim(
+        claim.id,
+        status="verified",
+        assessed_by="reviewer",
+        rationale="The cited specification directly supports the claim.",
+    )
+    usable = knowledge.usable_claims()
+```
+
+A verified claim involved in an explicit opposite-polarity conflict is withheld
+from `usable_claims()` until the conflict is resolved by changing the claim
+assessment or the conflicting claim set. This phase does not assign
+probabilistic truth confidence, automatically browse sources, or use an LLM
+as its own verifier.
+
 ## Phase 1.1 — Lexical RAG foundation
 - Offline ingestion, deterministic chunking, SQLite FTS5 indexing, retrieval, and deletion.
 - Provider contracts for document storage, retrieval, and external RAG adapters.

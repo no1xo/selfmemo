@@ -8,6 +8,7 @@ from .embedding import EmbeddingBackend, EmbeddingProviderAdapter
 from .fastembed import FastEmbedBackend
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
 from .learning import LearningEngine, LearningExperience, LearningFeedback, LearnedRule, SQLiteLearningStore
+from .knowledge import ClaimAssessment, EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
 from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
 from .llama_cpp import LlamaCppGenerationProvider
 from .memory import MemoryEngine
@@ -40,6 +41,7 @@ __all__ = [
     "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
     "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
     "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule", "SQLiteLearningStore",
+    "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
     "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference",
     "LlamaCppGenerationProvider", "MemoryEngine", "MemoryRecall", "MemoryRecord",
     "MultimodalProvider", "MultimodalProviderAdapter", "MultimodalRequest", "MultimodalResponse",

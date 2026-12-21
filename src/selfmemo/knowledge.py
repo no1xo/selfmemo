@@ -1,0 +1,267 @@
+"""Evidence-grounded claims with explicit assessment and deterministic conflict detection.
+
+The store never treats generated text as verified knowledge. Claims begin as
+unverified, require explicit evidence references, and become verified/rejected
+only through an explicit assessment. Contradictions are detected only when
+callers provide the same normalized proposition key with opposite polarity;
+no semantic inference is claimed.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+from typing import Any, Literal
+from uuid import uuid4
+
+
+ClaimStatus = Literal["unverified", "verified", "rejected"]
+
+
+def _timestamp(value: str | None = None) -> str:
+    try:
+        parsed = datetime.now(timezone.utc) if value is None else datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError) as exc:
+        raise ValueError("timestamp must be valid ISO-8601") from exc
+    if parsed.tzinfo is None:
+        raise ValueError("timestamp must include a timezone")
+    return parsed.astimezone(timezone.utc).isoformat()
+
+
+def _required(value: str, name: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceSource:
+    id: str
+    source_uri: str
+    source_type: str
+    excerpt: str
+    checksum_sha256: str | None = None
+    retrieved_at: str = field(default_factory=_timestamp)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in ("id", "source_uri", "source_type", "excerpt"):
+            _required(getattr(self, name), name)
+        if self.checksum_sha256 is not None:
+            digest = self.checksum_sha256.lower()
+            if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                raise ValueError("checksum_sha256 must be a 64-character hexadecimal SHA-256 digest")
+            object.__setattr__(self, "checksum_sha256", digest)
+        object.__setattr__(self, "retrieved_at", _timestamp(self.retrieved_at))
+        object.__setattr__(self, "metadata", dict(self.metadata))
+
+    @classmethod
+    def from_content(
+        cls, *, source_uri: str, source_type: str, content: str,
+        evidence_id: str | None = None, retrieved_at: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> "EvidenceSource":
+        _required(content, "content")
+        return cls(
+            id=evidence_id or str(uuid4()), source_uri=source_uri,
+            source_type=source_type, excerpt=content,
+            checksum_sha256=hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            retrieved_at=_timestamp(retrieved_at), metadata=metadata or {},
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class KnowledgeClaim:
+    id: str
+    statement: str
+    proposition_key: str
+    polarity: bool
+    evidence_ids: tuple[str, ...]
+    status: ClaimStatus = "unverified"
+    created_at: str = field(default_factory=_timestamp)
+
+    def __post_init__(self) -> None:
+        for name in ("id", "statement", "proposition_key"):
+            _required(getattr(self, name), name)
+        if not isinstance(self.polarity, bool):
+            raise ValueError("polarity must be bool")
+        if self.status not in {"unverified", "verified", "rejected"}:
+            raise ValueError("status must be unverified, verified, or rejected")
+        evidence_ids = tuple(self.evidence_ids)
+        if not evidence_ids or any(not isinstance(item, str) or not item.strip() for item in evidence_ids):
+            raise ValueError("claims require one or more non-empty evidence IDs")
+        if len(set(evidence_ids)) != len(evidence_ids):
+            raise ValueError("evidence IDs must be unique")
+        object.__setattr__(self, "evidence_ids", evidence_ids)
+        object.__setattr__(self, "proposition_key", " ".join(self.proposition_key.casefold().split()))
+        object.__setattr__(self, "created_at", _timestamp(self.created_at))
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimAssessment:
+    id: str
+    claim_id: str
+    status: ClaimStatus
+    assessed_by: str
+    rationale: str
+    created_at: str
+
+
+class SQLiteKnowledgeStore:
+    """Durable evidence/claim ledger; conflict checks are explicit and deterministic."""
+
+    def __init__(self, database: str | Path = ":memory:") -> None:
+        self.database = str(database)
+        if self.database != ":memory:":
+            Path(self.database).expanduser().resolve().parent.mkdir(parents=True, exist_ok=True)
+        self._connection = sqlite3.connect(self.database)
+        self._connection.row_factory = sqlite3.Row
+        self._connection.execute("PRAGMA foreign_keys = ON")
+        self._initialize()
+
+    def _initialize(self) -> None:
+        with self._connection:
+            self._connection.executescript("""
+                CREATE TABLE IF NOT EXISTS evidence_sources (
+                    id TEXT PRIMARY KEY, source_uri TEXT NOT NULL, source_type TEXT NOT NULL,
+                    excerpt TEXT NOT NULL, checksum_sha256 TEXT, retrieved_at TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS knowledge_claims (
+                    id TEXT PRIMARY KEY, statement TEXT NOT NULL, proposition_key TEXT NOT NULL,
+                    polarity INTEGER NOT NULL CHECK(polarity IN (0, 1)),
+                    status TEXT NOT NULL CHECK(status IN ('unverified', 'verified', 'rejected')),
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS claim_evidence (
+                    claim_id TEXT NOT NULL REFERENCES knowledge_claims(id),
+                    evidence_id TEXT NOT NULL REFERENCES evidence_sources(id),
+                    PRIMARY KEY (claim_id, evidence_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_claims_proposition
+                    ON knowledge_claims(proposition_key, polarity);
+                CREATE TABLE IF NOT EXISTS claim_assessments (
+                    id TEXT PRIMARY KEY, claim_id TEXT NOT NULL REFERENCES knowledge_claims(id),
+                    status TEXT NOT NULL CHECK(status IN ('unverified', 'verified', 'rejected')),
+                    assessed_by TEXT NOT NULL, rationale TEXT NOT NULL, created_at TEXT NOT NULL
+                );
+            """)
+
+    def add_evidence(self, evidence: EvidenceSource) -> None:
+        with self._connection:
+            self._connection.execute("""
+                INSERT INTO evidence_sources
+                (id, source_uri, source_type, excerpt, checksum_sha256, retrieved_at, metadata_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (evidence.id, evidence.source_uri, evidence.source_type, evidence.excerpt,
+                  evidence.checksum_sha256, evidence.retrieved_at,
+                  json.dumps(evidence.metadata, ensure_ascii=False)))
+
+    def add_claim(self, claim: KnowledgeClaim) -> None:
+        if claim.status != "unverified":
+            raise ValueError("new claims must start unverified; use assess_claim() to change status")
+        with self._connection:
+            missing = [item for item in claim.evidence_ids if self._connection.execute(
+                "SELECT 1 FROM evidence_sources WHERE id=?", (item,)
+            ).fetchone() is None]
+            if missing:
+                raise KeyError(f"unknown evidence IDs: {', '.join(missing)}")
+            self._connection.execute("""
+                INSERT INTO knowledge_claims
+                (id, statement, proposition_key, polarity, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (claim.id, claim.statement, claim.proposition_key, int(claim.polarity),
+                  claim.status, claim.created_at))
+            self._connection.executemany(
+                "INSERT INTO claim_evidence(claim_id, evidence_id) VALUES (?, ?)",
+                [(claim.id, item) for item in claim.evidence_ids],
+            )
+
+    def get_claim(self, claim_id: str) -> KnowledgeClaim | None:
+        row = self._connection.execute(
+            "SELECT * FROM knowledge_claims WHERE id=?", (claim_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        evidence = self._connection.execute(
+            "SELECT evidence_id FROM claim_evidence WHERE claim_id=? ORDER BY evidence_id",
+            (claim_id,),
+        ).fetchall()
+        return KnowledgeClaim(
+            id=row["id"], statement=row["statement"], proposition_key=row["proposition_key"],
+            polarity=bool(row["polarity"]), evidence_ids=tuple(item["evidence_id"] for item in evidence),
+            status=row["status"], created_at=row["created_at"],
+        )
+
+    def assess_claim(
+        self, claim_id: str, *, status: ClaimStatus, assessed_by: str,
+        rationale: str, assessment_id: str | None = None, now: str | None = None,
+    ) -> ClaimAssessment:
+        if status not in {"unverified", "verified", "rejected"}:
+            raise ValueError("invalid claim status")
+        _required(assessed_by, "assessed_by")
+        _required(rationale, "rationale")
+        claim = self.get_claim(claim_id)
+        if claim is None:
+            raise KeyError(f"unknown claim: {claim_id}")
+        if status == "verified" and not claim.evidence_ids:
+            raise ValueError("verified claims require evidence")
+        item = ClaimAssessment(
+            id=assessment_id or str(uuid4()), claim_id=claim_id, status=status,
+            assessed_by=assessed_by, rationale=rationale, created_at=_timestamp(now),
+        )
+        with self._connection:
+            self._connection.execute("""
+                INSERT INTO claim_assessments
+                (id, claim_id, status, assessed_by, rationale, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (item.id, item.claim_id, item.status, item.assessed_by,
+                  item.rationale, item.created_at))
+            self._connection.execute(
+                "UPDATE knowledge_claims SET status=? WHERE id=?", (status, claim_id)
+            )
+        return item
+
+    def find_contradictions(self, claim_id: str) -> list[KnowledgeClaim]:
+        claim = self.get_claim(claim_id)
+        if claim is None:
+            raise KeyError(f"unknown claim: {claim_id}")
+        rows = self._connection.execute("""
+            SELECT id FROM knowledge_claims
+            WHERE proposition_key=? AND polarity<>? AND id<>?
+              AND status<>'rejected'
+            ORDER BY created_at, id
+        """, (claim.proposition_key, int(claim.polarity), claim.id)).fetchall()
+        return [self.get_claim(row["id"]) for row in rows]
+
+    def usable_claims(self, proposition_key: str | None = None) -> list[KnowledgeClaim]:
+        """Return explicitly verified claims with no opposite-polarity claim."""
+        query = """
+            SELECT c.id FROM knowledge_claims c
+            WHERE c.status='verified'
+              AND NOT EXISTS (
+                SELECT 1 FROM knowledge_claims other
+                WHERE other.proposition_key=c.proposition_key
+                  AND other.polarity<>c.polarity
+                  AND other.status<>'rejected'
+              )
+        """
+        params: tuple[Any, ...] = ()
+        if proposition_key is not None:
+            normalized = " ".join(proposition_key.casefold().split())
+            query += " AND c.proposition_key=?"
+            params = (normalized,)
+        query += " ORDER BY c.created_at, c.id"
+        rows = self._connection.execute(query, params).fetchall()
+        return [self.get_claim(row["id"]) for row in rows]
+
+    def close(self) -> None:
+        self._connection.close()
+
+    def __enter__(self) -> "SQLiteKnowledgeStore":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()

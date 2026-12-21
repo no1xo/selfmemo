@@ -1,0 +1,117 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from selfmemo import EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
+
+
+class EvidenceKnowledgeTests(unittest.TestCase):
+    def setUp(self):
+        self.store = SQLiteKnowledgeStore()
+        self.evidence = EvidenceSource.from_content(
+            source_uri="https://example.org/spec", source_type="documentation",
+            content="The protocol requires signed requests.", evidence_id="evidence-1",
+            retrieved_at="2026-01-01T00:00:00Z",
+        )
+        self.store.add_evidence(self.evidence)
+
+    def tearDown(self):
+        self.store.close()
+
+    def claim(self, claim_id="claim-1", *, polarity=True, key="protocol signed requests"):
+        return KnowledgeClaim(
+            id=claim_id, statement="The protocol requires signed requests." if polarity
+            else "The protocol does not require signed requests.",
+            proposition_key=key, polarity=polarity, evidence_ids=("evidence-1",),
+        )
+
+    def test_claims_start_unverified_and_are_not_usable(self):
+        self.store.add_claim(self.claim())
+        self.assertEqual(self.store.get_claim("claim-1").status, "unverified")
+        self.assertEqual(self.store.usable_claims(), [])
+
+    def test_explicit_assessment_is_required_for_verified_knowledge(self):
+        self.store.add_claim(self.claim())
+        self.store.assess_claim(
+            "claim-1", status="verified", assessed_by="reviewer",
+            rationale="Evidence excerpt directly supports the statement.",
+            assessment_id="assessment-1",
+        )
+        self.assertEqual([item.id for item in self.store.usable_claims()], ["claim-1"])
+
+    def test_opposite_polarity_suppresses_both_claims_from_usable_set(self):
+        self.store.add_claim(self.claim())
+        self.store.add_claim(self.claim("claim-2", polarity=False, key=" PROTOCOL   SIGNED REQUESTS "))
+        self.store.assess_claim(
+            "claim-1", status="verified", assessed_by="reviewer", rationale="reviewed"
+        )
+        self.store.assess_claim(
+            "claim-2", status="verified", assessed_by="reviewer", rationale="reviewed"
+        )
+        self.assertEqual([item.id for item in self.store.find_contradictions("claim-1")], ["claim-2"])
+        self.assertEqual(self.store.usable_claims(), [])
+
+    def test_claim_cannot_be_inserted_as_verified(self):
+        verified = KnowledgeClaim(
+            id="preverified", statement="Claim", proposition_key="claim",
+            polarity=True, evidence_ids=("evidence-1",), status="verified",
+        )
+        with self.assertRaises(ValueError):
+            self.store.add_claim(verified)
+
+    def test_claim_requires_existing_evidence(self):
+        claim = KnowledgeClaim(
+            id="orphan", statement="Claim", proposition_key="claim", polarity=True,
+            evidence_ids=("missing",),
+        )
+        with self.assertRaises(KeyError):
+            self.store.add_claim(claim)
+
+    def test_claim_requires_at_least_one_evidence_reference(self):
+        with self.assertRaises(ValueError):
+            KnowledgeClaim(
+                id="empty", statement="Claim", proposition_key="claim",
+                polarity=True, evidence_ids=(),
+            )
+
+    def test_evidence_checksum_is_deterministic(self):
+        import hashlib
+        expected = hashlib.sha256(b"The protocol requires signed requests.").hexdigest()
+        self.assertEqual(self.evidence.checksum_sha256, expected)
+
+    def test_assessment_requires_actor_and_rationale(self):
+        self.store.add_claim(self.claim())
+        with self.assertRaises(ValueError):
+            self.store.assess_claim(
+                "claim-1", status="verified", assessed_by="", rationale="reviewed"
+            )
+
+    def test_evidence_and_assessment_survive_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "knowledge.db"
+            with SQLiteKnowledgeStore(path) as store:
+                store.add_evidence(self.evidence)
+                store.add_claim(self.claim())
+                store.assess_claim(
+                    "claim-1", status="verified", assessed_by="reviewer",
+                    rationale="source checked",
+                )
+            with SQLiteKnowledgeStore(path) as reopened:
+                self.assertEqual(reopened.get_claim("claim-1").status, "verified")
+                self.assertEqual(len(reopened.usable_claims()), 1)
+
+    def test_rejected_opposite_claim_no_longer_blocks_verified_claim(self):
+        self.store.add_claim(self.claim())
+        self.store.add_claim(self.claim("claim-2", polarity=False))
+        self.store.assess_claim(
+            "claim-1", status="verified", assessed_by="reviewer", rationale="supported"
+        )
+        self.store.assess_claim(
+            "claim-2", status="rejected", assessed_by="reviewer", rationale="refuted"
+        )
+        self.assertEqual(self.store.find_contradictions("claim-1"), [])
+        self.assertEqual([item.id for item in self.store.usable_claims()], ["claim-1"])
+
+
+if __name__ == "__main__":
+    unittest.main()
