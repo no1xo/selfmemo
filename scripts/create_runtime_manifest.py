@@ -166,13 +166,14 @@ def run(config_path: Path, output_path: Path, *, force: bool = False) -> dict[st
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = output_path.with_name(output_path.name + ".tmp")
-    temporary_path.write_text(manifest.to_json() + "\n", encoding="utf-8")
-    temporary_path.replace(output_path)
-
-    reloaded = ModelRuntimeManifest.from_dict(json.loads(output_path.read_text(encoding="utf-8")))
-    if not reloaded.verify_files(model_paths, runtime_binary, auxiliary_paths=auxiliary_paths):
-        output_path.unlink(missing_ok=True)
-        raise ValueError("written manifest failed read-back verification")
+    try:
+        temporary_path.write_text(manifest.to_json() + "\n", encoding="utf-8")
+        reloaded = ModelRuntimeManifest.from_dict(json.loads(temporary_path.read_text(encoding="utf-8")))
+        if not reloaded.verify_files(model_paths, runtime_binary, auxiliary_paths=auxiliary_paths):
+            raise ValueError("written manifest failed read-back verification")
+        temporary_path.replace(output_path)
+    finally:
+        temporary_path.unlink(missing_ok=True)
     model_files = reloaded.manifest["model"]["files"]
     auxiliary_files = reloaded.manifest["auxiliary_artifacts"]
     return {
