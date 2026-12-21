@@ -689,5 +689,33 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertEqual(self.primary.outbox, [])
 
 
+    def test_lease_renewal_error_only_fails_unacknowledged_items(self):
+        self.engine.upsert(Document("ack-before-renew-error", "already applied"), [])
+        self.engine.upsert(Document("pending-at-renew-error", "still pending"), [])
+        original_renew = self.primary.renew_coordination_lease
+        renew_calls = 0
+
+        def fail_second_renew(lease_name, owner_id, fencing_token, *, ttl_seconds):
+            nonlocal renew_calls
+            renew_calls += 1
+            if renew_calls == 2:
+                raise ConnectionError("lease renewal database unavailable")
+            return original_renew(
+                lease_name, owner_id, fencing_token, ttl_seconds=ttl_seconds
+            )
+
+        self.primary.renew_coordination_lease = fail_second_renew
+
+        report = self.engine.reconcile_pending()
+
+        self.assertEqual(report.replicated, 1)
+        self.assertEqual(report.failed, 1)
+        self.assertEqual(len(report.failures), 1)
+        self.assertEqual(report.failures[0].item_id, self.primary.outbox[0]["id"])
+        self.assertEqual(self.primary.outbox[0]["document_id"], "pending-at-renew-error")
+        self.assertIsNotNone(self.replica.get_document("ack-before-renew-error"))
+        self.assertIsNone(self.replica.get_document("pending-at-renew-error"))
+
+
 if __name__ == "__main__":
     unittest.main()
