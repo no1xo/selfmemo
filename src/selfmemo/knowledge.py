@@ -118,7 +118,7 @@ class ClaimAssessment:
 @dataclass(frozen=True, slots=True)
 class EvidenceIntegrityResult:
     evidence_id: str
-    status: Literal["intact", "missing_checksum", "missing"]
+    status: Literal["intact", "missing_checksum", "checksum_mismatch", "invalid_checksum", "missing"]
     expected_sha256: str | None
     actual_sha256: str | None
 
@@ -222,14 +222,14 @@ class SQLiteKnowledgeStore:
                 continue
             actual = hashlib.sha256(row["excerpt"].encode("utf-8")).hexdigest()
             expected = row["checksum_sha256"]
-            if not expected:
+            if expected is None or expected == "":
                 status = "missing_checksum"
             elif not isinstance(expected, str) or len(expected) != 64 or any(
                 char not in "0123456789abcdef" for char in expected.lower()
-            ) or expected.lower() != actual:
-                status = "missing" if not isinstance(expected, str) else "missing_checksum"
-                if isinstance(expected, str) and len(expected) == 64:
-                    status = "intact" if expected.lower() == actual else "missing_checksum"
+            ):
+                status = "invalid_checksum"
+            elif expected.lower() != actual:
+                status = "checksum_mismatch"
             else:
                 status = "intact"
             evidence_results.append(EvidenceIntegrityResult(
