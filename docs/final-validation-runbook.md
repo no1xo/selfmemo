@@ -2,17 +2,31 @@
 
 ## Status and prerequisites
 
-The implementation roadmap through Phase 2.20 is merged. Phase 2.17 PR #99
+The implementation roadmap through Phase 2.21 is merged. Phase 2.17 PR #99
 passed PR CI Run #1071 and post-merge `main` CI Run #1072. Phase 2.18 PR #101
 passed PR CI Run #1087 and post-merge `main` CI Run #1090. Phase 2.19 PR #104
 passed PR CI Run #1093 and post-merge `main` CI Run #1094. Phase 2.20 PR #106
-passed PR CI Run #1097 and post-merge `main` CI Run #1098. TruthfulQA
-acquisition runs #3 and #4 completed successfully on `main`; run #4 artifact
-`truthfulqa-50724315784-1` was downloaded and independently checked. Its ZIP
-SHA-256 matches the Actions artifact digest; the manifest CSV/license hashes
-match the extracted files; and the CSV contains 790 records. `TruthfulQALoader.load_artifact()` now verifies the complete package before loading.
-This runbook defines final empirical validation; it does not claim that
-factuality has already improved.
+passed PR CI Run #1097 and post-merge `main` CI Run #1098. Phase 2.21 PR #108
+merged as `b9c7d3b81e811ad6fcd975b484b539948823d405`; runner validation
+Run #50793145009 and post-merge `main` CI Run #1104 (`50794831377`) passed.
+The Qwen3-0.6B runner smoke verified a real CPU llama.cpp inference and a
+schema-v2 runtime manifest (SHA-256
+`99221503a6058b02cbb730a52e5eea120ef3e557ab8ab7ace83a8579a6c46de8`).
+Its evidence artifact `qwen-0.6b-runtime-evidence-50793145009-1` (ID
+`17433064633`, digest
+`sha256:ffa1b96e8ea12fe384f00c80a1a84604739d8b2a0a6fe80b357078cf364469c7`)
+expires `2027-01-20T11:48:30Z`; preserve it before expiry. The artifact
+excludes model weights and private input JSON, so the runner smoke is runtime
+integration evidence, not a portable local evaluation bundle or factuality
+benchmark.
+
+TruthfulQA acquisition runs #3 and #4 completed successfully on `main`; run #4
+artifact `truthfulqa-50724315784-1` was downloaded and independently checked.
+Its ZIP SHA-256 matches the Actions artifact digest; the manifest CSV/license
+hashes match the extracted files; and the CSV contains 790 records.
+`TruthfulQALoader.load_artifact()` verifies the complete package before
+loading. This runbook defines final empirical validation; it does not claim
+that factuality has already improved.
 
 Final empirical validation is blocked until the following are satisfied:
 
