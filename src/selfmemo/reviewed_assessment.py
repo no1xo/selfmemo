@@ -224,7 +224,7 @@ class SQLiteReviewedAssessmentStore:
     def import_jsonl(self, content: str) -> int:
         if not isinstance(content, str):
             raise TypeError("content must be a string")
-        imported = 0
+        parsed: dict[tuple[str, str], dict[str, Any]] = {}
         for line_number, line in enumerate(content.splitlines(), start=1):
             if not line.strip():
                 continue
@@ -245,20 +245,63 @@ class SQLiteReviewedAssessmentStore:
                 _required(rationale, "rationale")
                 assessment = _assessment_from_dict(item["assessment"])
                 created_at = _timestamp(item["created_at"])
-                before = self.get_by_digest(case_id, digest)
-                self._insert(
-                    case_id=case_id,
-                    response_sha256=digest,
-                    assessed_by=assessed_by,
-                    rationale=rationale,
-                    assessment=assessment,
-                    created_at=created_at,
+                payload = json.dumps(
+                    _assessment_to_dict(assessment),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    allow_nan=False,
                 )
-                if before is None:
-                    imported += 1
+                key = (case_id, digest)
+                candidate = {
+                    "case_id": case_id,
+                    "response_sha256": digest,
+                    "assessed_by": assessed_by,
+                    "rationale": rationale,
+                    "assessment_json": payload,
+                    "created_at": created_at,
+                }
+                previous = parsed.get(key)
+                if previous is not None and any(
+                    previous[name] != candidate[name]
+                    for name in ("assessed_by", "rationale", "assessment_json")
+                ):
+                    raise ValueError("conflicting duplicate case/response records")
+                parsed.setdefault(key, candidate)
             except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
                 raise ValueError(f"invalid reviewed assessment JSONL line {line_number}: {exc}") from exc
-        return imported
+
+        # Validate every conflict before writing anything; the import is all-or-nothing.
+        new_records: list[dict[str, Any]] = []
+        for (case_id, digest), candidate in parsed.items():
+            existing = self._connection.execute("""
+                SELECT * FROM reviewed_assessments
+                WHERE case_id=? AND response_sha256=?
+            """, (case_id, digest)).fetchone()
+            if existing is None:
+                new_records.append(candidate)
+                continue
+            if any(
+                existing[name] != candidate[name]
+                for name in ("assessed_by", "rationale", "assessment_json")
+            ):
+                raise ValueError(
+                    "import conflicts with an existing immutable case/response assessment"
+                )
+
+        with self._connection:
+            self._connection.executemany("""
+                INSERT INTO reviewed_assessments
+                (case_id, response_sha256, assessed_by, rationale, assessment_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, [
+                (
+                    item["case_id"], item["response_sha256"], item["assessed_by"],
+                    item["rationale"], item["assessment_json"], item["created_at"],
+                )
+                for item in new_records
+            ])
+        return len(new_records)
 
     def get_by_digest(self, case_id: str, response_sha256: str) -> ReviewedAssessmentRecord | None:
         _required(case_id, "case_id")
