@@ -15,6 +15,7 @@ from .generation_learning import (
     FactualityAssessment,
     FactualityDataset,
     FactualityEvaluationReport,
+    FactualityEvaluator,
 )
 from .reviewed_assessment import SQLiteReviewedAssessmentStore
 
@@ -104,8 +105,10 @@ class ReviewedPreferencePair:
             raise ValueError("response_sha256 must be a lowercase SHA-256 digest")
         for name in ("evidence_ids", "source_references"):
             values = tuple(getattr(self, name))
-            if not values or any(not isinstance(item, str) or not item.strip() for item in values):
-                raise ValueError(f"{name} must contain non-empty strings")
+            if (name == "evidence_ids" and not values) or any(
+                not isinstance(item, str) or not item.strip() for item in values
+            ):
+                raise ValueError(f"{name} must contain valid strings")
             if len(values) != len(set(values)):
                 raise ValueError(f"{name} must be unique")
             object.__setattr__(self, name, values)
@@ -205,6 +208,26 @@ class ReviewedTrainingDatasetBuilder:
             raise ValueError("report dataset name does not match dataset")
         if [item.case_id for item in report.cases] != [item.id for item in dataset.cases]:
             raise ValueError("report case IDs/order do not match dataset")
+        expected_baseline = FactualityEvaluator._metrics(
+            dataset, [item.baseline_assessment for item in report.cases], 0
+        )
+        expected_augmented = FactualityEvaluator._metrics(
+            dataset,
+            [item.augmented_assessment for item in report.cases],
+            sum(1 for item in report.cases if item.abstained),
+        )
+        if report.baseline != expected_baseline or report.augmented != expected_augmented:
+            raise ValueError("report metrics do not match its case assessments")
+        expected_provenance = (
+            dataset.source_uri, dataset.source_license,
+            dataset.source_revision, dataset.source_sha256,
+        )
+        report_provenance = (
+            report.dataset_source_uri, report.dataset_source_license,
+            report.dataset_source_revision, report.dataset_source_sha256,
+        )
+        if report_provenance != expected_provenance:
+            raise ValueError("report dataset provenance does not match dataset")
 
         examples: list[ReviewedSFTExample] = []
         pairs: list[ReviewedPreferencePair] = []
@@ -220,6 +243,10 @@ class ReviewedTrainingDatasetBuilder:
                     result.baseline_response if mode == "baseline"
                     else result.augmented_response
                 )
+                if result.abstained and result.augmented_response is not None:
+                    raise ValueError(f"abstained case {case.id!r} must not contain an augmented response")
+                if not result.abstained and result.augmented_response is None:
+                    raise ValueError(f"non-abstained case {case.id!r} must contain an augmented response")
                 if response is None:
                     continue
                 assessment = (
