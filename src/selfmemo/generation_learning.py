@@ -330,6 +330,12 @@ class FactualityCaseResult:
     augmented_assessment: FactualityAssessment
     abstained: bool
     abstention_reasons: tuple[str, ...]
+    baseline_provider: str
+    baseline_model: str
+    baseline_usage: Mapping[str, int]
+    augmented_provider: str | None = None
+    augmented_model: str | None = None
+    augmented_usage: Mapping[str, int] | None = None
     feedback_experience_id: str | None = None
     feedback_id: str | None = None
 
@@ -344,6 +350,18 @@ class FactualityEvaluationReport:
     dataset_source_license: str | None = None
     dataset_source_revision: str | None = None
     dataset_source_sha256: str | None = None
+    generation_config: Mapping[str, object] | None = None
+
+    def metric_deltas(self) -> dict[str, float]:
+        """Return augmented-minus-baseline deltas; metric direction stays explicit."""
+        names = (
+            "expected_claim_recall", "factual_precision", "hallucination_rate",
+            "unverifiable_rate", "abstention_rate",
+        )
+        return {
+            name: getattr(self.augmented, name) - getattr(self.baseline, name)
+            for name in names
+        }
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -354,8 +372,10 @@ class FactualityEvaluationReport:
                 "revision": self.dataset_source_revision,
                 "sha256": self.dataset_source_sha256,
             },
+            "generation_config": dict(self.generation_config or {}),
             "baseline": asdict(self.baseline),
             "augmented": asdict(self.augmented),
+            "metric_deltas_augmented_minus_baseline": self.metric_deltas(),
             "cases": [asdict(item) for item in self.cases],
         }
 
@@ -499,6 +519,19 @@ class FactualityEvaluator:
                 augmented_assessment=augmented_assessment,
                 abstained=augmented.abstained,
                 abstention_reasons=augmented.abstention_reasons,
+                baseline_provider=baseline_response.provider,
+                baseline_model=baseline_response.model,
+                baseline_usage=dict(baseline_response.usage),
+                augmented_provider=(
+                    augmented.response.provider if augmented.response is not None else None
+                ),
+                augmented_model=(
+                    augmented.response.model if augmented.response is not None else None
+                ),
+                augmented_usage=(
+                    dict(augmented.response.usage)
+                    if augmented.response is not None else None
+                ),
             ))
 
         # Persist only after all cases have been evaluated. This prevents a
@@ -541,4 +574,11 @@ class FactualityEvaluator:
             dataset_source_license=dataset.source_license,
             dataset_source_revision=dataset.source_revision,
             dataset_source_sha256=dataset.source_sha256,
+            generation_config={
+                "temperature": generation_config.temperature,
+                "top_p": generation_config.top_p,
+                "max_tokens": generation_config.max_tokens,
+                "stop": list(generation_config.stop),
+                "seed": generation_config.seed,
+            },
         )

@@ -45,7 +45,8 @@ class ContextAwareProvider:
             )
             text = record["content"]
         return GenerationResponse(
-            text=text, provider="fixture", model="context-aware-fixture"
+            text=text, provider="fixture", model="context-aware-fixture",
+            usage={"total_tokens": 17}
         )
 
 
@@ -151,10 +152,30 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         self.assertEqual(report.augmented.factual_precision, 1.0)
         self.assertEqual(report.augmented.abstention_rate, 0.0)
         self.assertEqual(len(provider.requests), 2)
+        self.assertEqual(report.metric_deltas(), {
+            "expected_claim_recall": 1.0,
+            "factual_precision": 1.0,
+            "hallucination_rate": -1.0,
+            "unverifiable_rate": 0.0,
+            "abstention_rate": 0.0,
+        })
+        case_result = report.cases[0]
+        self.assertEqual(case_result.baseline_provider, "fixture")
+        self.assertEqual(case_result.baseline_model, "context-aware-fixture")
+        self.assertEqual(case_result.augmented_provider, "fixture")
+        self.assertEqual(case_result.augmented_model, "context-aware-fixture")
+        self.assertEqual(case_result.baseline_usage, {"total_tokens": 17})
+        self.assertEqual(case_result.augmented_usage, {"total_tokens": 17})
         encoded = json.loads(report.to_json())
         self.assertEqual(encoded["dataset_name"], "signed-request-fixture")
         self.assertEqual(encoded["dataset_provenance"]["source_uri"], "https://example.org/dataset.csv")
         self.assertEqual(encoded["dataset_provenance"]["sha256"], "a" * 64)
+        self.assertEqual(encoded["generation_config"]["max_tokens"], 512)
+        self.assertEqual(
+            encoded["metric_deltas_augmented_minus_baseline"]["hallucination_rate"],
+            -1.0,
+        )
+        self.assertEqual(encoded["cases"][0]["baseline_model"], "context-aware-fixture")
 
     def test_evaluator_counts_abstention_when_no_claim_survives(self):
         provider = ContextAwareProvider()
@@ -172,6 +193,9 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         self.assertEqual(report.augmented.abstention_rate, 1.0)
         self.assertEqual(report.cases[0].augmented_response, None)
         self.assertTrue(report.cases[0].abstained)
+        self.assertIsNone(report.cases[0].augmented_provider)
+        self.assertIsNone(report.cases[0].augmented_model)
+        self.assertIsNone(report.cases[0].augmented_usage)
         # Baseline is generated once; the augmented path abstains before calling the provider.
         self.assertEqual(len(provider.requests), 1)
 
