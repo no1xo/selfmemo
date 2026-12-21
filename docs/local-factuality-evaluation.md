@@ -65,8 +65,10 @@ The capture phase creates:
 The runner creates a fresh SQLite review ledger at `review_db`. Do not reuse
 that path for another capture. The score phase verifies that the ledger is
 still byte-identical to its empty capture-time state before importing review
-submissions. Scoring is intentionally one-shot: if a score run is interrupted
-after any reviews have been imported, preserve the artifacts for diagnosis and
+submissions. The score phase first validates both submissions in a temporary in-memory
+ledger and runs exact-response replay before writing to the persistent ledger.
+Scoring is intentionally one-shot after that persistent import: if a score run
+is interrupted after persistence, preserve the artifacts for diagnosis and
 start a fresh capture with a new output directory and review DB.
 
 ## 2. Independent review
