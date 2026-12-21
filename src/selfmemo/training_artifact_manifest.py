@@ -37,7 +37,7 @@ def _file_records(paths: Sequence[str | Path]) -> list[dict[str, object]]:
     if not paths:
         raise ValueError("adapter_path must contain at least one file")
     normalized = [Path(item) for item in paths]
-    if any(not path.is_file() or path.stat().st_size <= 0 for path in normalized):
+    if any(path.is_symlink() or not path.is_file() or path.stat().st_size <= 0 for path in normalized):
         raise ValueError("adapter artifacts must be existing non-empty files")
     names = [path.name for path in normalized]
     if len(names) != len(set(names)):
@@ -136,6 +136,7 @@ class TrainingArtifactManifest:
             raise ValueError("package version names and values must be non-empty strings")
         records = _file_records(adapter_paths)
         training_config = asdict(config)
+        training_config["target_modules"] = list(config.target_modules)
         training_config.pop("model_path")
         training_config.pop("output_dir")
         base_payload = base_model_manifest.to_dict()
@@ -260,11 +261,16 @@ class TrainingArtifactManifest:
                 return False
             if any(not isinstance(item, str) or not item for item in config["target_modules"]):
                 return False
-            if isinstance(config.get("seed"), bool) or not isinstance(config.get("seed"), int):
-                return False
-            if not isinstance(config.get("use_4bit"), bool):
-                return False
             if config["use_4bit"] and "bitsandbytes" not in versions:
+                return False
+            try:
+                LoRATrainingConfig(
+                    model_path="local-base",
+                    output_dir="local-adapter",
+                    target_modules=tuple(config["target_modules"]),
+                    **{key: value for key, value in config.items() if key != "target_modules"},
+                )
+            except (TypeError, ValueError):
                 return False
             base_payload = self.manifest.get("base_model_manifest")
             if not isinstance(base_payload, Mapping):
@@ -286,7 +292,7 @@ class TrainingArtifactManifest:
         if not self.verify():
             return False
         root = Path(adapter_directory)
-        if not root.is_dir():
+        if root.is_symlink() or not root.is_dir():
             return False
         try:
             expected = self.manifest["adapter"]["files"]
@@ -349,9 +355,13 @@ class TrainingArtifactManifest:
                 stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
-            if destination.exists() and not overwrite:
-                raise FileExistsError(destination)
-            os.replace(temporary_name, destination)
+            if overwrite:
+                os.replace(temporary_name, destination)
+            else:
+                # A same-filesystem hard link publishes atomically without a
+                # check-then-replace race that could overwrite another writer.
+                os.link(temporary_name, destination)
+                os.unlink(temporary_name)
         except Exception:
             try:
                 os.unlink(temporary_name)
