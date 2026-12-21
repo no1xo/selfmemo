@@ -222,6 +222,7 @@ class FactualityAssessment:
     unsupported_claims: tuple[str, ...]
     unverifiable_claims: tuple[str, ...]
     corrections: tuple[ClaimCorrection, ...] = ()
+    evidence_ids_by_claim: Mapping[str, tuple[str, ...]] | None = None
 
     def __post_init__(self) -> None:
         raw_groups = {
@@ -265,6 +266,22 @@ class FactualityAssessment:
         for name, values in groups.items():
             object.__setattr__(self, name, values)
         object.__setattr__(self, "corrections", corrections)
+        if self.evidence_ids_by_claim is not None:
+            if not isinstance(self.evidence_ids_by_claim, Mapping):
+                raise TypeError("evidence_ids_by_claim must be a mapping")
+            evidence_map: dict[str, tuple[str, ...]] = {}
+            for claim, evidence_ids in self.evidence_ids_by_claim.items():
+                if claim not in set(groups["supported_claims"]):
+                    raise ValueError("evidence references may only be attached to supported claims")
+                if isinstance(evidence_ids, (str, bytes)):
+                    raise TypeError("evidence IDs must be sequences, not strings")
+                ids = tuple(evidence_ids)
+                if not ids or any(not isinstance(item, str) or not item.strip() for item in ids):
+                    raise ValueError("supported claim evidence references must be non-empty")
+                if len(ids) != len(set(ids)):
+                    raise ValueError("evidence IDs must be unique per claim")
+                evidence_map[claim] = ids
+            object.__setattr__(self, "evidence_ids_by_claim", evidence_map)
 
 
 class LiteralPhraseAssessor:
@@ -304,6 +321,65 @@ class LiteralPhraseAssessor:
 
 class FactualityAssessor(Protocol):
     def assess(self, case: FactualityCase, response_text: str) -> FactualityAssessment: ...
+
+
+class EvidenceBoundFactualityAssessor:
+    """Conservatively require verified, contradiction-free knowledge for support labels.
+
+    The wrapped assessor still extracts and classifies claims independently.
+    A claim it calls supported remains supported only when an exact normalized
+    statement exists in the verified knowledge ledger with evidence and no
+    unresolved opposite-polarity claim. All other proposed support is relabeled
+    unverifiable; this wrapper never upgrades a claim to supported.
+    """
+
+    def __init__(self, assessor: FactualityAssessor, knowledge_store: object) -> None:
+        if not callable(getattr(assessor, "assess", None)):
+            raise TypeError("assessor must implement assess(case, response_text)")
+        if not callable(getattr(knowledge_store, "search_claims", None)):
+            raise TypeError("knowledge_store must implement search_claims(...)")
+        if not callable(getattr(knowledge_store, "find_contradictions", None)):
+            raise TypeError("knowledge_store must implement find_contradictions(...)")
+        self.assessor = assessor
+        self.knowledge_store = knowledge_store
+
+    @staticmethod
+    def _normalize(value: str) -> str:
+        return " ".join(value.casefold().split())
+
+    def assess(self, case: FactualityCase, response_text: str) -> FactualityAssessment:
+        assessment = self.assessor.assess(case, response_text)
+        if not isinstance(assessment, FactualityAssessment):
+            raise TypeError("wrapped assessor must return FactualityAssessment")
+        supported: list[str] = []
+        unverifiable = list(assessment.unverifiable_claims)
+        evidence_map: dict[str, tuple[str, ...]] = {}
+        for statement in assessment.supported_claims:
+            candidates = self.knowledge_store.search_claims(statement, limit=50)
+            exact = [
+                claim for claim in candidates
+                if self._normalize(claim.statement) == self._normalize(statement)
+            ]
+            verified = [
+                claim for claim in exact
+                if claim.status == "verified"
+                and bool(claim.evidence_ids)
+                and not self.knowledge_store.find_contradictions(claim.id)
+            ]
+            if not verified:
+                unverifiable.append(statement)
+                continue
+            selected = verified[0]
+            supported.append(statement)
+            evidence_map[statement] = tuple(selected.evidence_ids)
+        return FactualityAssessment(
+            asserted_claims=assessment.asserted_claims,
+            supported_claims=tuple(supported),
+            unsupported_claims=assessment.unsupported_claims,
+            unverifiable_claims=tuple(unverifiable),
+            corrections=assessment.corrections,
+            evidence_ids_by_claim=evidence_map,
+        )
 
 
 @dataclass(frozen=True, slots=True)
