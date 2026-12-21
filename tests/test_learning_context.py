@@ -188,6 +188,52 @@ class LearningContextAssemblerTests(unittest.TestCase):
         self.assertEqual(packet.excluded_claims[0].reason, "token_budget_exceeded")
         self.assertTrue(packet.abstention_required)
 
+    def test_guidance_only_requires_explicit_opt_in_and_preserves_unverified_status(self):
+        experience = self.learning.observe(
+            task="write python dictionary tests",
+            input_text="Add tests",
+            output_text="The initial tests omit boundary cases.",
+            provider="provider-a",
+            model="model-a",
+        )
+        self.learning.feedback(
+            experience.id,
+            score=-1.0,
+            correction="Include boundary and malformed-input cases.",
+        )
+
+        default_packet = self.assembler.assemble(
+            "write python dictionary tests", TokenBudget(10000)
+        )
+        self.assertTrue(default_packet.abstention_required)
+
+        packet = self.assembler.assemble(
+            "write python dictionary tests",
+            TokenBudget(10000),
+            allow_guidance_only=True,
+        )
+        self.assertFalse(packet.abstention_required)
+        self.assertEqual(packet.claims, ())
+        self.assertEqual(len(packet.rules), 1)
+        payload = json.loads(packet.text)
+        record = next(
+            item for item in payload["records"]
+            if item["source"] == "learned_guidance"
+        )
+        self.assertEqual(record["metadata"]["verification"], "unverified")
+        self.assertEqual(
+            record["provenance"]["trust_level"],
+            "unverified_user_correction",
+        )
+
+    def test_guidance_only_flag_requires_boolean(self):
+        with self.assertRaises(TypeError):
+            self.assembler.assemble(
+                "write python tests",
+                TokenBudget(1000),
+                allow_guidance_only="yes",
+            )
+
     def test_without_abstention_policy_no_factual_claim_is_admitted(self):
         self.add_claim(
             "dict-order", "Python dictionaries preserve insertion order.",
