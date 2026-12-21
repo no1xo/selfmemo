@@ -52,8 +52,12 @@ Create a content-addressed model/runtime sidecar before generation:
 from selfmemo import ModelRuntimeManifest, capture_host_metadata
 
 runtime_manifest = ModelRuntimeManifest.create_from_files(
-    model_path="/path/to/model.gguf",
+    model_path=[
+        "/path/to/model-00001-of-00002.gguf",
+        "/path/to/model-00002-of-00002.gguf",
+    ],
     runtime_binary_path="/path/to/llama-server",
+    auxiliary_paths=["/path/to/ngram-lookup-cache.gguf"],
     model_source_uri="https://huggingface.co/OWNER/REPOSITORY",
     model_source_revision="<immutable-model-repository-commit-sha>",
     model_license="<exact-model-license>",
@@ -63,16 +67,29 @@ runtime_manifest = ModelRuntimeManifest.create_from_files(
     hardware={**capture_host_metadata(), "gpu_model": "<GPU model or CPU-only>"},
     server_options={"threads": 4, "context_length": 2048, "gpu_layers": 0},
 )
-assert runtime_manifest.verify_files("/path/to/model.gguf", "/path/to/llama-server")
+assert runtime_manifest.verify_files(
+    ["/path/to/model-00001-of-00002.gguf", "/path/to/model-00002-of-00002.gguf"],
+    "/path/to/llama-server",
+    auxiliary_paths=["/path/to/ngram-lookup-cache.gguf"],
+)
 runtime_manifest_sha256 = runtime_manifest.manifest_sha256
 ```
+
+Schema v2 records every model shard plus each auxiliary artifact that can affect
+inference (for example, lookup caches, draft-model files, adapters, or external
+weight shards). A single-file model is passed as one path; split models are
+passed as a sequence. The auxiliary file list must include all inference-affecting
+files not already listed as model weights. File records are sorted by basename;
+duplicate basenames are rejected. The loader remains backward-compatible with
+single-file schema v1 manifests.
 
 The sidecar records only file basenames, sizes, and SHA-256 values—not absolute
 local paths. `capture_host_metadata()` records OS, CPU, Python, and RAM; add GPU
 model/VRAM and any hardware-specific facts explicitly. Secret-bearing server
 option keys are rejected. Store `runtime_manifest.to_json()` with the evaluation
 artifacts and retain its SHA-256. Re-load external JSON with
-`ModelRuntimeManifest.from_dict()` and call `verify_files()` before use.
+`ModelRuntimeManifest.from_dict()` and call `verify_files()` with the complete
+model-shard and auxiliary-file lists before use.
 
 - Pin the repository code revision.
 - Pin the dataset file bytes and upstream revision.
