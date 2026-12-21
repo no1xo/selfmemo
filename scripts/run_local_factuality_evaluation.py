@@ -407,6 +407,32 @@ def _open_stores(config: Mapping[str, object], stack: ExitStack):
     return learning, knowledge, confidence
 
 
+def _context_config_payload(config: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "claim_confidences": dict(config["claim_confidences"]),
+        "confidence_scope": config.get("confidence_scope", "global"),
+        "minimum_calibration_observations": config.get("minimum_calibration_observations", 20),
+        "minimum_confidence_lower_bound": config.get("minimum_confidence_lower_bound", 0.80),
+        "token_budget": config.get("token_budget", 8192),
+        "max_rules": config.get("max_rules", 5),
+        "max_claims": config.get("max_claims", 10),
+    }
+
+
+def _context_config_digest(config: Mapping[str, object]) -> str:
+    return _sha256_text(_canonical(_context_config_payload(config)))
+
+
+def _reviewer_roles_digest(config: Mapping[str, object]) -> str:
+    return _sha256_text(_canonical(dict(config["reviewer_roles"])))
+
+
+def _provider_config_digest(config: Mapping[str, object]) -> str:
+    return _sha256_text(_canonical({
+        "base_url": config["llama_cpp_base_url"],
+        "model": config["llama_cpp_model"],
+    }))
+
 def _plan_for_capture(dataset, config, runtime):
     generation = _generation_config_dict(config)
     return FactualityEvaluationPlan.create(
@@ -492,6 +518,9 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
         "evaluation_plan_sha256": plan.plan_sha256,
         "runtime_manifest_sha256": runtime.manifest_sha256,
         "code_revision": plan.code_revision,
+        "context_config_sha256": _context_config_digest(config),
+        "reviewer_roles_sha256": _reviewer_roles_digest(config),
+        "provider_config_sha256": _provider_config_digest(config),
         "store_sha256": store_hashes,
         "artifact_sha256": {name: _sha256_text(content) for name, content in artifacts.items()},
         "abstained_case_count": sum(item.abstained for item in report.cases),
@@ -531,6 +560,9 @@ def _verify_capture(config: Mapping[str, object], dataset, runtime):
         manifest.get("dataset_fingerprint_sha256") != dataset_fingerprint(dataset)
         or manifest.get("runtime_manifest_sha256") != runtime.manifest_sha256
         or manifest.get("code_revision") != config["code_revision"].lower()
+        or manifest.get("context_config_sha256") != _context_config_digest(config)
+        or manifest.get("reviewer_roles_sha256") != _reviewer_roles_digest(config)
+        or manifest.get("provider_config_sha256") != _provider_config_digest(config)
     ):
         raise ValueError("capture dataset/runtime/code binding does not match current inputs")
     store_digests = manifest.get("store_sha256")
