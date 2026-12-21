@@ -423,3 +423,21 @@ This section supersedes the older status snapshots in Sections 10 and 14. Histor
 - Preserve all established constraints: GitHub-hosted runners only; self-hosted runner remains disabled; focused tests per change; long benchmarks/stress/soak and human/model final validation remain deferred.
 
 **Resume rule:** refresh live `main`, active PR head, and run #50853112640 before continuing. This checkpoint supersedes older main-SHA statements above.
+
+
+## 16. Current checkpoint — PR #154 (2026-12-21)
+
+This section supersedes the older status snapshots in Sections 10, 14, and 15. Historical entries are retained as history.
+
+- Current `main` HEAD: `5a72963e3e2104fdf84c0ddcf7bda17bd30e9af8`.
+- PR #153 (handoff checkpoint after #152) merged at `b392d74d6784851826ad65e0af8c777a041ae905`; PR CI #50853212552 and post-merge main CI #50853520535 passed.
+- PR #154 (`fix: reject overflowing context numeric inputs`) merged at `5a72963e3e2104fdf84c0ddcf7bda17bd30e9af8`.
+  - Final exact PR head: `77615ba599f473df75b97832e7c6905d650e042e`.
+  - PR CI run #50853613756 passed on that exact head: Python 3.10–3.13 unit matrix, package-install smoke, SQL live integration, Qdrant, Weaviate, Milvus Lite, LanceDB, FastEmbed, and NumPy cache checks all succeeded. Long benchmark jobs were skipped as intended.
+  - Context numeric validation now catches integer-to-float overflow, rejects non-finite/unrepresentable values, and rejects a policy weight total that overflows to infinity. Regressions cover oversized integers and finite weights whose total overflows.
+  - The first PR CI attempt #50853422576 failed because summing an oversized integer happened before individual finite-value validation. The implementation was corrected; the final successful run is #50853613756. Do not treat the failed first attempt as the final result.
+- Post-merge main CI run #50853873201 was created for exact main SHA `5a72963e3e2104fdf84c0ddcf7bda17bd30e9af8`; its last verified state is **queued**. Verify its conclusion before dependent integration.
+- Next action: verify post-merge main CI #50853873201; then inspect the narrow v1-critical generation/context input boundary for any demonstrated contract gap. Avoid broad refactors.
+- Preserve existing constraints: GitHub-hosted runners only; self-hosted runner remains disabled; focused tests per code change; long benchmarks/stress/soak and human/model final validation remain deferred.
+
+**Resume rule:** refresh live `main`, active PR heads, and run #50853873201 before continuing. This checkpoint supersedes older main-SHA statements above.
