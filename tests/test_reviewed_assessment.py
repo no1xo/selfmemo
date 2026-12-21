@@ -78,7 +78,7 @@ class ReviewedAssessmentStoreTests(unittest.TestCase):
         finally:
             source.close()
         with self.assertRaisesRegex(ValueError, "line 2"):
-            self.store.import_jsonl(valid_line + "\\n{not-json}")
+            self.store.import_jsonl(valid_line + "\n{not-json}")
         self.assertEqual(self.store.records(), [])
 
     def test_conflicting_review_cannot_overwrite_existing_record(self):
