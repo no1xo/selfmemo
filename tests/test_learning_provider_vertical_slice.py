@@ -273,6 +273,7 @@ class LearningProviderVerticalSliceTests(unittest.TestCase):
                     "UPDATE evidence_sources SET excerpt=? WHERE id=?",
                     ("Altered evidence text.", "tampered-persisted-evidence"),
                 )
+                knowledge_store._connection.commit()
 
             # The integrity failure must remain effective after a close/reopen.
             with (
