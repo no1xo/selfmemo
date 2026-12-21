@@ -392,15 +392,17 @@ Do not busy-poll pending CI. Record the run and yield/resume when the result is 
 
 ## 14. Current checkpoint (2026-12-21)
 
-- Main HEAD: `06013b87bbdbb8ee7130b3fca78dbcdc88b55784`.
+- Main HEAD: `5d269543575ceea84b1ef712bed8e29fafe8d13d`.
 - PR #145 (`fix: validate learned rules before persistence`) merged; central persistence validation rejects malformed learned-rule fields, confidence values, and timestamps. PR CI #50846677482 and post-merge CI #50848564558 passed (13 configured checks; 5 long benchmarks skipped).
-- PR #146 (`fix: validate learning timestamp input types`) merged at `0875c997ed424eb00a78fd470581d3ef03c41209`; `_timestamp()` rejects invalid timestamp input types explicitly. PR CI #50848822194 passed; post-merge main CI #50849552295 passed (13 configured checks; 5 long benchmarks skipped).
-- PR #148 (`fix: represent empty calibration metrics as undefined`) merged at `06013b87bbdbb8ee7130b3fca78dbcdc88b55784`. Empty calibration scopes now report Brier score and expected calibration error as `None`, not misleading zero values; regression covers the empty-observation case. PR CI #50849721082 passed (13 configured checks; 5 long benchmarks skipped). Post-merge main CI must be verified before claiming the merge fully validated.
+- PR #146 (`fix: validate learning timestamp input types`) merged at `0875c997ed424eb00a78fd470581d3ef03c41209`; `_timestamp()` rejects invalid timestamp input types explicitly. PR CI #50848822194 and post-merge main CI #50849552295 passed (13 configured checks; 5 long benchmarks skipped).
+- PR #148 (`fix: represent empty calibration metrics as undefined`) merged at `06013b87bbdbb8ee7130b3fca78dbcdc88b55784`. Empty calibration scopes now report Brier score and expected calibration error as `None`, not misleading zero values. PR CI #50849721082 and post-merge main CI #50849985193 passed (13 configured checks; 5 long benchmarks skipped).
+- PR #149 (`docs: checkpoint validation through PR 148`) merged at `c00e41981301c2d1d50fdf0fd8ed808e72a0991d`; PR CI #50850077875 and post-merge main CI #50850345960 passed (13 configured checks; 5 long benchmarks skipped).
+- PR #150 (`fix: handle empty calibration metrics in factuality gate`) merged at `5d269543575ceea84b1ef712bed8e29fafe8d13d`. The gate now preserves undefined Brier/ECE values instead of calling `float(None)`; zero-observation scopes fail the minimum-observation and configured metric checks closed. The integration regression verifies artifact contents and digest. PR CI #50850500944 passed (13 configured checks; 5 long benchmarks skipped). Post-merge main CI #50850743682 is running and must be verified.
 - Earlier transaction-safety checkpoints remain: PR #140 made feedback plus learned-rule persistence atomic; PR #141 rolls back learning transactions on cancellation; PR #143 validates feedback input types before persistence. See merged history for their exact CI evidence.
 - The provider vertical slice verifies persisted correction retrieval after SQLite reopen, context assembly, provider adapter request formation, and factual abstention before provider invocation. It uses a local protocol fixture, not real model inference.
 - v1 next priority: close only demonstrated gaps in the install → persistent learning/retrieval → provider-neutral generation → factuality safeguards path. Reuse the existing local factuality capture/replay/review pipeline; do not add another orchestration layer.
 - Final-validation-only work: actual local model/runtime inference, independently authenticated human review, predeclared empirical factuality gate, large-scale benchmarks, stress and soak tests.
 - CI policy remains risk-based and mandatory at PR integration: GitHub-hosted runners only; self-hosted runner stays disabled; merge only exact tested PR heads after required checks pass; verify post-merge main CI. Long benchmarks remain deferred.
-- Exact next action: verify PR #148 post-merge main CI, then continue with one bounded, dependency-ready v1-critical gap from current source/tests.
+- Exact next action: verify PR #150 post-merge main CI, then continue with one bounded, dependency-ready v1-critical gap from current source/tests.
 
 **Resume rule:** refresh live main, relevant PR heads, and CI before continuing. Never trust a stale checkpoint over GitHub state.
