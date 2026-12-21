@@ -189,7 +189,7 @@ jobs:
                   "context_length": 2048,
                   "gpu_layers": 0,
                   "threads": 2,
-                  "chat_endpoint": "/v1/chat/completions",
+                  "chat_endpoint": "v1/chat/completions",
               },
           }
           Path("artifacts/qwen-runtime/private-runtime-input.json").write_text(
