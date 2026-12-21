@@ -898,7 +898,8 @@ class SQLReplicationEngine:
             primary_dangling = tuple(sorted(set(primary_chunks) - primary_ids))
             replica_dangling = tuple(sorted(set(replica_chunks) - replica_ids))
             discrepancies = tuple(sorted(
-                set(missing) | set(orphaned) | set(mismatched) | set(replica_dangling)
+                set(missing) | set(orphaned) | set(mismatched)
+                | set(primary_dangling) | set(replica_dangling)
             ))
             queued_upserts = queued_deletes = 0
             if repair:

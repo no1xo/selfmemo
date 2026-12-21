@@ -298,6 +298,29 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertEqual(self.primary.outbox, [])
         self.assertEqual(self.replica.get_document("orphan").text, "replica-only")
 
+    def test_replica_audit_repair_cleans_primary_dangling_chunks(self):
+        self.primary.dangling_chunks.append(
+            Chunk("primary-dangling", "deleted-primary-doc", "stale primary chunk", 0)
+        )
+
+        report = self.engine.audit_replica_consistency()
+        self.assertFalse(report.consistent)
+        self.assertEqual(
+            report.targets[0].primary_dangling_chunk_document_ids,
+            ("deleted-primary-doc",),
+        )
+        self.assertEqual(self.primary.outbox, [])
+
+        planned = self.engine.audit_replica_consistency(repair=True)
+        self.assertEqual(planned.queued_deletes, 1)
+        self.assertEqual(self.primary.dangling_chunks, [])
+        self.assertEqual(self.primary.outbox[0]["document_id"], "deleted-primary-doc")
+        self.assertEqual(self.primary.outbox[0]["operation"], "delete")
+
+        replay = self.engine.reconcile_pending()
+        self.assertEqual((replay.replicated, replay.failed), (1, 0))
+        self.assertTrue(self.engine.audit_replica_consistency().consistent)
+
     def test_replica_audit_detects_and_repairs_dangling_replica_chunks(self):
         self.replica.dangling_chunks.append(
             Chunk("dangling", "deleted-doc", "stale orphan chunk", 0)
