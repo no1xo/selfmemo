@@ -206,7 +206,7 @@ class EvidenceKnowledgeTests(unittest.TestCase):
         )
         stored = self.store.get_evidence("evidence-1")
         self.assertEqual(stored.checksum_sha256, "0" * 64)
-        self.assertEqual(self.store.verify_claim if False else stored.id, "evidence-1")
+        self.assertEqual(stored.id, "evidence-1")
 
 
 if __name__ == "__main__":
