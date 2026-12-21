@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY_ROOT / "src"))
 
-from selfmemo import TruthfulQALoader
+from selfmemo import ModelRuntimeManifest, TruthfulQALoader
 from selfmemo.reproducible_evaluation import dataset_fingerprint
 
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
@@ -158,13 +158,17 @@ def capture(
     source_manifest = json.loads(source_manifest_path.read_text(encoding="utf-8"))
 
     runtime_manifest_bytes = runtime_manifest_path.read_bytes()
-    runtime_manifest = json.loads(runtime_manifest_bytes.decode("utf-8"))
-    if runtime_manifest.get("schema_version") != 2:
-        raise ValueError("runner capture requires a verified schema-v2 runtime manifest")
-    runtime_manifest_digest = runtime_manifest.get("manifest_sha256")
-    if not isinstance(runtime_manifest_digest, str) or SHA256.fullmatch(runtime_manifest_digest) is None:
-        raise ValueError("runtime manifest does not contain a valid manifest_sha256")
+    try:
+        runtime_manifest_payload = json.loads(runtime_manifest_bytes.decode("utf-8"))
+        verified_runtime = ModelRuntimeManifest.from_dict(runtime_manifest_payload)
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise ValueError("runner capture requires an intact schema-v2 runtime manifest") from exc
+    if verified_runtime.manifest.get("schema_version") != 2:
+        raise ValueError("runner capture requires a schema-v2 runtime manifest")
+    if not verified_runtime.verify_files([model_path], runtime_binary_path):
+        raise ValueError("runtime manifest does not match the exact model/runtime files")
 
+    runtime_manifest_digest = verified_runtime.manifest_sha256
     model_digest = sha256_file(model_path)
     runtime_binary_digest = sha256_file(runtime_binary_path)
     runtime_manifest_file_digest = sha256_bytes(runtime_manifest_bytes)
