@@ -499,6 +499,7 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
         "knowledge_db": _sqlite_store_digest(config["knowledge_db"]),
         "confidence_db": _sqlite_store_digest(config["confidence_db"]),
     }
+    review_db_digest = _sqlite_store_digest(review_db)
     plan_json = json.dumps(_plan_payload(plan), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
     report_json = report.to_json()
     artifacts = {
@@ -522,6 +523,7 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
         "context_config_sha256": _context_config_digest(config),
         "reviewer_roles_sha256": _reviewer_roles_digest(config),
         "review_db_path_sha256": _sha256_text(str(config["review_db"])),
+        "review_db_initial_sha256": review_db_digest,
         "provider_config_sha256": _provider_config_digest(config),
         "store_sha256": store_hashes,
         "artifact_sha256": {name: _sha256_text(content) for name, content in artifacts.items()},
@@ -578,6 +580,8 @@ def _verify_capture(config: Mapping[str, object], dataset, runtime):
     ):
         if store_digests.get(key) != _sqlite_store_digest(path):
             raise ValueError(f"{key} changed after capture; refusing to rebuild context")
+    if manifest.get("review_db_initial_sha256") != _sqlite_store_digest(config["review_db"]):
+        raise ValueError("review ledger changed after capture; start a fresh capture before scoring")
     artifacts = manifest.get("artifact_sha256")
     required_artifacts = {
         "evaluation_plan.json", "capture_report.json",
