@@ -56,8 +56,8 @@ class CalibrationEstimate:
 @dataclass(frozen=True, slots=True)
 class CalibrationMetrics:
     observation_count: int
-    brier_score: float
-    expected_calibration_error: float
+    brier_score: float | None
+    expected_calibration_error: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,7 +204,8 @@ class ConfidenceCalibrator:
     def metrics(self, *, scope: str = "global") -> CalibrationMetrics:
         items = self.store.observations(scope=scope)
         if not items:
-            return CalibrationMetrics(0, 0.0, 0.0)
+            # No observations means both empirical metrics are undefined, not zero.
+            return CalibrationMetrics(0, None, None)
         brier = sum((item.confidence - float(item.correct)) ** 2 for item in items) / len(items)
         buckets: dict[int, list[ConfidenceObservation]] = {}
         for item in items:
