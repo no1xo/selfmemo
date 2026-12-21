@@ -388,5 +388,53 @@ class TruthfulQARunnerCaptureTests(unittest.TestCase):
             opener.assert_not_called()
 
 
+
+    def test_rejects_boolean_ordinal_before_resuming(self):
+        calls = 0
+
+        def interrupted_opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated interruption")
+            return FakeResponse({
+                "choices": [{
+                    "message": {"content": "First answer is durable"},
+                    "finish_reason": "stop",
+                }],
+            })
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dataset_dir, model_path, runtime_path, runtime_manifest = self._fixture(root)
+            args = {
+                "dataset_artifact_dir": dataset_dir,
+                "endpoint": "http://127.0.0.1:8080",
+                "model": "fixture-model",
+                "model_path": model_path,
+                "runtime_binary_path": runtime_path,
+                "runtime_manifest_path": runtime_manifest,
+                "llama_cpp_revision": "b" * 40,
+                "code_revision": "c" * 40,
+                "output_path": root / "capture.json",
+                "manifest_path": root / "capture-manifest.json",
+                "progress_path": root / "capture-progress.ndjson",
+                "case_limit": 2,
+            }
+            with self.assertRaisesRegex(RuntimeError, "inference request failed"):
+                runner.capture(**args, opener=interrupted_opener)
+
+            record = json.loads(args["progress_path"].read_text(encoding="utf-8"))
+            record["ordinal"] = True
+            args["progress_path"].write_text(
+                json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            opener = Mock()
+            with self.assertRaisesRegex(ValueError, "dataset, context, or hash validation"):
+                runner.capture(**args, opener=opener)
+            opener.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
