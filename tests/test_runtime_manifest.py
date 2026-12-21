@@ -211,5 +211,41 @@ class ModelRuntimeManifestTests(unittest.TestCase):
                 ModelRuntimeManifest.from_dict(payload)
 
 
+    def test_manifest_rejects_home_relative_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            runtime = Path(directory) / "llama-server"
+            model.write_bytes(b"model")
+            runtime.write_bytes(b"runtime")
+            for path_value in ("~/private/model.gguf", "~\\\\private\\\\model.gguf"):
+                with self.subTest(path_value=path_value):
+                    with self.assertRaisesRegex(ValueError, "absolute local path"):
+                        ModelRuntimeManifest.create_from_files(
+                            model, runtime,
+                            model_source_uri="https://models.example.invalid/model",
+                            model_source_revision="a" * 40,
+                            model_license="fixture-license",
+                            runtime_name="llama.cpp",
+                            runtime_version="1.2.0",
+                            runtime_revision="b" * 40,
+                            server_options={"config_path": path_value},
+                        )
+
+    def test_from_dict_rejects_credentialed_source_uri_even_with_valid_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, manifest = self.create_manifest(directory)
+            payload = manifest.to_dict()
+            payload["manifest"]["model"]["source_uri"] = "https://user:password@example.invalid/model"
+            canonical = json.dumps(
+                payload["manifest"], ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            import hashlib
+            payload["integrity"]["manifest_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                ModelRuntimeManifest.from_dict(payload)
+
+
+
 if __name__ == "__main__":
     unittest.main()
