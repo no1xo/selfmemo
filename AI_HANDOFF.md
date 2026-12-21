@@ -527,3 +527,22 @@ This section supersedes earlier current-state snapshots. Historical entries rema
 - Preserve all constraints: GitHub-hosted runners only; self-hosted runner remains disabled; exact tested PR head and required checks before merge; verify post-merge main CI; targeted tests; long benchmarks/stress/soak deferred; no synthetic labels as ground truth.
 
 **Resume rule:** refresh live `main`, active PR heads, and CI before continuing. This checkpoint supersedes earlier current-state snapshots.
+
+## 21. Current checkpoint — PRs #165–#172 (2026-12-21)
+
+This section supersedes earlier current-state snapshots; prior sections remain historical.
+
+- Current `main` HEAD: `6dd7e2fd28d45aea4895cde670977df5aa7e1de0`.
+- PR #165 documentation checkpoint merged at `c9249501285684d1d1995d9f744b61a3c5b0dd9a`; PR CI #50859845820 and post-merge main CI #50860074165 passed.
+- PR #167 added direct CLI contract tests for the factuality runner; merged at `3bee4b3b2ff7533cfa3a1e266236caa88d1770ef`. PR CI #50860712778 and post-merge main CI #50860918486 passed.
+- PR #168 added the persisted verified-evidence generation vertical-slice regression; merged at `b62c8d149341e76e12bd0f509ac998a08ffffd60`. PR CI #50861400816 and post-merge main CI #50861749709 passed. Synthetic calibration/reviewer fixtures prove persistence, reopen, evidence provenance, and provider wiring only; they are not real truth labels or human review.
+- PR #170 added fail-closed evidence-integrity verification in `AbstentionPolicy.decide_claim` and a persisted-tampering regression proving the provider is not invoked. It merged at `f45131edf2a6951049d7291317d8e925321b5181`; PR CI #50865437396 and post-merge main CI #50865731022 passed.
+- PR #172 extended the same integrity invariant to `EvidenceBoundFactualityAssessor`: a proposed supported label is retained only when `verify_claim()` reports intact evidence and no contradiction. It merged at `6dd7e2fd28d45aea4895cde670977df5aa7e1de0`; PR CI #50865836802 passed. Post-merge main CI #50866078204 is pending verification at this checkpoint.
+- PR #169 was closed as a duplicate of #170; PR #171 was closed as superseded by #172.
+- Synthetic review/calibration fixtures remain control-flow tests only. They do not authenticate reviewers, establish independent truth labels, or demonstrate empirical hallucination reduction.
+- Current v1 software posture: clean install/package smoke, SQLite persistence/reopen, provider-neutral generation, evidence/contradiction/confidence/abstention controls, persisted evidence-integrity checks at generation and factuality-assessment boundaries, and reproducible factuality-runner workflows are covered by targeted tests and GitHub-hosted CI.
+- Do not mark v1 complete until the exact local model/runtime manifest and real local inference are validated, authenticated independent human reviews are imported, the predeclared sample size/thresholds pass, and the resulting quality-gate artifact verifies. Do not claim hallucination reduction before that gate.
+- Next action: verify post-merge main CI #50866078204 for the exact main SHA above, then continue with only demonstrated v1-critical gaps. Preserve the TruthfulQA/runtime evidence artifacts before their documented expiry. Keep long benchmarks/stress tests in final validation.
+- Preserve all constraints: GitHub-hosted runners only; self-hosted runner disabled; exact tested PR head and required checks before merge; verify post-merge main CI; synthetic labels never serve as ground truth; no paid, irreversible, or scope-expanding operation without approval.
+
+**Resume rule:** refresh live `main`, active PR heads, and CI before continuing. This checkpoint supersedes earlier current-state snapshots.
