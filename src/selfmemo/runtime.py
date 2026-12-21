@@ -84,13 +84,22 @@ class GenerationResponse:
 
     def __post_init__(self) -> None:
         for name in ("provider", "model"):
-            if not getattr(self, name).strip():
+            value = getattr(self, name)
+            if not isinstance(value, str):
+                raise TypeError(f"{name} must be a string")
+            if not value.strip():
                 raise ValueError(f"{name} must be non-empty")
         if not isinstance(self.text, str):
-            raise ValueError("text must be a string")
+            raise TypeError("text must be a string")
+        if self.finish_reason is not None and not isinstance(self.finish_reason, str):
+            raise TypeError("finish_reason must be a string when supplied")
+        if not isinstance(self.usage, Mapping):
+            raise TypeError("usage must be a mapping")
+        if not isinstance(self.metadata, Mapping):
+            raise TypeError("metadata must be a mapping")
         for key, value in self.usage.items():
-            if not isinstance(key, str) or isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ValueError("usage values must be non-negative integers")
+            if not isinstance(key, str) or not key.strip() or isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("usage keys must be non-empty strings and values non-negative integers")
         object.__setattr__(self, "usage", dict(self.usage))
         object.__setattr__(self, "metadata", dict(self.metadata))
 
@@ -100,9 +109,17 @@ class GenerationError(RuntimeError):
 
     def __init__(self, message: str, *, provider: str, code: str | None = None,
                  retryable: bool = False) -> None:
+        if not isinstance(message, str):
+            raise TypeError("message must be a string")
         super().__init__(message)
+        if not isinstance(provider, str):
+            raise TypeError("provider must be a string")
         if not provider.strip():
             raise ValueError("provider must be non-empty")
+        if code is not None and not isinstance(code, str):
+            raise TypeError("code must be a string when supplied")
+        if not isinstance(retryable, bool):
+            raise TypeError("retryable must be a boolean")
         self.provider = provider
         self.code = code
         self.retryable = retryable
@@ -120,12 +137,18 @@ class MultimodalRequest:
     options: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if isinstance(self.media, (str, bytes)) or not isinstance(self.media, Sequence):
+            raise TypeError("media must be a sequence of MediaReference instances")
         if not self.media or any(not isinstance(item, MediaReference) for item in self.media):
             raise ValueError("media must contain at least one MediaReference")
         if not isinstance(self.prompt, str):
-            raise ValueError("prompt must be a string")
+            raise TypeError("prompt must be a string")
+        if isinstance(self.tasks, (str, bytes)) or not isinstance(self.tasks, Sequence):
+            raise TypeError("tasks must be a sequence of strings")
         if any(not isinstance(item, str) or not item.strip() for item in self.tasks):
             raise ValueError("tasks must contain non-empty strings")
+        if not isinstance(self.options, Mapping):
+            raise TypeError("options must be a mapping")
         object.__setattr__(self, "media", tuple(self.media))
         object.__setattr__(self, "tasks", tuple(self.tasks))
         object.__setattr__(self, "options", dict(self.options))
@@ -139,10 +162,18 @@ class MultimodalResponse:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not self.provider.strip() or not self.model.strip():
-            raise ValueError("provider and model must be non-empty")
+        for name in ("provider", "model"):
+            value = getattr(self, name)
+            if not isinstance(value, str):
+                raise TypeError(f"{name} must be a string")
+            if not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        if isinstance(self.artifacts, (str, bytes)) or not isinstance(self.artifacts, Sequence):
+            raise TypeError("artifacts must be a sequence of ExtractedArtifact instances")
         if any(not isinstance(item, ExtractedArtifact) for item in self.artifacts):
             raise TypeError("artifacts must contain ExtractedArtifact instances")
+        if not isinstance(self.metadata, Mapping):
+            raise TypeError("metadata must be a mapping")
         object.__setattr__(self, "artifacts", tuple(self.artifacts))
         object.__setattr__(self, "metadata", dict(self.metadata))
 
