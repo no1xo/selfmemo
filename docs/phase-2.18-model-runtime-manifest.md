@@ -12,9 +12,9 @@ reproducible run, and final quality-gate artifact.
 ModelRuntimeManifest.create_from_files(...) reads the exact model
 file and llama.cpp server binary using streaming SHA-256. The manifest records:
 
-- model basename, byte size, SHA-256, source URI, immutable source revision,
+- model basename, byte size, SHA-256, source URI, full immutable source revision (40- or 64-character commit SHA),
   and exact license identifier;
-- runtime name/version/revision, server binary basename, byte size, and SHA-256;
+- runtime name/version/full revision (40- or 64-character commit SHA), server binary basename, byte size, and SHA-256;
 - host platform, OS, architecture, processor, Python version, logical CPU count,
   and RAM where /proc/meminfo is available;
 - caller-supplied GPU/hardware facts and server options;
