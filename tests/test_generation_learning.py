@@ -272,6 +272,53 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         guidance = next(item for item in payload["records"] if item["source"] == "learned_guidance")
         self.assertEqual(guidance["metadata"]["verification"], "unverified")
 
+    def test_feedback_is_deferred_until_all_cases_finish(self):
+        class AlwaysUnsupportedProvider:
+            def generate(self, request):
+                return GenerationResponse(
+                    text=UNSUPPORTED, provider="fixture", model="always-wrong"
+                )
+
+        class CorrectingAssessor:
+            def assess(self, case, response_text):
+                return FactualityAssessment(
+                    asserted_claims=(UNSUPPORTED,),
+                    supported_claims=(),
+                    unsupported_claims=(UNSUPPORTED,),
+                    unverifiable_claims=(),
+                    corrections=(ClaimCorrection(
+                        claim=UNSUPPORTED, correction=SUPPORTED,
+                        assessed_by="reviewer", rationale="Verified correction.",
+                    ),),
+                )
+
+        dataset = FactualityDataset((
+            FactualityCase(
+                "first", "service signed requests",
+                expected_claims=(SUPPORTED,), known_unsupported_claims=(UNSUPPORTED,),
+            ),
+            FactualityCase(
+                "second", "service signed requests",
+                expected_claims=(SUPPORTED,), known_unsupported_claims=(UNSUPPORTED,),
+            ),
+        ))
+        packet_rule_counts = []
+
+        def tracked_builder(case):
+            packet = self.build_packet(case)
+            packet_rule_counts.append(len(packet.rules))
+            return packet
+
+        recorder = AssessmentFeedbackRecorder(self.learning)
+        report = FactualityEvaluator().evaluate(
+            dataset, AlwaysUnsupportedProvider(), tracked_builder,
+            CorrectingAssessor(), feedback_recorder=recorder,
+            assessed_by="reviewer", assessment_rationale="Independent review.",
+        )
+        self.assertEqual(packet_rule_counts, [0, 0])
+        self.assertTrue(all(item.feedback_id for item in report.cases))
+        self.assertEqual(len(self.learning.recall("service signed requests")), 2)
+
     def test_abstention_does_not_create_generation_feedback(self):
         class UnsupportedProvider:
             def generate(self, request):
