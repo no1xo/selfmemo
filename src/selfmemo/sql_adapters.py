@@ -1167,6 +1167,9 @@ class DBAPIStorageProvider:
         prepared = list(chunks)
         if any(not isinstance(chunk, Chunk) or chunk.document_id != document.id for chunk in prepared):
             raise ValueError("all chunks must be Chunk instances belonging to the document")
+        chunk_ids = [chunk.id for chunk in prepared]
+        if len(chunk_ids) != len(set(chunk_ids)):
+            raise ValueError("chunk IDs must be unique within a document")
         return prepared
 
     def _sync_key(self, document_id: str, space: EmbeddingSpace) -> str:
