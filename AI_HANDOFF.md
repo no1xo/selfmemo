@@ -707,3 +707,18 @@ This checkpoint supersedes Section 30's pre-merge status snapshot. Section 30 re
 - Continuity and execution policy remain unchanged: GitHub-hosted runners only; self-hosted disabled; long benchmarks/stress tests deferred; do not repeat completed capture or validation without a concrete newly demonstrated gap.
 
 **Resume rule:** start from current `main` and the exact post-merge CI state. Do not treat a queued/in-progress run as success. Keep Stage 3 boundary; do not modify Stages 4 or 5.
+
+
+## 32. Handoff checkpoint after PR #191 integration (2026-12-21)
+
+This checkpoint supersedes Section 31's pre-PR-#191-merge repository snapshot; Section 31 remains a historical record of the PR #190 integration.
+
+- PR #191, `docs: checkpoint PR #190 merge and post-merge CI`, was squash-merged. Merge commit: `247381ca8dba7adf307f8d07aebd580689c997cd`; parent/current `main` at this checkpoint: `a474fb5940354dd616810ed9f238057224586071`. PR #191 changed only `AI_HANDOFF.md`.
+- PR #191 exact head `5dc53abf74449f8228f801d1f4e360eb80260eb1` passed PR CI run #50897736448: all 13 configured non-benchmark jobs succeeded; five long benchmark jobs were skipped under policy.
+- Post-merge tests run #50897617209 passed on PR #190 merge SHA `a474fb5940354dd616810ed9f238057224586071`: all 13 configured non-benchmark jobs succeeded; five long benchmark jobs were skipped. This is the completed verification for PR #190's merge commit.
+- The handoff-only PR #191 merge automatically queued main tests run #50897962745 on SHA `247381ca8dba7adf307f8d07aebd580689c997cd`. At checkpoint creation it was queued; do not call it successful until its exact-SHA conclusion is verified.
+- Qwen3.5 runtime workflow run #50897617078 was automatically triggered by PR #190's workflow-file merge and remained in progress on SHA `a474fb5940354dd616810ed9f238057224586071`. It is the ordinary push-triggered runtime workflow, not a dedicated manual artifact-resume test. Its runner was building pinned llama.cpp; the later generation/capture steps had not yet run at the last inspection. Avoid starting another runtime/capture run or repeating the verified 25-case capture without a concrete need.
+- The opt-in cross-run artifact-download/resume path remains unverified end-to-end by a dedicated `workflow_dispatch`. The existing verified artifact #17476439817 remains the source evidence; do not repeat its 25-case capture merely to reproduce evidence.
+- Stage 3 boundary remains in force. Stage 4 authenticated independent human review and Stage 5 final factuality quality gate are user-owned and untouched. No hallucination-reduction claim is supported. GitHub-hosted runners only; self-hosted disabled; long benchmarks/stress tests deferred.
+
+**Resume rule:** refresh current `main` and exact-SHA CI before continuing. Continue the highest-priority demonstrated v1-critical Stage 3 task; do not modify Stages 4 or 5 or repeat completed evidence.
