@@ -238,11 +238,13 @@ class ReviewedTrainingDatasetBuilder:
                 if not assessment.supported_claims:
                     skipped_unverifiable += 1
                     continue
+                correction_claims = {item.correction for item in assessment.corrections}
+                approved_targets = set(assessment.supported_claims) | correction_claims
                 if (
-                    not set(case.expected_claims).issubset(assessment.supported_claims)
+                    not set(case.expected_claims).issubset(approved_targets)
                     or (
                         case.acceptable_answers
-                        and not set(case.acceptable_answers).intersection(assessment.supported_claims)
+                        and not set(case.acceptable_answers).intersection(approved_targets)
                     )
                 ):
                     skipped_unverifiable += 1
@@ -251,6 +253,10 @@ class ReviewedTrainingDatasetBuilder:
                     evidence_id
                     for claim in assessment.supported_claims
                     for evidence_id in (assessment.evidence_ids_by_claim or {}).get(claim, ())
+                } | {
+                    evidence_id
+                    for correction in assessment.corrections
+                    for evidence_id in correction.evidence_ids
                 })
                 if any(
                     not (assessment.evidence_ids_by_claim or {}).get(claim)
@@ -270,10 +276,7 @@ class ReviewedTrainingDatasetBuilder:
                         continue
                     valid_corrections = True
                     for claim, correction in corrections_by_claim.items():
-                        if correction.correction not in assessment.supported_claims:
-                            valid_corrections = False
-                            break
-                        if not (assessment.evidence_ids_by_claim or {}).get(correction.correction):
+                        if not correction.evidence_ids:
                             valid_corrections = False
                             break
                         if response.count(claim) != 1:
