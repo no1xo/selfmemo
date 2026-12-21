@@ -88,6 +88,14 @@ class SQLiteConfidenceStore:
                 scope TEXT NOT NULL
             )
         """)
+        self._connection.executescript("""
+            CREATE TRIGGER IF NOT EXISTS confidence_observations_no_update
+            BEFORE UPDATE ON confidence_observations
+            BEGIN SELECT RAISE(ABORT, 'confidence observations are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS confidence_observations_no_delete
+            BEFORE DELETE ON confidence_observations
+            BEGIN SELECT RAISE(ABORT, 'confidence observations are immutable'); END;
+        """)
         self._connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_confidence_scope_score "
             "ON confidence_observations(scope, confidence)"
@@ -181,8 +189,10 @@ class ConfidenceCalibrator:
             # The main bucket query excludes its upper boundary; include the edge.
             total += exact_total
             correct += exact_correct
+        # Keep both Beta prior parameters strictly positive at the 0/1 edges.
+        prior_mean = min(max(float(confidence), 1e-6), 1.0 - 1e-6)
         calibrated = (
-            correct + self.prior_strength * confidence
+            correct + self.prior_strength * prior_mean
         ) / (total + self.prior_strength)
         return CalibrationEstimate(
             scope=scope, raw_confidence=float(confidence),
