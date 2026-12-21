@@ -46,10 +46,13 @@ def _assessment_to_dict(item: FactualityAssessment) -> dict[str, Any]:
         "unsupported_claims": list(item.unsupported_claims),
         "unverifiable_claims": list(item.unverifiable_claims),
         "corrections": [asdict(value) for value in item.corrections],
-        "evidence_ids_by_claim": {
-            key: list(value)
-            for key, value in (item.evidence_ids_by_claim or {}).items()
-        },
+        "evidence_ids_by_claim": (
+            {
+                key: list(value)
+                for key, value in item.evidence_ids_by_claim.items()
+            }
+            if item.evidence_ids_by_claim is not None else None
+        ),
     }
 
 
@@ -58,18 +61,19 @@ def _assessment_from_dict(value: Any) -> FactualityAssessment:
         raise ValueError("assessment must be a JSON object")
     try:
         corrections = tuple(ClaimCorrection(**item) for item in value.get("corrections", []))
-        evidence_map = value.get("evidence_ids_by_claim") or {}
-        if not isinstance(evidence_map, dict):
-            raise ValueError("evidence_ids_by_claim must be a JSON object")
+        evidence_map = value.get("evidence_ids_by_claim")
+        if evidence_map is not None and not isinstance(evidence_map, dict):
+            raise ValueError("evidence_ids_by_claim must be a JSON object or null")
         return FactualityAssessment(
             asserted_claims=tuple(value["asserted_claims"]),
             supported_claims=tuple(value["supported_claims"]),
             unsupported_claims=tuple(value["unsupported_claims"]),
             unverifiable_claims=tuple(value["unverifiable_claims"]),
             corrections=corrections,
-            evidence_ids_by_claim={
-                key: tuple(ids) for key, ids in evidence_map.items()
-            } if evidence_map else None,
+            evidence_ids_by_claim=(
+                {key: tuple(ids) for key, ids in evidence_map.items()}
+                if evidence_map is not None else None
+            ),
         )
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("assessment JSON has an invalid schema") from exc

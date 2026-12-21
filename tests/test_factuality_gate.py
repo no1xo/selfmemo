@@ -164,10 +164,13 @@ class FactualityQualityGateTests(unittest.TestCase):
                     "unsupported_claims": list(item.unsupported_claims),
                     "unverifiable_claims": list(item.unverifiable_claims),
                     "corrections": [],
-                    "evidence_ids_by_claim": {
-                        key: list(value)
-                        for key, value in (item.evidence_ids_by_claim or {}).items()
-                    },
+                    "evidence_ids_by_claim": (
+                        {
+                            key: list(value)
+                            for key, value in item.evidence_ids_by_claim.items()
+                        }
+                        if item.evidence_ids_by_claim is not None else None
+                    ),
                 },
             })
         submission = json.dumps({"schema_version": 1, "reviews": reviews})

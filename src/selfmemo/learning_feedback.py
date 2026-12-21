@@ -92,6 +92,10 @@ class AssessmentFeedbackRecorder:
         if assessment.corrections:
             correction_text = "\n".join(
                 f"Incorrect claim: {item.claim}\nCorrection: {item.correction}"
+                + (
+                    f"\nEvidence IDs: {', '.join(item.evidence_ids)}"
+                    if item.evidence_ids else ""
+                )
                 for item in assessment.corrections
             )
 
@@ -109,6 +113,7 @@ class AssessmentFeedbackRecorder:
                     "correction": item.correction,
                     "assessed_by": item.assessed_by,
                     "rationale": item.rationale,
+                    "evidence_ids": list(item.evidence_ids),
                 }
                 for item in assessment.corrections
             ],
