@@ -8,7 +8,8 @@ dependencies or network access.
 Copy runtime-manifest-input.example.json to a local file outside the repository.
 Fill in the exact model source URI, full 40/64-character source revision,
 license identifier, every model shard, every auxiliary inference file, and the
-runtime binary.
+runtime binary. Relative file paths are resolved from the directory containing
+the private input JSON.
 
 The CLI can discover two runtime facts:
 
