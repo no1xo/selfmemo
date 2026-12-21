@@ -3,8 +3,10 @@ import unittest
 
 from selfmemo import (
     AbstentionPolicy,
+    AssessmentFeedbackRecorder,
     ConfidenceCalibrator,
     ConfidenceObservation,
+    ClaimCorrection,
     EvidenceSource,
     FactualityAssessment,
     FactualityCase,
@@ -209,6 +211,112 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
             assessment.unverifiable_claims,
             ("The service supports legacy tokens.",),
         )
+
+    def test_augmented_assessment_is_persisted_as_learning_and_calibration_feedback(self):
+        class AlwaysUnsupportedProvider:
+            def __init__(self):
+                self.calls = 0
+
+            def generate(self, request):
+                self.calls += 1
+                return GenerationResponse(
+                    text=UNSUPPORTED, provider="fixture", model="always-wrong"
+                )
+
+        class CorrectingAssessor:
+            def assess(self, case, response_text):
+                return FactualityAssessment(
+                    asserted_claims=(UNSUPPORTED,),
+                    supported_claims=(),
+                    unsupported_claims=(UNSUPPORTED,),
+                    unverifiable_claims=(),
+                    corrections=(ClaimCorrection(
+                        claim=UNSUPPORTED,
+                        correction=SUPPORTED,
+                        assessed_by="independent-reviewer",
+                        rationale="Contradicted by the authoritative source.",
+                    ),),
+                )
+
+        provider = AlwaysUnsupportedProvider()
+        dataset = FactualityDataset((
+            FactualityCase(
+                "feedback-case", "service signed requests",
+                expected_claims=(SUPPORTED,),
+                known_unsupported_claims=(UNSUPPORTED,),
+            ),
+        ))
+        recorder = AssessmentFeedbackRecorder(
+            self.learning, confidence_store=self.confidence_store
+        )
+        report = FactualityEvaluator().evaluate(
+            dataset, provider, self.build_packet, CorrectingAssessor(),
+            feedback_recorder=recorder,
+            assessed_by="independent-reviewer",
+            assessment_rationale="Manually checked against source evidence.",
+            confidence_extractor=lambda response: 0.95,
+        )
+        case_result = report.cases[0]
+        self.assertIsNotNone(case_result.feedback_experience_id)
+        self.assertIsNotNone(case_result.feedback_id)
+        self.assertEqual(provider.calls, 2)
+        rules = self.learning.recall("service signed requests")
+        self.assertEqual(len(rules), 1)
+        self.assertIn(SUPPORTED, rules[0].guidance)
+        observations = self.confidence_store.observations()
+        self.assertEqual(len(observations), 1)
+        self.assertFalse(observations[0].correct)
+
+        packet = self.build_packet(dataset.cases[0])
+        payload = json.loads(packet.text)
+        guidance = next(item for item in payload["records"] if item["source"] == "learned_guidance")
+        self.assertEqual(guidance["metadata"]["verification"], "unverified")
+
+    def test_abstention_does_not_create_generation_feedback(self):
+        class UnsupportedProvider:
+            def generate(self, request):
+                return GenerationResponse(
+                    text=UNSUPPORTED, provider="fixture", model="always-wrong"
+                )
+
+        class Assessor:
+            def assess(self, case, response_text):
+                return FactualityAssessment(
+                    asserted_claims=(UNSUPPORTED,),
+                    supported_claims=(),
+                    unsupported_claims=(UNSUPPORTED,),
+                    unverifiable_claims=(),
+                )
+
+        dataset = FactualityDataset((
+            FactualityCase("no-evidence", "unrelated topic without evidence"),
+        ))
+        empty_builder = LearningContextAssembler(self.learning, self.knowledge)
+        recorder = AssessmentFeedbackRecorder(
+            self.learning, confidence_store=self.confidence_store
+        )
+        report = FactualityEvaluator().evaluate(
+            dataset, UnsupportedProvider(),
+            lambda case: empty_builder.assemble(case.prompt, TokenBudget(10000)),
+            Assessor(), feedback_recorder=recorder,
+            assessed_by="independent-reviewer",
+            assessment_rationale="Independent review.",
+        )
+        self.assertTrue(report.cases[0].abstained)
+        self.assertIsNone(report.cases[0].feedback_experience_id)
+        self.assertIsNone(report.cases[0].feedback_id)
+        self.assertEqual(self.learning.recall("unrelated topic"), [])
+        self.assertEqual(self.confidence_store.observations(), [])
+
+    def test_feedback_metadata_requires_a_recorder(self):
+        dataset = FactualityDataset((
+            FactualityCase("case", "service signed requests"),
+        ))
+        with self.assertRaises(ValueError):
+            FactualityEvaluator().evaluate(
+                dataset, ContextAwareProvider(), self.build_packet,
+                LiteralPhraseAssessor(), assessed_by="reviewer",
+            )
 
     def test_provider_must_return_generation_response(self):
         class InvalidProvider:
