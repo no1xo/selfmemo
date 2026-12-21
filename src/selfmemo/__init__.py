@@ -13,6 +13,7 @@ from .generation_learning import (ClaimCorrection, EvidenceBoundFactualityAssess
 from .learning_feedback import AssessmentFeedbackRecorder, AssessmentFeedbackResult
 from .reviewed_assessment import ReviewedAssessmentRecord, ReviewedFactualityAssessor, SQLiteReviewedAssessmentStore
 from .review_workflow import ReviewQueueSummary, ReviewedAssessmentWorkflow
+from .training_data import ReviewedPreferencePair, ReviewedSFTExample, ReviewedTrainingDataset, ReviewedTrainingDatasetBuilder
 from .reproducible_evaluation import ReproducibleFactualityRun, dataset_fingerprint
 from .runtime_manifest import ModelRuntimeManifest, capture_host_metadata
 from .factuality_gate import FactualityEvaluationPlan, FactualityGateArtifact, FactualityGateCheck, FactualityGateCriteria, FactualityQualityGate
@@ -71,7 +72,7 @@ __all__ = [
     "ProcessingResult", "ProviderAdapterBase", "ProviderCapability", "ProviderDescriptor",
     "ProviderExecutionError", "ProviderExecutionPolicy", "ProviderRegistration", "ProviderRegistry",
     "Provenance", "ReplicaSyncError", "ReplicatedVectorStore", "QueryEvaluation", "RAGEngine",
-    "RetrievalEvaluator", "SQLiteMemoryStore", "SQLiteStore", "SQLBackendRouter", "SQLLease",
+    "RetrievalEvaluator", "ReviewedPreferencePair", "ReviewedSFTExample", "ReviewedTrainingDataset", "ReviewedTrainingDatasetBuilder", "SQLiteMemoryStore", "SQLiteStore", "SQLBackendRouter", "SQLLease",
     "SQLLeaseCoordinator", "SQLQueryFailure", "SQLReplicationBootstrapReport", "SQLReplicationEngine",
     "SQLReplicationFailure", "SQLReplicationReport", "SQLReplicationTargetStatus", "StaleReplicationTokenError",
     "SQLiteVectorStore", "SearchResult", "TokenBudget", "TokenCounter", "Utf8ByteCounter",
