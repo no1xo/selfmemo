@@ -752,8 +752,11 @@ def _score(
         "quality_gate.json": bundle.gate_artifact.to_json(),
         "evaluation_bundle.json": bundle.to_json(),
     }
-    for name, content in score_artifacts.items():
-        _write_once(output / name, content)
+    score_artifact_bytes = {
+        name: content.encode("utf-8") for name, content in score_artifacts.items()
+    }
+    for name, content in score_artifact_bytes.items():
+        _write_bytes_once(output / name, content)
     score_payload = {
         "schema": "selfmemo.factuality-score",
         "schema_version": 1,
@@ -763,7 +766,7 @@ def _score(
         "quality_gate_sha256": bundle.gate_artifact.gate_sha256,
         "evaluation_bundle_sha256": bundle.bundle_sha256,
         "passed": bundle.gate_artifact.passed,
-        "artifact_sha256": {name: _sha256_text(content) for name, content in score_artifacts.items()},
+        "artifact_sha256": {name: _sha256_bytes(content) for name, content in score_artifact_bytes.items()},
     }
     score_manifest = {
         **score_payload,
