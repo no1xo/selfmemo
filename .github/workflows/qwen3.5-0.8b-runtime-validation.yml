@@ -90,9 +90,12 @@ jobs:
                   f"Pinned Qwen3.5 model integrity mismatch: bytes={model_path.stat().st_size}, sha256={digest}"
               )
 
-          license_text = Path("artifacts/qwen-runtime/model-LICENSE").read_text(encoding="utf-8")
+          license_path = Path("artifacts/qwen-runtime/model-LICENSE")
+          license_bytes = license_path.read_bytes()
+          license_text = license_bytes.decode("utf-8")
           if "Apache License" not in license_text or "Version 2.0" not in license_text:
               raise SystemExit("Pinned Qwen3.5 source license is not recognizable as Apache-2.0")
+          license_sha256 = hashlib.sha256(license_bytes).hexdigest()
 
           Path("artifacts/qwen-runtime/model-source.json").write_text(
               json.dumps({
