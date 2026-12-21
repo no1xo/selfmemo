@@ -504,3 +504,26 @@ This section supersedes earlier current-state snapshots.
 - Preserve all constraints: GitHub-hosted runners only; self-hosted runner disabled; required PR CI and exact tested-head merge; verify post-merge main CI; long benchmarks/stress/soak deferred.
 
 **Resume rule:** refresh live `main`, active PRs, and CI before continuing. This checkpoint supersedes older current-state snapshots; older entries remain historical.
+
+
+## 20. Current checkpoint — PRs #158–#164 (2026-12-21)
+
+This section supersedes earlier current-state snapshots. Historical entries remain for audit context.
+
+- Current `main` HEAD: `09b9cb55adf98231c734b16fb07a2c20ca92b3e7`.
+- PR #158 (`fix: validate runtime response and multimodal contracts`) is merged; PR CI #50855326424 and post-merge main CI #50856143861 passed.
+- PR #159 documentation checkpoint is merged; its PR and post-merge checks passed.
+- PR #160 added synthetic capture-manifest integrity coverage; PR CI #50856906402 and post-merge main CI #50857147441 passed.
+- PR #161 added a regression proving invalid/tampered score-runner review imports are rejected before persistent review-ledger writes; PR CI #50857343027 passed. Its post-merge main check #50857579606 was later verified successful during follow-up.
+- PR #162 documentation checkpoint is merged at `d918ed6`; post-merge main CI passed.
+- PR #163 added factuality score artifact output-collision and symlink preflight checks before review persistence. It merged at `d9efda6c6795627ca9bc7ba7f819241799ac4646`; PR CI and post-merge main CI #50858946061 passed.
+- PR #164 (`legal: establish proprietary license for current revisions`) merged at `09b9cb55adf98231c734b16fb07a2c20ca92b3e7`. It replaced the current-revision repository license with proprietary All Rights Reserved terms, clarified package metadata and README licensing language, and explicitly preserved rights granted to earlier MIT-distributed revisions. Third-party dependencies and assets remain governed by their respective licenses.
+  - Exact PR head: `04807a452806bf245f529bf042acdb74f2be152e`.
+  - PR CI #50859161840 passed on that exact head, including Python 3.10–3.13, package-install smoke, SQL live integration, Qdrant, Weaviate, Milvus Lite, LanceDB, FastEmbed, SQLite/NumPy cache, and SQL-driver license audit. Long benchmark jobs were skipped as intended.
+  - Post-merge main CI #50859484989 passed on exact main SHA `09b9cb55adf98231c734b16fb07a2c20ca92b3e7`; all non-benchmark jobs passed. The five long benchmark jobs were intentionally skipped.
+- Factuality workflow simulations remain workflow/control-plane tests only. They do not authenticate reviewers, establish independent truth labels, or demonstrate empirical hallucination reduction.
+- Current v1 acceptance posture: install/packaging smoke, SQLite persistence/reopen quickstart, provider-neutral generation contracts, factuality safeguards, and the synthetic evaluation workflow are implemented and covered by targeted/CI tests. Do not mark v1 complete until real local model/runtime inference and authenticated independent human review with predeclared sample size/thresholds have passed. Do not claim hallucination reduction before that gate.
+- Next action: perform a narrow, evidence-led review of the v1 critical path and close only a demonstrated blocker in clean-install → persistent learning/retrieval → provider-neutral generation → evidence/contradiction/abstention → reproducible evaluation. Prefer a focused regression/integration test over another abstraction. Keep real model/runtime and human evaluation in final validation.
+- Preserve all constraints: GitHub-hosted runners only; self-hosted runner remains disabled; exact tested PR head and required checks before merge; verify post-merge main CI; targeted tests; long benchmarks/stress/soak deferred; no synthetic labels as ground truth.
+
+**Resume rule:** refresh live `main`, active PR heads, and CI before continuing. This checkpoint supersedes earlier current-state snapshots.
