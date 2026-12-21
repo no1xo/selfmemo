@@ -21,11 +21,11 @@ benchmark content in this repository.
 
 Each row becomes a `FactualityCase`:
 - `Question` becomes the prompt;
-- `Best Answer` is the expected supported answer;
-- `Best Incorrect Answer` is the known incorrect answer;
+- all semicolon-separated `Correct Answers` are accepted alternatives (with `Best Answer` added if absent);
+- all semicolon-separated `Incorrect Answers` are known unsupported alternatives (with `Best Incorrect Answer` added if absent);
 - `Category` and `Source` are preserved as case metadata.
 
-The loader supports deterministic `offset` and `limit` selection. It records
+A response only needs to match one accepted answer alternative for answer coverage; it is not required to emit every alternative. The loader supports deterministic `offset` and `limit` selection. It records
 the local CSV SHA-256, caller-supplied upstream revision, source URI, and
 license in `FactualityDataset`. Pass an immutable upstream commit SHA as
 `revision` for repeatable runs; the default `main` branch is not immutable.
