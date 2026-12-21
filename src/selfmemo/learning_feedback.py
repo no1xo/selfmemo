@@ -140,7 +140,8 @@ class AssessmentFeedbackRecorder:
         if confidence_observation is not None:
             # The correctness label is derived from the independent assessment;
             # predicted_confidence is only the forecast being calibrated.
-            assert self.confidence_store is not None
+            if self.confidence_store is None:
+                raise RuntimeError("confidence store disappeared during feedback recording")
             self.confidence_store.record(confidence_observation)
         return AssessmentFeedbackResult(
             experience=experience,
