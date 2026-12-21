@@ -242,7 +242,7 @@ class SQLiteKnowledgeStore:
         _required(query, "query")
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")
-        terms = {item.casefold() for item in re.findall(r"[^\\W_]+", query, flags=re.UNICODE)}
+        terms = {item.casefold() for item in re.findall(r"[^\W_]+", query, flags=re.UNICODE)}
         if not terms:
             return []
         rows = self._connection.execute("""
@@ -255,7 +255,7 @@ class SQLiteKnowledgeStore:
             claim_terms = {
                 item.casefold()
                 for item in re.findall(
-                    r"[^\\W_]+", row["statement"] + " " + row["proposition_key"],
+                    r"[^\W_]+", row["statement"] + " " + row["proposition_key"],
                     flags=re.UNICODE,
                 )
             }
