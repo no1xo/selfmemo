@@ -63,6 +63,9 @@ def _reject_secret_fields(value: object, path: str = "server_options") -> None:
             if isinstance(key, str) and key.lower() in forbidden:
                 raise ValueError(f"{path} contains a secret-bearing field")
             _reject_secret_fields(child, f"{path}.{key}")
+    elif isinstance(value, str):
+        if Path(value).is_absolute() or re.match(r"^[A-Za-z]:[\\/]", value):
+            raise ValueError(f"{path} contains an absolute local path")
     elif isinstance(value, (list, tuple)):
         for index, child in enumerate(value):
             _reject_secret_fields(child, f"{path}[{index}]")
@@ -203,9 +206,11 @@ class ModelRuntimeManifest:
             for field in ("name", "version"):
                 if not isinstance(runtime.get(field), str) or not runtime[field].strip():
                     return False
-            if re.fullmatch(r"[0-9a-fA-F]{7,64}", str(model.get("source_revision", ""))) is None:
+            model_revision = model.get("source_revision")
+            runtime_revision = runtime.get("revision")
+            if not isinstance(model_revision, str) or re.fullmatch(r"[0-9a-fA-F]{7,64}", model_revision) is None:
                 return False
-            if re.fullmatch(r"[0-9a-fA-F]{7,64}", str(runtime.get("revision", ""))) is None:
+            if not isinstance(runtime_revision, str) or re.fullmatch(r"[0-9a-fA-F]{7,64}", runtime_revision) is None:
                 return False
             if not isinstance(self.manifest.get("hardware"), Mapping) or not isinstance(self.manifest.get("server_options"), Mapping):
                 return False
