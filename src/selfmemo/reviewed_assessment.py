@@ -67,9 +67,10 @@ def _assessment_from_dict(value: Any) -> FactualityAssessment:
             unsupported_claims=tuple(value["unsupported_claims"]),
             unverifiable_claims=tuple(value["unverifiable_claims"]),
             corrections=corrections,
-            evidence_ids_by_claim={
-                key: tuple(ids) for key, ids in evidence_map.items()
-            } if evidence_map else None,
+            evidence_ids_by_claim=(
+                {key: tuple(ids) for key, ids in evidence_map.items()}
+                if "evidence_ids_by_claim" in value else None
+            ),
         )
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("assessment JSON has an invalid schema") from exc
