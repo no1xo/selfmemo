@@ -67,7 +67,11 @@ jobs:
                   raise SystemExit(f"Downloaded file is empty: {name}")
 
           model_path = Path("model") / filename
-          digest = hashlib.sha256(model_path.read_bytes()).hexdigest()
+          hasher = hashlib.sha256()
+          with model_path.open("rb") as stream:
+              for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+                  hasher.update(chunk)
+          digest = hasher.hexdigest()
           if model_path.stat().st_size != expected_bytes or digest != expected_sha256:
               raise SystemExit(
                   f"Pinned model integrity mismatch: bytes={model_path.stat().st_size}, sha256={digest}"
