@@ -120,6 +120,29 @@ def load_config(path: Path) -> dict[str, object]:
     return payload
 
 
+def _resolve_local_paths(config: Mapping[str, object], config_path: Path) -> dict[str, object]:
+    resolved = dict(config)
+    base = config_path.resolve().parent
+    for key in ("model_paths", "auxiliary_paths"):
+        values = resolved.get(key)
+        if values is None:
+            continue
+        if not isinstance(values, list):
+            raise ValueError(f"{key} must be a JSON array of file paths")
+        resolved[key] = [
+            str((base / Path(value).expanduser()).resolve())
+            if not Path(value).expanduser().is_absolute()
+            else str(Path(value).expanduser())
+            for value in values
+        ]
+    for key in ("runtime_binary_path", "runtime_source_path"):
+        value = resolved.get(key)
+        if isinstance(value, str) and value.strip():
+            path = Path(value).expanduser()
+            resolved[key] = str(path.resolve() if path.is_absolute() else (base / path).resolve())
+    return resolved
+
+
 def create_manifest(config: Mapping[str, object]) -> ModelRuntimeManifest:
     model_paths = _path_list(config, "model_paths", required=True)
     auxiliary_paths = _path_list(config, "auxiliary_paths", required=False)
@@ -156,7 +179,7 @@ def run(config_path: Path, output_path: Path, *, force: bool = False) -> dict[st
         raise ValueError("config and output paths must be different")
     if output_path.exists() and not force:
         raise FileExistsError("output already exists; pass --force to replace it")
-    config = load_config(config_path)
+    config = _resolve_local_paths(load_config(config_path), config_path)
     manifest = create_manifest(config)
     model_paths = _path_list(config, "model_paths", required=True)
     auxiliary_paths = _path_list(config, "auxiliary_paths", required=False)
