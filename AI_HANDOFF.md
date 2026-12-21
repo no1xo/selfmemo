@@ -126,9 +126,7 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 
 ## 5. Development roadmap
 
-### Completed / implemented phases
-
-These phases are recorded in project history. Verify merged commits and source before relying on details:
+### Completed / merged phases
 
 - **Phase 2.0:** durable provider-neutral learning experiences, explicit feedback, and correction-derived guidance.
 - **Phase 2.1:** evidence/source and claim ledgers, explicit claim assessment, and contradiction-aware usable knowledge.
@@ -139,30 +137,19 @@ These phases are recorded in project history. Verify merged commits and source b
 - **Phase 2.8:** reproducible evaluation reports with paired deltas, provider/model/settings provenance, and token usage.
 - **Phase 2.9:** evidence-bound factuality assessment; unsupported or contradictory claims cannot count as supported merely on assessor assertion.
 - **Phase 2.10:** confidence-scope isolation to avoid mixing incompatible provider/model/task populations.
-- **Phase 2.11:** immutable exact-response-bound reviewed-assessment ledger and JSONL interchange. Implemented on branch uclf/phase-2.11-reviewed-assessment-ledger; live merge status must be checked.
+- **Phase 2.11:** immutable exact-response-bound reviewed-assessment ledger and JSONL interchange.
+- **Phase 2.12:** deterministic blind review workflow, task/response-bound reviewer submissions, allowlist-aware coverage, atomic/idempotent import; merged PR #91.
+- **Phase 2.13:** reproducible factuality-run manifest with dataset fingerprint, code revision, generation/provider provenance, response/report/run hashes, metric recomputation, and tamper verification; merged PR #92.
 
-### Next roadmap candidates — proposals, not implementation specifications
+### Current roadmap
 
-These candidates follow from the two goals. Inspect repository and current PRs before starting; refine scope and acceptance criteria before coding.
-
-#### Phase 2.12 — Review workflow and adjudication operations
-- Build a safe machine-readable workflow around reviewed generation cases and the Phase 2.11 ledger.
-- Support export of cases for independent human review and import of exact-response-bound decisions.
-- Validate reviewer identity/role metadata and review completeness at the workflow boundary. The ledger itself does not certify reviewer competence.
-- Make unresolved, conflicting, or incomplete reviews explicit.
-- Acceptance: deterministic round-trip; changed response rejected; duplicate import idempotent; conflicting review rejected; no partial import; no unreviewed case silently treated as ground truth.
-
-#### Phase 2.13 — Reproducible end-to-end local factuality evaluation
-- Use the existing provider protocol and local open-source inference path, including llama.cpp adapter where appropriate.
-- Run baseline and learning-augmented generation against the same frozen dataset and settings.
-- Use independently reviewed assessments or verified evidence; do not rely on model-as-judge as ground truth.
-- Produce reproducible reports with paired metrics, abstention rate, coverage, confidence calibration, provenance, and limitations.
-- Acceptance: run reproducible from dataset fingerprint, model/provider identity, generation settings, assessment source, and code revision. Claim no factuality or performance gain until measured.
-
-#### Phase 2.14 — Learning safety, lifecycle, and correction governance
-- Evaluate correction conflicts, supersession, retraction, rule versioning, stale guidance, and provenance propagation.
-- Ensure corrections do not become verified facts without evidence review.
-- Acceptance: regression tests prove rejected/retracted/stale knowledge cannot re-enter active context; history remains auditable; conflicting guidance has deterministic handling.
+#### Phase 2.14 — Learning safety, lifecycle, and correction governance (in progress)
+- Add an append-only lifecycle event ledger for learned rules and an explicitly derived current-state projection.
+- Support explicit supersession, retraction, and conflict marking/resolution without editing historical rule content or feedback provenance.
+- Exclude superseded, retracted, conflicted, and stale rules from active retrieval and generation context.
+- Preserve backward compatibility: existing rules migrate as active; historical experiences, feedback, and rule records remain readable.
+- Corrections remain unverified guidance. Lifecycle state must never promote a correction into verified world knowledge.
+- Acceptance: restart/migration tests; immutable event history; deterministic conflict handling; retracted/superseded/conflicted rules never re-enter active context; invalid transitions fail closed; idempotent lifecycle operations.
 
 #### Phase 2.15 — Measured factuality improvement and regression gates
 - Establish stable baseline and independently reviewed evaluation set.
@@ -299,19 +286,20 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated for Phase 2.13 implementation checkpoint; refresh after CI and integration.
+Snapshot updated at Phase 2.14 implementation start.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
-- Phase 2.12: merged via PR #91; merge commit `76771b03dc52448d2ed92df97125c0fc4f7df099`.
-- Phase 2.12 post-merge CI: [Run #1043](https://github.com/no1xo/selfmemo/actions/runs/50718220564), all required unit and integration jobs successful; long benchmark jobs skipped.
-- Current work: Phase 2.13 — reproducible end-to-end local factuality evaluation.
-- Branch: `uclf/phase-2.13-reproducible-evaluation`
-- Implementation includes `src/selfmemo/reproducible_evaluation.py`, public exports, focused tests, and `docs/phase-2.13-reproducible-evaluation.md`.
-- API: `dataset_fingerprint(dataset)` and `ReproducibleFactualityRun.create(...)`.
-- Latest implementation commit before this handoff update: `89a371fa92fc6efbd109cfe966710756c3288d40`.
-- Focused tests and PR CI: pending.
-- **Next operational action:** run targeted validation via GitHub-hosted PR CI, inspect failures and correct them without weakening invariants, then merge only after all required checks pass; verify post-merge main CI before Phase 2.14.
+- Phase 2.12: merged via PR #91; merge commit `76771b03dc52448d2ed92df97125c0fc4f7df099`; post-merge CI Run #1043 passed.
+- Phase 2.13: merged via PR #92; merge commit `fa9d014c552b2b44c4bdb12e19138778ab6aa367`.
+- Phase 2.13 PR CI: Run #1050 passed all required jobs.
+- Phase 2.13 post-merge main CI: [Run #1051](https://github.com/no1xo/selfmemo/actions/runs/50718930028), all unit and live integration jobs successful; long benchmark steps skipped.
+- Current work: Phase 2.14 — learning safety, lifecycle, and correction governance.
+- Branch: `uclf/phase-2.14-learning-rule-lifecycle`
+- Source inspection confirmed `SQLiteLearningStore` currently persists experiences, feedback, and learned rules, while `search_rules` retrieves every matching rule without lifecycle filtering. Corrections are currently surfaced as unverified guidance in `LearningContextAssembler`.
+- Planned implementation: append-only lifecycle events plus transactional state projection; explicit supersede/retract/conflict operations; active-only retrieval; backward-compatible migration.
+- **Next operational action:** implement the lifecycle schema and API with focused migration, immutability, transition, restart, conflict, and retrieval regression tests; then open PR, pass GitHub-hosted CI, merge, and verify post-merge main CI before Phase 2.15.
+
 
 ## 12. Session-independent, scheduled autonomous agent operation
 
