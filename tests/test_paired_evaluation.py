@@ -201,6 +201,7 @@ class PairedEvaluationArtifactTests(unittest.TestCase):
         artifact = self.make_artifact()
         payload = artifact.to_dict()
         payload["manifest"]["response_pairs"][0]["baseline_response_sha256"] = "0" * 64
+        self.assertTrue(artifact.verify(), "serialized payload mutation must not alias the frozen artifact")
         with self.assertRaises(ValueError):
             PairedEvaluationArtifact.from_dict(payload)
         self.add_reviews()
