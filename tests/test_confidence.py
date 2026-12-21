@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -115,7 +116,7 @@ class ConfidenceCalibrationTests(unittest.TestCase):
 
     def test_confidence_observations_are_immutable(self):
         self.record("immutable", 0.8, True)
-        with self.assertRaises(Exception):
+        with self.assertRaises(sqlite3.IntegrityError):
             self.store._connection.execute(
                 "UPDATE confidence_observations SET correct=0 WHERE id='immutable'"
             )
