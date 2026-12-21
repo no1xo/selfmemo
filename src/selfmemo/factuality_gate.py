@@ -88,6 +88,7 @@ class FactualityEvaluationPlan:
     criteria: FactualityGateCriteria
     created_at: str
     plan_sha256: str
+    runtime_manifest_sha256: str | None = None
 
     @classmethod
     def create(
@@ -98,6 +99,7 @@ class FactualityEvaluationPlan:
         code_revision: str,
         generation_config: Mapping[str, object],
         created_at: str | None = None,
+        runtime_manifest_sha256: str | None = None,
     ) -> "FactualityEvaluationPlan":
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
@@ -109,6 +111,11 @@ class FactualityEvaluationPlan:
             raise TypeError("generation_config must be a mapping")
         config = dict(generation_config)
         _canonical(config)
+        runtime_digest = None
+        if runtime_manifest_sha256 is not None:
+            if not isinstance(runtime_manifest_sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", runtime_manifest_sha256):
+                raise ValueError("runtime_manifest_sha256 must be a 64-character hexadecimal digest")
+            runtime_digest = runtime_manifest_sha256.lower()
         if created_at is None:
             timestamp = datetime.now(timezone.utc).isoformat()
         else:
@@ -122,6 +129,7 @@ class FactualityEvaluationPlan:
             "dataset_fingerprint_sha256": dataset_fingerprint(dataset),
             "code_revision": code_revision.lower(),
             "generation_config": config,
+            "runtime_manifest_sha256": runtime_digest,
             "criteria": asdict(criteria),
             "created_at": timestamp,
         }
@@ -132,6 +140,7 @@ class FactualityEvaluationPlan:
             criteria=criteria,
             created_at=timestamp,
             plan_sha256=_digest(_canonical(payload)),
+            runtime_manifest_sha256=runtime_digest,
         )
 
     def _payload(self) -> dict[str, object]:
@@ -141,6 +150,7 @@ class FactualityEvaluationPlan:
             "dataset_fingerprint_sha256": self.dataset_fingerprint_sha256,
             "code_revision": self.code_revision,
             "generation_config": dict(self.generation_config),
+            "runtime_manifest_sha256": self.runtime_manifest_sha256,
             "criteria": asdict(self.criteria),
             "created_at": self.created_at,
         }
@@ -171,6 +181,7 @@ class FactualityGateArtifact:
     checks: tuple[FactualityGateCheck, ...]
     passed: bool
     gate_sha256: str
+    runtime_manifest_sha256: str | None = None
 
     def _payload(self) -> dict[str, object]:
         return {
@@ -179,6 +190,7 @@ class FactualityGateArtifact:
             "dataset_fingerprint_sha256": self.dataset_fingerprint_sha256,
             "evaluation_run_sha256": self.evaluation_run_sha256,
             "evaluation_plan_sha256": self.evaluation_plan_sha256,
+            "runtime_manifest_sha256": self.runtime_manifest_sha256,
             "criteria": dict(self.criteria),
             "metrics": dict(self.metrics),
             "paired": dict(self.paired),
@@ -280,6 +292,8 @@ class FactualityQualityGate:
             raise ValueError("evaluation plan does not bind the supplied dataset")
         if reproducible_run.manifest.get("evaluation_plan_sha256") != plan.plan_sha256:
             raise ValueError("reproducible run does not bind the predeclared evaluation plan")
+        if reproducible_run.manifest.get("runtime_manifest_sha256") != plan.runtime_manifest_sha256:
+            raise ValueError("evaluation plan runtime manifest does not match reproducible run")
         if reproducible_run.manifest.get("code_revision") != plan.code_revision:
             raise ValueError("evaluation plan code revision does not match reproducible run")
         generation = reproducible_run.manifest.get("generation")
@@ -527,6 +541,7 @@ class FactualityQualityGate:
             "dataset_fingerprint_sha256": fingerprint,
             "evaluation_run_sha256": reproducible_run.run_sha256,
             "evaluation_plan_sha256": plan.plan_sha256,
+            "runtime_manifest_sha256": plan.runtime_manifest_sha256,
             "criteria": asdict(criteria),
             "metrics": metrics,
             "paired": paired,
@@ -548,4 +563,5 @@ class FactualityQualityGate:
             checks=tuple(checks),
             passed=all(item.passed for item in checks),
             gate_sha256=gate_digest,
+            runtime_manifest_sha256=plan.runtime_manifest_sha256,
         )
