@@ -16,7 +16,7 @@ references, and all claim labels. The fingerprint changes when any of these
 inputs change.
 
 `ReproducibleFactualityRun.create(dataset, report, ...)` validates that the
-report belongs to the exact dataset case order and denominator, rejects reports
+report belongs to the exact dataset case order and denominator, recomputes metrics from the recorded per-case assessments and dataset labels, rejects reports
 that persisted learning feedback during evaluation, and produces a versioned
 manifest containing:
 
