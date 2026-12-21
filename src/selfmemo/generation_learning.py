@@ -330,6 +330,8 @@ class FactualityCaseResult:
     augmented_assessment: FactualityAssessment
     abstained: bool
     abstention_reasons: tuple[str, ...]
+    feedback_experience_id: str | None = None
+    feedback_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,6 +424,10 @@ class FactualityEvaluator:
         *,
         config: GenerationConfig | None = None,
         system_prompt: str | None = None,
+        feedback_recorder: object | None = None,
+        assessed_by: str | None = None,
+        assessment_rationale: str | None = None,
+        confidence_extractor: Callable[[GenerationResponse], float | None] | None = None,
     ) -> FactualityEvaluationReport:
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
@@ -435,6 +441,16 @@ class FactualityEvaluator:
             raise TypeError("config must be a GenerationConfig")
         if system_prompt is not None and not isinstance(system_prompt, str):
             raise TypeError("system_prompt must be a string when supplied")
+        if feedback_recorder is not None:
+            if not callable(getattr(feedback_recorder, "record", None)):
+                raise TypeError("feedback_recorder must implement record(...)")
+            for name, value in (("assessed_by", assessed_by), ("assessment_rationale", assessment_rationale)):
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"{name} is required when feedback_recorder is supplied")
+        elif assessed_by is not None or assessment_rationale is not None or confidence_extractor is not None:
+            raise ValueError("feedback metadata requires feedback_recorder")
+        if confidence_extractor is not None and not callable(confidence_extractor):
+            raise TypeError("confidence_extractor must be callable")
         generation_config = config or GenerationConfig()
 
         results: list[FactualityCaseResult] = []
@@ -458,6 +474,8 @@ class FactualityEvaluator:
                 provider, case.prompt, packet,
                 config=generation_config, system_prompt=system_prompt,
             )
+            feedback_experience_id = None
+            feedback_id = None
             if augmented.abstained:
                 abstentions += 1
                 augmented_text = None
@@ -469,6 +487,22 @@ class FactualityEvaluator:
                 augmented_assessment = assessor.assess(case, augmented_text)
                 if not isinstance(augmented_assessment, FactualityAssessment):
                     raise TypeError("assessor must return FactualityAssessment")
+                if feedback_recorder is not None:
+                    predicted_confidence = (
+                        confidence_extractor(augmented.response)
+                        if confidence_extractor is not None else None
+                    )
+                    feedback_result = feedback_recorder.record(
+                        case=case,
+                        response=augmented.response,
+                        assessment=augmented_assessment,
+                        assessed_by=assessed_by,
+                        rationale=assessment_rationale,
+                        mode="augmented",
+                        predicted_confidence=predicted_confidence,
+                    )
+                    feedback_experience_id = feedback_result.experience.id
+                    feedback_id = feedback_result.feedback.id
 
             baseline_assessments.append(baseline_assessment)
             augmented_assessments.append(augmented_assessment)
@@ -480,6 +514,8 @@ class FactualityEvaluator:
                 augmented_assessment=augmented_assessment,
                 abstained=augmented.abstained,
                 abstention_reasons=augmented.abstention_reasons,
+                feedback_experience_id=feedback_experience_id,
+                feedback_id=feedback_id,
             ))
 
         return FactualityEvaluationReport(
