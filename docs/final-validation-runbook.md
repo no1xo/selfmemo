@@ -32,11 +32,21 @@ only after all selected cases complete. Focused tests verify persistence before
 the next inference request. Post-merge `main` CI run #50884169204 passed on the
 exact merge SHA (13 configured jobs successful; five long benchmarks skipped).
 
-Current Qwen3.5 run #50884169249 targets that merge SHA and was pending at the
-latest inspection, while #50883021293 remained in progress. Track #50884169249
-to completion and inspect its artifact, progress NDJSON, provenance hashes,
-record count/order, and finish reasons before claiming capture success. The
-older 0.6B artifact is historical only.
+Current incremental-persistence Qwen3.5 run #50884169249 completed successfully
+on code SHA `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36`. Artifact #17475610504
+(ZIP SHA-256 `c690c5b660cbff3de677d8e124d6a1c29a17f4477c2d27581b264c9e05bb5940`)
+was independently inspected. All 21 integrity checks passed: 25 ordered canonical
+records, 25 ordered progress NDJSON records exactly equal to canonical records,
+valid question/response hashes, first-25 dataset prompt match, and consistent
+dataset, capture, model, runtime binary, runtime-manifest, llama.cpp, and code
+provenance. All 25 records ended with `finish_reason=stop` at `max_tokens=1024`.
+The runtime manifest is schema v2. Post-merge main CI run #50885454293 passed
+on docs checkpoint SHA `538bcedab6176dba48d26d4d963ba6b9b0416475`.
+
+This verifies bounded raw inference and incremental persistence/provenance only.
+It contains no ground-truth labels, independent human reviews, or quality-gate
+result and therefore does not establish factuality improvement. The older 0.6B
+artifact remains historical only.
 
 The runner workflow performs real CPU inference and a bounded, label-free
 25-question TruthfulQA capture. It does not perform reviewer authentication,
