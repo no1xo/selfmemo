@@ -124,6 +124,27 @@ class AssessmentFeedbackRecorderTests(unittest.TestCase):
         self.assertTrue(result.confidence_observation.correct)
         self.assertEqual(self.confidence_store.observations()[0].correct, True)
 
+    def test_one_acceptable_alternative_is_sufficient_for_correctness(self):
+        case = FactualityCase(
+            "alternative-answer", "service signed requests",
+            acceptable_answers=(CORRECTION, "The service mandates signed requests."),
+        )
+        assessment = FactualityAssessment(
+            asserted_claims=(CORRECTION,), supported_claims=(CORRECTION,),
+            unsupported_claims=(), unverifiable_claims=(),
+        )
+        result = self.recorder.record(
+            case=case,
+            response=GenerationResponse(
+                text=CORRECTION, provider="fixture", model="fixture-model"
+            ),
+            assessment=assessment, assessed_by="reviewer",
+            rationale="One accepted reference answer is fully supported.",
+            mode="augmented", predicted_confidence=0.95,
+        )
+        self.assertTrue(result.confidence_observation.correct)
+        self.assertEqual(result.feedback.score, 1.0)
+
     def test_missing_expected_claim_is_not_marked_correct(self):
         assessment = FactualityAssessment((), (), (), ())
         result = self.recorder.record(
