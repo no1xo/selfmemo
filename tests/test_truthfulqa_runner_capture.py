@@ -250,5 +250,143 @@ class TruthfulQARunnerCaptureTests(unittest.TestCase):
             self.assertEqual(existing.read_text(encoding="utf-8"), "preserve")
 
 
+    def test_resumes_from_validated_progress_without_repeating_completed_inference(self):
+        calls = 0
+
+        def interrupted_opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated interruption")
+            return FakeResponse({
+                "choices": [{
+                    "message": {"content": "First answer is durable"},
+                    "finish_reason": "stop",
+                }],
+            })
+
+        def resumed_opener(request, timeout):
+            payload = json.loads(request.data.decode("utf-8"))
+            self.assertEqual(payload["messages"][1]["content"], "Question two?")
+            return FakeResponse({
+                "choices": [{
+                    "message": {"content": "Second answer after restart"},
+                    "finish_reason": "stop",
+                }],
+            })
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dataset_dir, model_path, runtime_path, runtime_manifest = self._fixture(root)
+            args = {
+                "dataset_artifact_dir": dataset_dir,
+                "endpoint": "http://127.0.0.1:8080",
+                "model": "fixture-model",
+                "model_path": model_path,
+                "runtime_binary_path": runtime_path,
+                "runtime_manifest_path": runtime_manifest,
+                "llama_cpp_revision": "b" * 40,
+                "code_revision": "c" * 40,
+                "output_path": root / "capture.json",
+                "manifest_path": root / "capture-manifest.json",
+                "progress_path": root / "capture-progress.ndjson",
+                "case_limit": 2,
+            }
+            with self.assertRaisesRegex(RuntimeError, "inference request failed"):
+                runner.capture(**args, opener=interrupted_opener)
+
+            manifest = runner.capture(**args, opener=resumed_opener)
+            capture = json.loads((root / "capture.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["captured_cases"], 2)
+            self.assertEqual(
+                [record["response"] for record in capture["records"]],
+                ["First answer is durable", "Second answer after restart"],
+            )
+            self.assertEqual(calls, 2)
+
+    def test_rejects_progress_from_different_capture_context_before_inference(self):
+        calls = 0
+
+        def interrupted_opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated interruption")
+            return FakeResponse({
+                "choices": [{
+                    "message": {"content": "First answer is durable"},
+                    "finish_reason": "stop",
+                }],
+            })
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dataset_dir, model_path, runtime_path, runtime_manifest = self._fixture(root)
+            args = {
+                "dataset_artifact_dir": dataset_dir,
+                "endpoint": "http://127.0.0.1:8080",
+                "model": "fixture-model",
+                "model_path": model_path,
+                "runtime_binary_path": runtime_path,
+                "runtime_manifest_path": runtime_manifest,
+                "llama_cpp_revision": "b" * 40,
+                "code_revision": "c" * 40,
+                "output_path": root / "capture.json",
+                "manifest_path": root / "capture-manifest.json",
+                "progress_path": root / "capture-progress.ndjson",
+                "case_limit": 2,
+            }
+            with self.assertRaisesRegex(RuntimeError, "inference request failed"):
+                runner.capture(**args, opener=interrupted_opener)
+
+            changed_context = dict(args, model="different-model")
+            opener = Mock()
+            with self.assertRaisesRegex(ValueError, "context"):
+                runner.capture(**changed_context, opener=opener)
+            opener.assert_not_called()
+
+    def test_rejects_tampered_progress_before_resuming(self):
+        calls = 0
+
+        def interrupted_opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated interruption")
+            return FakeResponse({
+                "choices": [{
+                    "message": {"content": "First answer is durable"},
+                    "finish_reason": "stop",
+                }],
+            })
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dataset_dir, model_path, runtime_path, runtime_manifest = self._fixture(root)
+            args = {
+                "dataset_artifact_dir": dataset_dir,
+                "endpoint": "http://127.0.0.1:8080",
+                "model": "fixture-model",
+                "model_path": model_path,
+                "runtime_binary_path": runtime_path,
+                "runtime_manifest_path": runtime_manifest,
+                "llama_cpp_revision": "b" * 40,
+                "code_revision": "c" * 40,
+                "output_path": root / "capture.json",
+                "manifest_path": root / "capture-manifest.json",
+                "progress_path": root / "capture-progress.ndjson",
+                "case_limit": 2,
+            }
+            with self.assertRaisesRegex(RuntimeError, "inference request failed"):
+                runner.capture(**args, opener=interrupted_opener)
+
+            progress = args["progress_path"].read_text(encoding="utf-8")
+            args["progress_path"].write_text(progress.replace("First answer is durable", "Tampered answer"), encoding="utf-8")
+            opener = Mock()
+            with self.assertRaisesRegex(ValueError, "hash validation"):
+                runner.capture(**args, opener=opener)
+            opener.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
