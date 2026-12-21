@@ -10,7 +10,6 @@ import math
 from pathlib import Path
 import sqlite3
 from typing import Any
-from uuid import uuid4
 
 
 def _required(value: str, name: str) -> None:
