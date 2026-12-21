@@ -158,6 +158,7 @@ Select the next task by dependency readiness and measurable contribution—not b
 - Predeclare sample size and quality thresholds before generation/review.
 
 These prerequisites do not block ordinary code work that can be completed without them. Large-scale inference, human review, and stress/performance campaigns remain final-validation activities.
+
 ## 6. Delivery workflow
 
 Use one accountable owner and one coherent PR per task. Keep integration serial, but do not force all discovery or independent implementation to be serial.
@@ -187,6 +188,7 @@ Use one accountable owner and one coherent PR per task. Keep integration serial,
 
 ### E. Checkpoint
 Record task/phase, owner, branch and head SHA, PR/merge state, changed paths, test/CI evidence, acceptance status, blockers, and one exact next action. Update the roadmap/checkpoint when project state changes; do not duplicate the same status in multiple sections.
+
 ## 7. Engineering rules and quality bar
 
 ### Code quality
@@ -279,7 +281,7 @@ Agents are expected to operate as resumable, scheduled workers rather than as ch
 ### Approval policy for autonomous work
 
 - Do not wait for conversational approval for routine, reversible, in-scope roadmap tasks. Select the next dependency-ready task and proceed.
-- Before each task, reload this handoff, current source, open PRs/issues, branch heads, and CI status. A prior session's assumptions are not authority.
+- Before each task, refresh the active task's relevant source, branch/head, overlapping PRs, and CI status. Expand to other issues or branches only when dependencies or conflicts require it; a prior session's assumptions are not authority.
 - Continue through implementation, focused validation, PR creation, CI monitoring, merge, and post-merge CI when repository permissions and all required checks allow it.
 - If a check is pending, persist the checkpoint and resume on the next scheduled invocation; do not spin indefinitely or falsely mark it complete.
 - Escalate only for the explicit stop conditions in Section 9: scope/product changes, security/privacy boundary changes, paid or irreversible external operations, destructive migrations without recovery, or required permissions/secrets unavailable.
