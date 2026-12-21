@@ -51,7 +51,7 @@ class PersistentGenerationFeedbackLoopTests(unittest.TestCase):
                 seed = learning.observe(
                     task=TASK,
                     input_text="Initial preference",
-                    output_text="",
+                    output_text="Initial output",
                     provider="user",
                     model="explicit-feedback",
                 )
