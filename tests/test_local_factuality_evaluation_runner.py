@@ -158,6 +158,33 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             path.write_text(json.dumps(payload), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "token_budget"):
                 runner.load_config(path)
+
+    def test_path_resolution_preserves_symlinks_for_downstream_rejection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "actual-runtime.json"
+            target.write_text("{}", encoding="utf-8")
+            link = root / "runtime.json"
+            try:
+                link.symlink_to(target)
+            except (NotImplementedError, OSError) as exc:
+                self.skipTest(f"symlinks are unavailable: {exc}")
+
+            resolved = runner._resolve_path("runtime.json", "runtime_manifest_path", root)
+            self.assertEqual(resolved, link)
+            self.assertTrue(resolved.is_symlink())
+
+            with self.assertRaisesRegex(ValueError, "could not load and verify"):
+                runner._load_runtime({
+                    "runtime_manifest_path": resolved,
+                    "model_paths": [],
+                    "runtime_binary_path": root / "llama-server",
+                    "auxiliary_paths": [],
+                })
+
+            with self.assertRaisesRegex(ValueError, "missing or unsafe"):
+                runner._sha256_file(resolved)
+
     def test_config_rejects_non_loopback_before_any_model_call(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"

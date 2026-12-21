@@ -13,6 +13,7 @@ from dataclasses import asdict
 import hashlib
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -137,7 +138,11 @@ def _resolve_path(value: object, name: str, base: Path) -> Path:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a non-empty path string")
     path = Path(value).expanduser()
-    return (path if path.is_absolute() else base / path).resolve()
+    candidate = path if path.is_absolute() else base / path
+    # Normalize to an absolute path without dereferencing symlinks. Downstream
+    # file readers explicitly reject symlink inputs; Path.resolve() would erase
+    # that evidence before those checks can run.
+    return Path(os.path.abspath(candidate))
 
 
 def _resolve_path_list(value: object, name: str, base: Path, *, required: bool) -> list[Path]:
