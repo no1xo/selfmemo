@@ -228,6 +228,8 @@ saved before review and reloaded afterward:
 
 ```python
 from pathlib import Path
+from pathlib import Path
+
 from selfmemo import (
     FactualityEvaluator,
     ReplayGenerationProvider,
@@ -240,7 +242,8 @@ Path("captured-responses.json").write_text(
     capture.to_json(), encoding="utf-8"
 )
 
-# After importing independent human reviews:
+# After importing independent human reviews. Use the same reviewed-assessment
+# store that received the submissions and the same frozen context builder.
 replay = ReplayGenerationProvider.from_json(
     Path("captured-responses.json").read_text(encoding="utf-8")
 )
