@@ -1,48 +1,51 @@
-# Local runtime manifest CLI
+# Local model/runtime manifest generation
 
-The repository provides a standard-library-only CLI for creating and locally
-verifying the schema-v2 model/runtime sidecar.
+The local CLI creates and verifies a schema-v2 manifest without third-party
+dependencies or network access.
 
-## 1. Prepare a local input file
+## Prepare the private input JSON
 
-Copy runtime-manifest-input.example.json to a private local JSON file. Replace
-all placeholder values with the actual model source URI, full immutable model
-repository revision, exact license identifier, local model shard paths,
-auxiliary artifact paths, and llama.cpp binary/source paths.
+Copy runtime-manifest-input.example.json to a local file outside the repository.
+Fill in the exact model source URI, full 40/64-character source revision,
+license identifier, every model shard, every auxiliary inference file, and the
+runtime binary.
 
-- model_paths: every model weight shard; use a one-item list for a single-file model.
-- auxiliary_paths: every additional file that can affect inference, such as
-  lookup/PLE caches, draft weights, or adapters.
-- runtime_binary_path: exact llama-server binary used for evaluation.
-- runtime_source_path: optional llama.cpp Git checkout; when supplied, the CLI
-  resolves its full HEAD commit with git. Otherwise provide runtime_revision.
-- runtime_version: optional; null causes the CLI to execute the binary with
-  --version and capture its output.
-- hardware and server_options: include GPU/VRAM and exact generation/server
-  settings. Do not include secrets or absolute paths in these metadata objects.
+The CLI can discover two runtime facts:
 
-The input file may contain local absolute paths because it stays on the local
-machine. Those paths are not copied into the generated manifest.
+- If runtime_version is null, it runs the configured binary with --version.
+- If runtime_revision is null and runtime_source_path points to the matching
+  llama.cpp Git checkout, it runs git rev-parse HEAD.
 
-## 2. Generate and verify
+If the runtime binary was built from a different source checkout, provide the
+full build revision explicitly. The binary SHA-256 is always computed from the
+exact binary file. The CLI cannot prove that the binary was built from the
+declared source tree; preserve build evidence separately.
 
-From the repository checkout:
+## Run
+
+From the repository root:
 
     python scripts/create_runtime_manifest.py --config /path/to/private-input.json --output /path/to/runtime-manifest.json
 
-The CLI hashes every model shard, auxiliary artifact, and runtime binary;
-creates the manifest; reloads it; and re-hashes the exact file set before
-reporting success. It prints only schema version, file counts, runtime binary
-SHA-256, and manifest SHA-256. It refuses to overwrite an existing output
-unless --force is explicitly supplied.
+The CLI:
 
-## 3. Preserve the evidence
+1. Validates the input JSON keys and required values.
+2. Hashes all model shards, auxiliary artifacts, and the runtime binary.
+3. Creates a schema-v2 manifest and verifies the exact local file set.
+4. Reloads the written sidecar and verifies all files again.
+5. Prints only the schema version, file counts, runtime binary digest, and
+   manifest digest.
 
-Keep the generated runtime-manifest.json with the evaluation artifacts and
-upload that sidecar to the approved evaluation workspace. Do not upload the
-private input JSON: it contains local filesystem paths.
+An existing output is not overwritten unless --force is passed. The temporary
+output is verified before it replaces the destination.
 
-The manifest is an integrity record, not a digital signature. The local CLI
-proves that the declared files matched the manifest when it ran; it does not
-prove that the inference server actually loaded those files or settings.
-Preserve the exact server launch log/config separately.
+## Preserve the evidence
+
+Keep runtime-manifest.json with the evaluation artifacts. Upload only this
+sidecar to the approved evaluation workspace; do not upload the private input
+JSON because it contains local filesystem paths.
+
+The manifest is an integrity record, not a digital signature. It records the
+files that were hashed locally, but it cannot prove the inference server
+actually loaded those files or used the declared settings. Preserve the exact
+server launch log/config separately.
