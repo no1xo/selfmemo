@@ -55,6 +55,7 @@ class AssessmentFeedbackRecorderTests(unittest.TestCase):
                 correction=CORRECTION,
                 assessed_by="reviewer-1",
                 rationale="Checked against the signed-request specification.",
+                evidence_ids=("signed-request-spec-section-4",),
             ),),
         )
         result = self.recorder.record(
@@ -74,6 +75,11 @@ class AssessmentFeedbackRecorderTests(unittest.TestCase):
         notes = json.loads(result.feedback.notes)
         self.assertEqual(notes["assessed_by"], "reviewer-1")
         self.assertEqual(notes["corrections"][0]["assessed_by"], "reviewer-1")
+        self.assertEqual(
+            notes["corrections"][0]["evidence_ids"],
+            ["signed-request-spec-section-4"],
+        )
+        self.assertIn("signed-request-spec-section-4", result.feedback.correction)
 
         rules = self.learning.recall("service signed requests")
         self.assertEqual(len(rules), 1)
