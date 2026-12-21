@@ -124,8 +124,15 @@ class ReviewedAssessmentWorkflow:
             payload = json.loads(content)
         except json.JSONDecodeError as exc:
             raise ValueError("review queue is not valid JSON") from exc
-        if not isinstance(payload, dict) or payload.get("schema_version") != cls.SCHEMA_VERSION:
+        if (
+            not isinstance(payload, dict)
+            or type(payload.get("schema_version")) is not int
+            or payload.get("schema_version") != cls.SCHEMA_VERSION
+        ):
             raise ValueError("unsupported review queue schema")
+        dataset = payload.get("dataset")
+        if not isinstance(dataset, dict) or not isinstance(dataset.get("name"), str) or not dataset["name"].strip():
+            raise ValueError("review queue dataset metadata is invalid")
         tasks = payload.get("tasks")
         if not isinstance(tasks, list):
             raise ValueError("review queue tasks must be a list")
@@ -141,7 +148,9 @@ class ReviewedAssessmentWorkflow:
             digest = task.get("response_sha256")
             if not isinstance(digest, str) or digest != _digest(response):
                 raise ValueError(f"review queue response hash mismatch for {case_id!r}")
-            references = task.get("source_references", [])
+            if "source_references" not in task or "category" not in task:
+                raise ValueError(f"review queue task {case_id!r} is missing bound context fields")
+            references = task["source_references"]
             if not isinstance(references, list) or any(
                 not isinstance(item, str) or not item.strip() for item in references
             ):
@@ -178,7 +187,11 @@ class ReviewedAssessmentWorkflow:
             payload = json.loads(review_content)
         except json.JSONDecodeError as exc:
             raise ValueError("review submission is not valid JSON") from exc
-        if not isinstance(payload, dict) or payload.get("schema_version") != self.SCHEMA_VERSION:
+        if (
+            not isinstance(payload, dict)
+            or type(payload.get("schema_version")) is not int
+            or payload.get("schema_version") != self.SCHEMA_VERSION
+        ):
             raise ValueError("unsupported review submission schema")
         reviews = payload.get("reviews")
         if not isinstance(reviews, list):
