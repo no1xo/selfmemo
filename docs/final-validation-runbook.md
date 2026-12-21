@@ -228,7 +228,6 @@ saved before review and reloaded afterward:
 
 ```python
 from pathlib import Path
-from pathlib import Path
 
 from selfmemo import (
     FactualityEvaluator,
