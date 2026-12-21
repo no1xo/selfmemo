@@ -1,0 +1,33 @@
+name: TruthfulQA dataset acquisition
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: truthfulqa-dataset-acquisition
+  cancel-in-progress: false
+
+jobs:
+  acquire:
+    name: Download and verify pinned dataset
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Acquire pinned TruthfulQA snapshot
+        run: python scripts/acquire_truthfulqa.py --output-dir artifacts/truthfulqa
+      - name: Upload dataset and provenance manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: truthfulqa-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/truthfulqa/
+          if-no-files-found: error
+          retention-days: 30

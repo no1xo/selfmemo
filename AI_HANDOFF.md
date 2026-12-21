@@ -145,6 +145,10 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 ### Current roadmap
 
 #### Phase 2.15 — Measured factuality improvement and regression gates (implemented and merged as PR #94; PR CI Run #1059 and post-merge main CI Run #1060 passed)
+#### Phase 2.16 — Runner-side TruthfulQA acquisition (implemented on branch; CI pending)
+- Pinned acquisition utility and manual GitHub-hosted Actions workflow; CSV structure checks, upstream Apache-2.0 license capture, SHA-256 manifest, 30-day artifact handoff, and focused tests.
+- Dataset is not committed to the repository; workflow does not run inference or benchmarks.
+
 - Use the Phase 2.12 review workflow and immutable ledger as the only assessment source for quality-gate acceptance; no model-as-judge labels.
 - Require exact baseline/augmented response binding and allowlisted reviewer-role provenance for every scored case.
 - Compute paired baseline-vs-augmented outcomes, expected-claim recall, factual precision, unsupported/hallucination rate, unverifiable rate, abstention/coverage trade-off, and Brier/ECE where independent confidence observations exist.
@@ -289,7 +293,7 @@ Snapshot updated after the final validation runbook was merged.
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
 - Phase 2.15: merged via PR #94; merge commit `6daabc2c2457c5e240bb9cadc7db0d5d679e51fe`; PR CI Run #1059 and post-merge main CI Run #1060 passed.
 - Final validation runbook: merged via PR #95; merge commit `cb071531b0ab62f3b2fd914f1f12755a5b241b7e`; PR CI Run #1061 and post-merge main CI Run #1062 passed.
-- Implementation roadmap: complete through Phase 2.15. Final empirical validation is pending external prerequisites, not code implementation.
+- Implementation roadmap: Phase 2.16 runner-side TruthfulQA acquisition is implemented on branch; PR CI and post-merge main CI are pending. Final empirical validation still requires a pinned model artifact/runtime, authenticated independent reviewers, and predeclared criteria.
 - Runbook: `docs/final-validation-runbook.md`.
 - Outstanding prerequisites: operator-provided local dataset with verified license and immutable source revision; pinned local model artifact and runtime metadata; trusted reviewer registry plus authenticated independent reviewers; predeclared quality criteria.
 - No full factuality benchmark, model comparison, or long stress/performance campaign has been run. Routine CI skipped long benchmark steps as required.
