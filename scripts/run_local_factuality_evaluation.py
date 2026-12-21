@@ -113,21 +113,24 @@ def _sqlite_store_digest(path: Path) -> str:
         raise ValueError(f"SQLite store database is missing: {path}")
     return _sha256_text(_canonical(components))
 
-def _write_once(path: Path, content: str) -> None:
+def _write_bytes_once(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    encoded = (content.rstrip("\n") + "\n").encode("utf-8")
     if path.exists():
-        if path.is_file() and path.read_bytes() == encoded:
+        if path.is_file() and path.read_bytes() == content:
             return
         raise FileExistsError(f"refusing to overwrite a different artifact: {path}")
     temporary = path.with_name(path.name + ".tmp")
     if temporary.exists():
         raise FileExistsError(f"temporary artifact already exists: {temporary}")
     try:
-        temporary.write_bytes(encoded)
+        temporary.write_bytes(content)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def _write_once(path: Path, content: str) -> None:
+    _write_bytes_once(path, (content.rstrip("\n") + "\n").encode("utf-8"))
 
 
 def _resolve_path(value: object, name: str, base: Path) -> Path:
@@ -467,10 +470,13 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
     source_dataset = config["dataset_artifact_dir"]
     loader = TruthfulQALoader()
     for filename in (loader.ARTIFACT_CSV, loader.ARTIFACT_LICENSE, loader.ARTIFACT_MANIFEST):
-        _write_once(output / "dataset" / filename, (source_dataset / filename).read_text(encoding="utf-8"))
-    _write_once(
+        _write_bytes_once(
+            output / "dataset" / filename,
+            (source_dataset / filename).read_bytes(),
+        )
+    _write_bytes_once(
         output / "runtime_manifest.json",
-        config["runtime_manifest_path"].read_text(encoding="utf-8"),
+        config["runtime_manifest_path"].read_bytes(),
     )
     dataset = _load_dataset(config, output / "dataset")
     runtime = _load_runtime(config, output / "runtime_manifest.json")
@@ -525,19 +531,19 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
     dataset_root = output / "dataset"
     loader = TruthfulQALoader()
     artifacts = {
-        "evaluation_plan.json": plan_json,
-        "capture_report.json": report_json,
-        "captured_responses.json": replay_json,
-        "baseline_review_queue.json": baseline_queue,
-        "runtime_manifest.json": (output / "runtime_manifest.json").read_text(encoding="utf-8"),
-        f"dataset/{loader.ARTIFACT_CSV}": (dataset_root / loader.ARTIFACT_CSV).read_text(encoding="utf-8"),
-        f"dataset/{loader.ARTIFACT_LICENSE}": (dataset_root / loader.ARTIFACT_LICENSE).read_text(encoding="utf-8"),
-        f"dataset/{loader.ARTIFACT_MANIFEST}": (dataset_root / loader.ARTIFACT_MANIFEST).read_text(encoding="utf-8"),
+        "evaluation_plan.json": plan_json.encode("utf-8"),
+        "capture_report.json": report_json.encode("utf-8"),
+        "captured_responses.json": replay_json.encode("utf-8"),
+        "baseline_review_queue.json": baseline_queue.encode("utf-8"),
+        "runtime_manifest.json": (output / "runtime_manifest.json").read_bytes(),
+        f"dataset/{loader.ARTIFACT_CSV}": (dataset_root / loader.ARTIFACT_CSV).read_bytes(),
+        f"dataset/{loader.ARTIFACT_LICENSE}": (dataset_root / loader.ARTIFACT_LICENSE).read_bytes(),
+        f"dataset/{loader.ARTIFACT_MANIFEST}": (dataset_root / loader.ARTIFACT_MANIFEST).read_bytes(),
     }
     if augmented_queue is not None:
-        artifacts["augmented_review_queue.json"] = augmented_queue
+        artifacts["augmented_review_queue.json"] = augmented_queue.encode("utf-8")
     for name, content in artifacts.items():
-        _write_once(output / name, content)
+        _write_bytes_once(output / name, content)
 
     manifest_payload = {
         "schema": CAPTURE_SCHEMA,
@@ -552,7 +558,7 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
         "review_db_initial_sha256": review_db_digest,
         "provider_config_sha256": _provider_config_digest(config),
         "store_sha256": store_hashes,
-        "artifact_sha256": {name: _sha256_text(content) for name, content in artifacts.items()},
+        "artifact_sha256": {name: _sha256_bytes(content) for name, content in artifacts.items()},
         "abstained_case_count": sum(item.abstained for item in report.cases),
         "case_count": len(dataset.cases),
     }
