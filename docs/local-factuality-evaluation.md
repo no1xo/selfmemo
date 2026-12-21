@@ -47,8 +47,11 @@ python scripts/run_local_factuality_evaluation.py capture \
   --config /path/to/private-run-config.json
 ```
 
-The capture phase creates:
+The capture phase first copies and verifies the exact TruthfulQA CSV/license/
+manifest and model/runtime manifest into the output directory, then creates:
 
+- `dataset/` and `runtime_manifest.json`: immutable local sidecars used again
+  by the score phase;
 - `evaluation_plan.json`: dataset, code, runtime, generation settings, and
   predeclared criteria binding;
 - `capture_report.json`: output capture only; its empty assessments are not
@@ -59,8 +62,8 @@ The capture phase creates:
 - `augmented_review_queue.json`: only non-abstained augmented responses,
   omitted when every augmented case abstains;
 - `capture_manifest.json`: content hashes for the plan, capture, queues,
-  runtime, dataset, learning/knowledge/calibration stores, context-builder
-  settings, reviewer allowlist, and local provider configuration.
+  copied runtime/dataset sidecars, learning/knowledge/calibration stores,
+  context-builder settings, reviewer allowlist, and local provider configuration.
 
 The runner creates a fresh SQLite review ledger at `review_db`. Do not reuse
 that path for another capture. The score phase verifies that the ledger is
