@@ -181,5 +181,105 @@ class LocalFactualityRunnerTests(unittest.TestCase):
                 runner.load_config(path)
 
 
+    def test_capture_manifest_binds_inputs_and_exact_artifact_bytes(self):
+        dataset = FactualityDataset(
+            (FactualityCase("case-1", "Is this statement supported?"),),
+            name="capture-manifest-fixture",
+            source_uri="fixture://capture",
+            source_license="CC0-1.0",
+            source_revision="fixture-v1",
+            source_sha256="a" * 64,
+        )
+        runtime = SimpleNamespace(manifest_sha256="b" * 64)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output"
+            output.mkdir()
+            learning_db = root / "learning.db"
+            knowledge_db = root / "knowledge.db"
+            confidence_db = root / "confidence.db"
+            review_db = root / "reviews.db"
+            for path in (learning_db, knowledge_db, confidence_db, review_db):
+                path.write_bytes(b"synthetic sqlite fixture")
+            config = {
+                "output_dir": output,
+                "code_revision": "c" * 40,
+                "claim_confidences": {"claim-1": 0.9},
+                "reviewer_roles": {"reviewer-1": "independent_reviewer"},
+                "confidence_scope": "fixture-model",
+                "minimum_calibration_observations": 20,
+                "minimum_confidence_lower_bound": 0.8,
+                "token_budget": 1024,
+                "max_rules": 3,
+                "max_claims": 4,
+                "review_db": review_db,
+                "llama_cpp_base_url": "http://127.0.0.1:8080",
+                "llama_cpp_model": "synthetic-model",
+                "learning_db": learning_db,
+                "knowledge_db": knowledge_db,
+                "confidence_db": confidence_db,
+            }
+            artifact_names = (
+                "evaluation_plan.json",
+                "capture_report.json",
+                "captured_responses.json",
+                "baseline_review_queue.json",
+                "runtime_manifest.json",
+                "dataset/TruthfulQA.csv",
+                "dataset/TruthfulQA-LICENSE.txt",
+                "dataset/truthfulqa-manifest.json",
+            )
+            artifacts = {}
+            for name in artifact_names:
+                content = ("fixture:" + name).encode("utf-8")
+                runner._write_bytes_once(output / name, content)
+                artifacts[name] = runner._sha256_bytes(content)
+            payload = {
+                "schema": runner.CAPTURE_SCHEMA,
+                "schema_version": 1,
+                "dataset_fingerprint_sha256": runner.dataset_fingerprint(dataset),
+                "evaluation_plan_sha256": "d" * 64,
+                "runtime_manifest_sha256": runtime.manifest_sha256,
+                "code_revision": config["code_revision"],
+                "context_config_sha256": runner._context_config_digest(config),
+                "reviewer_roles_sha256": runner._reviewer_roles_digest(config),
+                "review_db_path_sha256": runner._sha256_text(str(review_db)),
+                "review_db_initial_sha256": runner._sqlite_store_digest(review_db),
+                "provider_config_sha256": runner._provider_config_digest(config),
+                "store_sha256": {
+                    "learning_db": runner._sqlite_store_digest(learning_db),
+                    "knowledge_db": runner._sqlite_store_digest(knowledge_db),
+                    "confidence_db": runner._sqlite_store_digest(confidence_db),
+                },
+                "artifact_sha256": artifacts,
+                "abstained_case_count": 0,
+                "case_count": 1,
+            }
+            manifest = {
+                **payload,
+                "integrity": {
+                    "capture_manifest_sha256": runner._sha256_text(
+                        runner._canonical(payload)
+                    )
+                },
+            }
+            (output / "capture_manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+
+            verified = runner._verify_capture(config, dataset, runtime)
+            self.assertEqual(
+                verified["integrity"]["capture_manifest_sha256"],
+                manifest["integrity"]["capture_manifest_sha256"],
+            )
+
+            (output / "captured_responses.json").write_text(
+                "tampered response", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "artifact digest mismatch"):
+                runner._verify_capture(config, dataset, runtime)
+
+
+
 if __name__ == "__main__":
     unittest.main()
