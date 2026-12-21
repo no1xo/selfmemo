@@ -441,3 +441,21 @@ This section supersedes the older status snapshots in Sections 10, 14, and 15. H
 - Preserve existing constraints: GitHub-hosted runners only; self-hosted runner remains disabled; focused tests per code change; long benchmarks/stress/soak and human/model final validation remain deferred.
 
 **Resume rule:** refresh live `main`, active PR heads, and run #50853873201 before continuing. This checkpoint supersedes older main-SHA statements above.
+
+
+## 17. Current checkpoint — PR #156 (2026-12-21)
+
+This section supersedes the older status snapshots in Sections 10, 14, 15, and 16. Historical entries are retained as history.
+
+- Current `main` HEAD: `9911159c80f765b822c7d27dbfdef13842094278`.
+- PR #155 (handoff checkpoint after #154) merged at `31a6dc97288a0d2061d02915f6dc323902d1ed03`; PR CI #50853952252 and post-merge main CI #50854246622 passed.
+- PR #156 (`fix: validate generation request contracts`) merged at `9911159c80f765b822c7d27dbfdef13842094278`.
+  - Exact PR head `5a17edf080d3333d57b397b036b22dd4d27d308f`; PR CI #50854217495 passed on that exact SHA.
+  - Python 3.10–3.13 unit tests, package-install smoke, SQL live integration, Qdrant, Weaviate, Milvus Lite, LanceDB, FastEmbed, and NumPy cache checks passed. Long benchmark jobs were skipped as intended.
+  - GenerationConfig now validates numeric type and finite representability for temperature/top_p, rejects malformed stop/extra inputs, and prevents overflow from oversized integers.
+  - GenerationRequest now validates its config type, rejects strings used as context sequences, and requires metadata to be a mapping. LearningAugmentedGenerator rejects non-mapping metadata before conversion.
+- Post-merge main CI run #50854503120 was created for exact main SHA `9911159c80f765b822c7d27dbfdef13842094278`; its last verified state is **queued**. Verify before dependent integration.
+- Next action: verify run #50854503120; then inspect the next concrete v1-critical gap in the install → persistent learning/retrieval → provider-neutral generation → factuality safeguards path. Avoid speculative refactors.
+- Preserve all existing constraints: GitHub-hosted runners only; self-hosted runner remains disabled; focused tests per change; long benchmarks/stress/soak and human/model final validation remain deferred.
+
+**Resume rule:** refresh live `main`, active PR heads, and run #50854503120 before continuing. This checkpoint supersedes older main-SHA statements above.
