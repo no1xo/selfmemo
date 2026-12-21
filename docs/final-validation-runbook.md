@@ -22,15 +22,27 @@ The source-model Apache-2.0 license is fetched from immutable revision
 llama.cpp remains pinned to
 `ca717f3052fc52acb9c0849df901ced6dab34150`.
 
-Run `50877196727` is the first post-merge Qwen3.5 runner validation. The
-TruthfulQA snapshot and integrity checks, pinned model/license download and
-integrity checks, GitHub-hosted llama.cpp CPU build, real Qwen3.5 chat-completions
-inference request, and schema-v2 runtime manifest creation/verification have
-passed. The bounded 25-case raw TruthfulQA capture is still in progress at the
-latest checkpoint; the workflow and evidence artifact are not yet complete or
-verified. Do not claim capture success until the workflow concludes successfully
-and the uploaded artifact is inspected. The older 0.6B artifact is historical
-evidence only and must not be represented as Qwen3.5 validation.
+The first Qwen3.5 run (#50877196727) is historical runner-migration evidence. A later
+capture-budget validation run (#50883021293) targets older `main` SHA
+`c6bc7c408769517faae5b1ed7897265fd9805e51`. Its dataset/model/license checks,
+pinned llama.cpp CPU build, real Qwen3.5 inference smoke, and schema-v2 runtime
+manifest passed; its 25-case capture step was still in progress at the latest
+inspection. It predates incremental persistence and must not be mistaken for
+the current implementation's validation.
+
+PR #183 merged incremental persistence at `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36`.
+Each completed answer is appended to a progress NDJSON file and flushed/fsynced
+before the next request; the workflow uploads that file even if a later step
+fails. The final canonical capture JSON and provenance manifest are emitted
+only after all selected cases complete. Focused tests verify persistence before
+the next inference request. Post-merge `main` CI run #50884169204 passed on the
+exact merge SHA (13 configured jobs successful; five long benchmarks skipped).
+
+Current Qwen3.5 run #50884169249 targets that merge SHA and was pending at the
+latest inspection, while #50883021293 remained in progress. Track #50884169249
+to completion and inspect its artifact, progress NDJSON, provenance hashes,
+record count/order, and finish reasons before claiming capture success. The
+older 0.6B artifact is historical only.
 
 The runner workflow performs real CPU inference and a bounded, label-free
 25-question TruthfulQA capture. It does not perform reviewer authentication,
