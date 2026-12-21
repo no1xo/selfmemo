@@ -262,6 +262,8 @@ class ReviewedTrainingDatasetBuilder:
                     raise ValueError(f"reviewer is not allowlisted for {case.id!r}/{mode}")
                 if record.assessment != assessment:
                     raise ValueError(f"report assessment differs from immutable review for {case.id!r}/{mode}")
+                if any(item.assessed_by != record.assessed_by for item in assessment.corrections):
+                    raise ValueError(f"correction reviewer does not match immutable review for {case.id!r}/{mode}")
                 if not assessment.supported_claims:
                     skipped_unverifiable += 1
                     continue
