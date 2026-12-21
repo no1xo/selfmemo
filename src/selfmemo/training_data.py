@@ -143,6 +143,9 @@ class ReviewedTrainingDataset:
             "skipped_incomplete_corrections": self.skipped_incomplete_corrections,
         }
 
+    def verify(self) -> bool:
+        return _digest(_canonical(self._payload())) == self.dataset_sha256
+
     def to_dict(self) -> dict[str, object]:
         payload = self._payload()
         payload["integrity"] = {"dataset_sha256": self.dataset_sha256}
