@@ -153,7 +153,7 @@ class ReviewedAssessmentWorkflowTests(unittest.TestCase):
             role="domain_expert",
             rationale="A conflicting independent review.",
         )
-        with self.assertRaisesRegex(ValueError, "different immutable assessment"):
+        with self.assertRaisesRegex(ValueError, "conflicts with an existing immutable case/response assessment"):
             self.workflow.import_reviews(self.queue, conflicting)
         record = self.store.records()[0]
         self.assertEqual(record.assessed_by, "reviewer-1")
