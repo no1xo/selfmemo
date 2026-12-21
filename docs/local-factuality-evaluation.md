@@ -59,7 +59,8 @@ The capture phase creates:
 - `augmented_review_queue.json`: only non-abstained augmented responses,
   omitted when every augmented case abstains;
 - `capture_manifest.json`: content hashes for the plan, capture, queues,
-  runtime, dataset, and learning/knowledge/calibration stores.
+  runtime, dataset, learning/knowledge/calibration stores, context-builder
+  settings, reviewer allowlist, and local provider configuration.
 
 The runner creates a fresh SQLite review ledger at `review_db`. Do not reuse
 that path for another capture. If a capture is interrupted, preserve its
@@ -107,8 +108,9 @@ that hallucinations have been reduced.
   It is useful for a bounded smoke run, not a substitute for the predeclared
   final sample.
 - The capture and score phases must use identical learning, knowledge, and
-  confidence DB bytes. If any change, the score phase fails closed; create a
-  new capture.
+  confidence DB/WAL bytes, context-builder settings, reviewer allowlist,
+  provider model configuration, and code/runtime/dataset bindings. If any
+  change, the score phase fails closed; create a new capture.
 - The runner does not change learning stores during evaluation and does not
   record feedback from measured outputs.
 - It does not perform reviewer authentication, adjudication, adapter training,
