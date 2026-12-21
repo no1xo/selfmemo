@@ -291,8 +291,8 @@ Snapshot updated at Phase 2.15 implementation checkpoint; focused validation and
 - Branch: `uclf/phase-2.15-factuality-quality-gates`
 - Implemented so far: predeclared `FactualityEvaluationPlan`; run-manifest binding to plan SHA; exact baseline/augmented queue and ledger validation; allowlisted reviewer provenance; paired case outcomes and exact two-sided McNemar p-value; abstention/coverage trade-off; optional scope-bound Brier/ECE with observation digests; deterministic verifiable gate artifact; focused tests and docs.
 - Changed files so far: `src/selfmemo/factuality_gate.py`, `src/selfmemo/reproducible_evaluation.py`, `src/selfmemo/__init__.py`, `tests/test_factuality_gate.py`, `docs/phase-2.15-factuality-quality-gates.md`, and this handoff.
-- Latest implementation commit before handoff update: `761d98ea1a81f2f67d8994fd8e3485c4ef66afd1`.
-- Focused tests and PR CI: pending.
+- Latest implementation commit before handoff update: `794b242e83ee2ececea8a56968fcd69dae045a6d`.
+- Latest CI finding: Run #1056 found two test expectations that double-counted identical baseline/augmented responses. The implementation intentionally deduplicates one case+response SHA-256 ledger record; test expectations were corrected to count unique reviewed responses. Re-run CI on the updated head.
 - **Next operational action:** inspect contracts for fail-closed review completeness, abstention coverage, plan/run binding, and calibration provenance; then run GitHub-hosted PR CI, fix failures without weakening gates, merge only after required checks pass, and verify post-merge main CI.
 
 
