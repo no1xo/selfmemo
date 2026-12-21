@@ -159,6 +159,12 @@ class WebConsoleTests(unittest.TestCase):
                         "message": "api_key=super-secret",
                         "authorization": "Bearer hidden-token",
                         "operation": "generation.test",
+                        "token": "generic-token-value",
+                        "cookie": "session=cookie-secret-value",
+                        "client_secret": "client-secret-value",
+                        "private_key": "private-key-value",
+                        "nested": {"refresh_token": "nested-refresh-token"},
+                        **{f"extra_{index}": f"value-{index}" for index in range(40)},
                     },
                 )
                 diagnostics = state.diagnostics()
@@ -167,7 +173,14 @@ class WebConsoleTests(unittest.TestCase):
                 serialized = str(diagnostics)
                 self.assertNotIn("super-secret", serialized)
                 self.assertNotIn("hidden-token", serialized)
+                for secret in (
+                    "generic-token-value", "cookie-secret-value",
+                    "client-secret-value", "private-key-value",
+                    "nested-refresh-token",
+                ):
+                    self.assertNotIn(secret, serialized)
                 self.assertIn("[REDACTED]", serialized)
+                self.assertLessEqual(len(diagnostics["entries"][0]["details"]), 32)
                 self.assertEqual(diagnostics["entries"][0]["request_id"], "request-1")
 
                 for index in range(260):
