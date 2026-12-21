@@ -93,6 +93,28 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runner._load_plan(path, dataset, config, runtime)
 
+    def test_context_and_reviewer_configuration_are_bound(self):
+        config = {
+            "claim_confidences": {"claim-1": 0.9},
+            "reviewer_roles": {"reviewer-1": "independent_reviewer"},
+            "confidence_scope": "global",
+            "minimum_calibration_observations": 20,
+            "minimum_confidence_lower_bound": 0.8,
+            "token_budget": 8192,
+            "max_rules": 5,
+            "max_claims": 10,
+            "llama_cpp_base_url": "http://127.0.0.1:8080",
+            "llama_cpp_model": "local-model",
+        }
+        original_context = runner._context_config_digest(config)
+        original_roles = runner._reviewer_roles_digest(config)
+        original_provider = runner._provider_config_digest(config)
+        changed = dict(config, token_budget=4096)
+        self.assertNotEqual(original_context, runner._context_config_digest(changed))
+        changed_roles = dict(config, reviewer_roles={"reviewer-2": "independent_reviewer"})
+        self.assertNotEqual(original_roles, runner._reviewer_roles_digest(changed_roles))
+        changed_provider = dict(config, llama_cpp_model="different-model")
+        self.assertNotEqual(original_provider, runner._provider_config_digest(changed_provider))
     def test_config_rejects_non_loopback_before_any_model_call(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
