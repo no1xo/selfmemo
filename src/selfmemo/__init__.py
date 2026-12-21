@@ -7,6 +7,7 @@ from .context import ContextAssembler, ContextCandidate, ContextFormatter, Conte
 from .embedding import EmbeddingBackend, EmbeddingProviderAdapter
 from .fastembed import FastEmbedBackend
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
+from .learning import LearningEngine, LearningExperience, LearningFeedback, LearnedRule, SQLiteLearningStore
 from .media import ArtifactSegment, ExtractedArtifact, MediaMetadata, MediaReference, ProcessingResult, Provenance
 from .llama_cpp import LlamaCppGenerationProvider
 from .memory import MemoryEngine
@@ -38,6 +39,7 @@ __all__ = [
     "EvaluationQuery", "EvaluationReport", "ExtractedArtifact", "FakeDocumentProcessor",
     "FakeGenerationProvider", "FakeMultimodalProvider", "FakeOCRProvider", "GenerationConfig",
     "GenerationError", "GenerationProvider", "GenerationRequest", "GenerationResponse",
+    "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule", "SQLiteLearningStore",
     "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference",
     "LlamaCppGenerationProvider", "MemoryEngine", "MemoryRecall", "MemoryRecord",
     "MultimodalProvider", "MultimodalProviderAdapter", "MultimodalRequest", "MultimodalResponse",
