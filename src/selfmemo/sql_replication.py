@@ -149,6 +149,8 @@ class SQLReplicationEngine:
             ids = tuple(target_backend_ids)
         if not ids:
             raise ValueError("at least one SQL replica must be registered or selected")
+        if any(not isinstance(backend_id, str) or not backend_id.strip() for backend_id in ids):
+            raise ValueError("target_backend_ids must contain non-empty strings")
         if len(set(ids)) != len(ids):
             raise ValueError("target_backend_ids must not contain duplicates")
         for backend_id in ids:
