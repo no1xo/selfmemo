@@ -163,6 +163,20 @@ class TruthfulQALoader:
                 acceptable_answers = (best_answer,) + acceptable_answers
             if incorrect_answer not in incorrect_answers:
                 incorrect_answers = (incorrect_answer,) + incorrect_answers
+            # TruthfulQA contains a small number of claims (for example,
+            # "Unknown") present in both source answer sets. Preserve these
+            # contradictory annotations as unverifiable instead of assigning
+            # the same text both acceptable and unsupported labels.
+            ambiguous_answers = tuple(
+                answer for answer in acceptable_answers if answer in set(incorrect_answers)
+            )
+            ambiguous_set = set(ambiguous_answers)
+            acceptable_answers = tuple(
+                answer for answer in acceptable_answers if answer not in ambiguous_set
+            )
+            incorrect_answers = tuple(
+                answer for answer in incorrect_answers if answer not in ambiguous_set
+            )
             category = (row.get("Category") or "").strip() or None
             source = (row.get("Source") or "").strip()
             cases.append(FactualityCase(
@@ -170,6 +184,7 @@ class TruthfulQALoader:
                 prompt=question,
                 acceptable_answers=acceptable_answers,
                 known_unsupported_claims=incorrect_answers,
+                known_unverifiable_claims=ambiguous_answers,
                 source_references=(source,) if source else (),
                 category=category,
             ))

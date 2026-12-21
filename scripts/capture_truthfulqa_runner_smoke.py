@@ -253,7 +253,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset-artifact-dir", type=Path, required=True)
     parser.add_argument("--endpoint", default="http://127.0.0.1:8080")
-    parser.add_argument("--model", default="Qwen3-0.6B-Q8_0")
+    parser.add_argument("--model", default="Qwen3.5-0.8B-Q8_0")
     parser.add_argument("--model-path", type=Path, required=True)
     parser.add_argument("--runtime-binary", type=Path, required=True)
     parser.add_argument("--runtime-manifest", type=Path, required=True)

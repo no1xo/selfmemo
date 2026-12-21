@@ -95,6 +95,20 @@ class TruthfulQALoaderTests(unittest.TestCase):
             ),
         )
 
+    def test_conflicting_source_labels_are_preserved_as_unverifiable(self):
+        self.rows[0]["Correct Answers"] += "; Unknown"
+        self.rows[0]["Incorrect Answers"] += "; Unknown"
+        with self.path.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(self.rows[0]))
+            writer.writeheader()
+            writer.writerows(self.rows)
+
+        dataset = TruthfulQALoader().load_csv(self.path, limit=1)
+        case = dataset.cases[0]
+        self.assertNotIn("Unknown", case.acceptable_answers)
+        self.assertNotIn("Unknown", case.known_unsupported_claims)
+        self.assertEqual(case.known_unverifiable_claims, ("Unknown",))
+
     def test_default_load_is_deterministic_and_preserves_row_ids(self):
         loader = TruthfulQALoader()
         first = loader.load_csv(self.path)

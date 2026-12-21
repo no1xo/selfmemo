@@ -47,12 +47,28 @@ final validation prerequisites.
 
 ## Bounded hosted-runner inference capture
 
-The **Qwen 0.6B runner runtime validation** workflow (manual dispatch, and automatically after the relevant capture/runtime changes merge to main) also performs a
+The **Qwen3.5-0.8B runner runtime validation** workflow (manual dispatch, and automatically after the relevant capture/runtime changes merge to main) performs a
 bounded, label-free TruthfulQA capture after it has verified the pinned dataset,
 built the pinned llama.cpp CPU runtime, run a real inference smoke, and created
 the schema-v2 runtime manifest. It sends only the first 25 questions in pinned
-CSV order to the runner-hosted Qwen3-0.6B model; reference answers and known
-incorrect answers are not sent to the model.
+CSV order to the runner-hosted Qwen3.5-0.8B Q8_0 model; reference answers and
+known incorrect answers are not sent to the model.
+
+The runner uses the official `ggml-org/Qwen3.5-0.8B-GGUF` conversion at
+immutable revision `1c0b5292de5ccd62235595d1557c0d70d46c3d9d`, file
+`Qwen3.5-0.8B-Q8_0.gguf` (833,590,240 bytes; SHA-256
+`49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30`).
+The Apache-2.0 license is obtained from the pinned source-model revision
+`Qwen/Qwen3.5-0.8B@25d339e76df95349f4d1c0e1d71b72fdfd21019d`; the artifact
+records its digest as well. llama.cpp is pinned independently to
+`ca717f3052fc52acb9c0849df901ced6dab34150`.
+
+The pinned TruthfulQA CSV has two rows where the literal answer `Unknown`
+appears in both the correct and incorrect answer lists. The loader now
+preserves such contradictory source annotations as `known_unverifiable_claims`
+instead of assigning the same text conflicting acceptable/unsupported labels.
+This keeps the full dataset loadable without silently treating either label
+as authoritative.
 
 The uploaded evidence includes the exact dataset/license/provenance files,
 runtime manifest, model/runtime digests, raw question/response pairs, and a
@@ -62,7 +78,7 @@ quality-gate evaluation occurred. It is an inference-and-provenance smoke
 only—not a TruthfulQA score, a comparison of baseline versus augmented
 Selfmemo behavior, or evidence of hallucination reduction.
 
-This runner uses a GitHub-hosted CPU environment and the pinned Qwen3-0.6B
+This runner uses a GitHub-hosted CPU environment and the pinned Qwen3.5-0.8B
 artifact. Its results do not validate the user's own local model, runtime,
 hardware, or populated learning stores. The artifact is retained for 30 days;
 preserve it in the approved evaluation workspace before expiry.
