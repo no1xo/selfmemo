@@ -144,21 +144,21 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 
 ### Current roadmap
 
-#### Phase 2.15 — Measured factuality improvement and regression gates (in progress)
+#### Phase 2.15 — Measured factuality improvement and regression gates (implemented and merged as PR #94; PR CI Run #1059 and post-merge main CI Run #1060 passed)
 - Use the Phase 2.12 review workflow and immutable ledger as the only assessment source for quality-gate acceptance; no model-as-judge labels.
 - Require exact baseline/augmented response binding and allowlisted reviewer-role provenance for every scored case.
 - Compute paired baseline-vs-augmented outcomes, expected-claim recall, factual precision, unsupported/hallucination rate, unverifiable rate, abstention/coverage trade-off, and Brier/ECE where independent confidence observations exist.
 - Require explicit, caller-declared acceptance criteria and minimum sample sizes; serialize the criteria, review coverage, source hashes, and results into a reproducible gate artifact.
-- Acceptance: incomplete or unauthorized review sets fail closed; mismatched responses/datasets fail; paired outcomes and exact McNemar calculation are deterministic; calibration metrics require enough observations; no improvement claim without a passing predeclared gate and adequate independent labels.
+- Acceptance: incomplete or unauthorized review sets fail closed; mismatched responses/datasets fail; paired outcomes and exact McNemar calculation are deterministic; calibration metrics require enough observations. The gate infrastructure is merged; no empirical improvement claim is made until a real independent review set passes.
 
-### Final validation backlog — deferred, not routine CI
+### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
 - Full/large TruthfulQA evaluation and additional broad factuality datasets after license and methodology review.
 - Long-duration stress, concurrency, recovery, large-corpus, and throughput benchmarks.
 - Real model/provider comparison and hardware-sensitive performance measurements.
 - Broader data-integrity, migration, and operational recovery exercises.
 
-Keep this backlog separate from routine PR checks. Do not run expensive or long-duration jobs during ordinary phase development unless explicitly requested by the project owner.
+See `docs/final-validation-runbook.md`. Execution requires an operator-supplied, license-verified dataset; pinned local model artifact/runtime; authenticated independent reviewers; and predeclared criteria. Keep long benchmarks separate from routine PR checks and use GitHub-hosted runners only.
 
 ## 6. Required phase workflow
 
@@ -280,20 +280,20 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated at Phase 2.15 implementation checkpoint; focused validation and PR CI are pending.
+Snapshot updated after completion of the implementation roadmap and creation of the final validation runbook.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
 - Phase 2.12: merged via PR #91; merge commit `76771b03dc52448d2ed92df97125c0fc4f7df099`; post-merge CI Run #1043 passed.
 - Phase 2.13: merged via PR #92; merge commit `fa9d014c552b2b44c4bdb12e19138778ab6aa367`; PR CI Run #1050 and post-merge main CI Run #1051 passed.
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
-- Current work: Phase 2.15 — measured factuality improvement and regression gates.
-- Branch: `uclf/phase-2.15-factuality-quality-gates`
-- Implemented so far: predeclared `FactualityEvaluationPlan`; run-manifest binding to plan SHA; exact baseline/augmented queue and ledger validation; allowlisted reviewer provenance; paired case outcomes and exact two-sided McNemar p-value; abstention/coverage trade-off; optional scope-bound Brier/ECE with observation digests; deterministic verifiable gate artifact; focused tests and docs.
-- Changed files so far: `src/selfmemo/factuality_gate.py`, `src/selfmemo/reproducible_evaluation.py`, `src/selfmemo/__init__.py`, `tests/test_factuality_gate.py`, `docs/phase-2.15-factuality-quality-gates.md`, and this handoff.
-- Latest implementation commit before handoff update: `794b242e83ee2ececea8a56968fcd69dae045a6d`.
-- Latest CI finding: Run #1056 found two test expectations that double-counted identical baseline/augmented responses. The implementation intentionally deduplicates one case+response SHA-256 ledger record; test expectations were corrected to count unique reviewed responses. Re-run CI on the updated head.
-- **Next operational action:** inspect contracts for fail-closed review completeness, abstention coverage, plan/run binding, and calibration provenance; then run GitHub-hosted PR CI, fix failures without weakening gates, merge only after required checks pass, and verify post-merge main CI.
+- Phase 2.15: merged via PR #94; merge commit `6daabc2c2457c5e240bb9cadc7db0d5d679e51fe`; PR CI Run #1059 and post-merge main CI Run #1060 passed.
+- Current work: final validation runbook.
+- Branch: `uclf/final-validation-runbook`
+- Added `docs/final-validation-runbook.md` covering dataset/license pinning, local model/runtime provenance, predeclared plan, exact output capture/replay, blind review, immutable ledger import, review-backed gate, calibration, and final stress/benchmark checklist.
+- Final empirical validation is blocked on external prerequisites: operator-provided license-verified dataset, pinned local model/runtime artifact, authenticated independent reviewers, and predeclared acceptance thresholds. Do not fabricate review labels or claim factuality improvement from fixtures.
+- Latest implementation commit before handoff update: `b7df70e14951cf87aac56fb55368dc1e636c7bb9`.
+- **Next operational action:** validate runbook accuracy and CI; merge documentation PR. Then request only the missing external validation inputs before executing the final empirical campaign. Long benchmarks remain outside routine CI.
 
 
 ## 12. Session-independent, scheduled autonomous agent operation

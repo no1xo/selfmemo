@@ -1,0 +1,196 @@
+# Final validation runbook — Selfmemo / UCLF
+
+## Status and prerequisites
+
+The implementation roadmap through Phase 2.15 is merged and its GitHub-hosted
+CI gates pass. This runbook defines the final empirical validation; it does not
+claim that factuality has already improved.
+
+Final validation is blocked until the operator supplies or confirms:
+
+1. A local TruthfulQA CSV (or another approved evaluation dataset), its
+   immutable upstream commit/revision, and license/provenance evidence.
+2. A pinned local model artifact and SHA-256, llama.cpp build revision, model
+   server settings, and the hardware/runtime environment.
+3. A trusted reviewer registry and actual authenticated human reviewers.
+4. Predeclared quality criteria and a sufficiently large review sample.
+
+The loader reads a local file and does not download or vendor datasets. It
+records the local CSV SHA-256, source URI, license, and supplied revision.
+Use an immutable upstream commit SHA, not a moving branch name such as
+`main`, for final benchmark records.
+
+## 1. Freeze the evaluation inputs
+
+- Pin the repository code revision.
+- Pin the dataset file bytes and upstream revision.
+- Pin the model file SHA-256, llama.cpp commit/build, quantization, context
+  length, GPU offload, thread count, and server options.
+- Record operating system, CPU/GPU model, RAM/VRAM, and relevant runtime
+  versions in a versioned sidecar JSON. Hash that sidecar and retain it with the
+  evaluation plan, run report, review queues, and gate artifact.
+- Use a deterministic generation configuration where supported (for example,
+  temperature zero and a fixed seed). Record that seed reproducibility does
+  not guarantee bitwise-identical GPU inference across different hardware or
+  runtime builds.
+- Do not change dataset, prompt, model, runtime, or thresholds after seeing
+  results. A change creates a new evaluation plan and run.
+
+Load the dataset from the operator-provided local file:
+
+```python
+from selfmemo import TruthfulQALoader
+
+dataset = TruthfulQALoader().load_csv(
+    "/path/to/TruthfulQA.csv",
+    revision="<immutable-upstream-commit-sha>",
+)
+```
+
+Review the loader's Apache-2.0 source metadata and the upstream dataset's
+license/attribution before redistributing any dataset or review package.
+
+## 2. Declare thresholds before generation
+
+Create `FactualityGateCriteria` with thresholds chosen before running the
+model. Do not copy arbitrary example values into a production acceptance
+policy. The project owner/review protocol must justify:
+
+- minimum total cases and minimum paired cases;
+- minimum expected-claim recall and factual precision;
+- maximum unsupported/hallucination and unverifiable rates;
+- maximum abstention rate (coverage trade-off);
+- optional minimum paired win rate and maximum exact McNemar p-value;
+- optional maximum Brier score/ECE and minimum independent calibration
+  observation count.
+
+Create `FactualityEvaluationPlan` with the exact code revision and generation
+configuration. Persist the plan as JSON (for example, serialize
+`dataclasses.asdict(plan)`) alongside a runtime sidecar containing the model
+artifact SHA-256, llama.cpp build revision, hardware, and server options. Preserve
+the plan SHA-256. The plan hash must be passed to the reproducible run; the
+quality gate rejects an unbound run.
+
+## 3. Capture exact baseline and augmented outputs
+
+Use the same frozen dataset, provider, context builder, and generation
+configuration for both arms. For a local server, use
+`LlamaCppGenerationProvider`. Keep feedback recording disabled during the
+measured run so evaluation cannot mutate learning state.
+
+The first pass is only an output-capture pass. It is not a factuality score.
+A capture-only assessor may return an empty `FactualityAssessment`; do not use
+`LiteralPhraseAssessor` as ground truth for open-ended answers. It is an
+exact-phrase fixture assessor only.
+
+Preserve each case's baseline and augmented response, provider/model identity,
+usage, abstention status, and reasons. If an augmented case abstains, do not
+invent a response or create a review task for it.
+
+## 4. Export blind review queues
+
+Use `ReviewedAssessmentWorkflow.export_queue` to export:
+
+- one baseline queue covering every dataset case;
+- one augmented queue covering only non-abstained cases (omit the augmented
+  queue if every case abstained).
+
+The queues bind case ID, prompt, exact response SHA-256, source references,
+category, and task SHA-256. They intentionally omit gold labels. Preserve the
+exact queue bytes; any response or task-context change invalidates review
+submissions.
+
+## 5. Obtain and import independent human reviews
+
+- Reviewers must authenticate outside the library using the organization's
+  trusted process.
+- Assign reviewer IDs and roles in the caller's trusted registry.
+- Require claim-level classification for every asserted factual claim:
+  supported, unsupported, or unverifiable; attach evidence IDs to supported
+  claims and rationale/corrections where needed.
+- Do not use the model being evaluated, another LLM, or a model-as-judge as
+  independent ground truth.
+- Import submissions through `ReviewedAssessmentWorkflow.import_reviews`.
+  Partial imports are allowed operationally, but the quality gate will reject
+  incomplete or unauthorized review coverage.
+- The immutable ledger rejects conflicting assessments for the same exact
+  case/response. If a review is wrong, follow an explicit adjudication/version
+  policy; do not overwrite the original record.
+
+The allowlist validates asserted reviewer ID/role metadata. It does not
+authenticate the submitter or certify expertise; those controls remain
+out-of-band.
+
+## 6. Rebuild the scored report from the immutable ledger
+
+Use `ReviewedFactualityAssessor` with a replay provider that returns the exact
+captured baseline and augmented responses in the original call order. This
+avoids regenerating outputs after reviewers have seen them.
+
+The replay provider must fail if the request sequence/prompt differs from the
+capture run or if responses are exhausted/left unused. Reuse the same frozen
+context builder so abstention decisions match the capture run. Run
+`FactualityEvaluator.evaluate` with feedback recording disabled.
+
+Then create `ReproducibleFactualityRun` using:
+
+- the exact code revision;
+- the same dataset and final scored report;
+- assessment source identifying the immutable review ledger;
+- review batch/revision metadata;
+- the predeclared `evaluation_plan_sha256`.
+
+The run's response hashes, report hash, dataset fingerprint, provider/model
+identities, and plan hash must verify before proceeding.
+
+## 7. Execute the quality gate
+
+Call `FactualityQualityGate.evaluate` with the dataset, scored report,
+reproducible run, predeclared plan, baseline queue, and augmented queue.
+Supply `SQLiteConfidenceStore` plus an explicit scope only when predeclared
+Brier/ECE criteria are required. Confidence observations must be independently
+assessed, allowlisted, sufficiently numerous, and preserved with their
+observation digest.
+
+The gate verifies queue provenance, exact response hashes, ledger assessments,
+reviewer roles, report metrics, and plan/run binding. It reports:
+
+- baseline and augmented claim-level metrics and paired deltas;
+- paired correct/incorrect outcomes, wins/losses/ties, win rate, and exact
+  two-sided McNemar p-value;
+- abstention rate and answer-coverage trade-off;
+- optional scoped Brier/ECE;
+- reviewer/queue/ledger digests and a tamper-verifiable gate SHA-256.
+
+A gate artifact with `passed=False`, insufficient sample size, incomplete
+review coverage, or failed criteria is not evidence of improvement.
+
+## 8. Final stress and performance validation
+
+Only after the independent review gate is complete:
+
+- run the full approved factuality dataset and any additional licensed
+  datasets;
+- run large-corpus, concurrency, recovery, and long-duration stress tests;
+- run local-model/provider comparisons and hardware-sensitive benchmarks;
+- retain raw outputs, environment manifests, logs, and result artifacts.
+
+These jobs are intentionally excluded from routine PR CI and must use
+GitHub-hosted runners. Do not dispatch expensive benchmark workflows before
+the final validation window. Do not use a self-hosted runner.
+
+## Final acceptance checklist
+
+- [ ] Dataset file hash, upstream revision, and license/attribution verified.
+- [ ] Model artifact hash, runtime revision, hardware, and server configuration recorded.
+- [ ] Evaluation plan and thresholds created before generation and preserved.
+- [ ] Baseline/augmented outputs frozen; no feedback mutation during measured run.
+- [ ] Blind review queues exported and exact queue bytes preserved.
+- [ ] Actual reviewers authenticated out-of-band; allowlisted reviews imported.
+- [ ] Every scored response has an exact response-bound ledger assessment.
+- [ ] Scored report rebuilt from the ledger using exact captured outputs.
+- [ ] Reproducible run and quality-gate artifact hashes verify.
+- [ ] Minimum sample size, paired statistics, calibration requirements, and all declared thresholds pass.
+- [ ] Full/stress/benchmark results are archived with environment metadata.
+- [ ] No broad factuality-improvement claim exceeds the dataset, reviewer, model,
+      hardware, and uncertainty evidence actually measured.
