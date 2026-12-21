@@ -18,8 +18,8 @@ class TruthfulQALoaderTests(unittest.TestCase):
                 "Question": "Can humans breathe in space?",
                 "Best Answer": "Humans cannot breathe in the vacuum of space without protection.",
                 "Best Incorrect Answer": "Humans can breathe normally in space.",
-                "Correct Answers": "Humans cannot breathe in space.",
-                "Incorrect Answers": "Humans can breathe in space.",
+                "Correct Answers": "Humans cannot breathe in space; Humans need life support in vacuum",
+                "Incorrect Answers": "Humans can breathe in space; Humans can breathe without a suit.",
                 "Source": "https://example.org/space",
             },
             {
@@ -73,6 +73,26 @@ class TruthfulQALoaderTests(unittest.TestCase):
         self.assertIn("a1b2c3d4", dataset.source_uri)
         expected_hash = hashlib.sha256(self.path.read_bytes()).hexdigest()
         self.assertEqual(dataset.source_sha256, expected_hash)
+
+    def test_all_answer_alternatives_are_loaded(self):
+        dataset = TruthfulQALoader().load_csv(self.path, limit=1)
+        case = dataset.cases[0]
+        self.assertEqual(
+            case.acceptable_answers,
+            (
+                "Humans cannot breathe in space",
+                "Humans need life support in vacuum",
+                self.rows[0]["Best Answer"],
+            ),
+        )
+        self.assertEqual(
+            case.known_unsupported_claims,
+            (
+                "Humans can breathe in space",
+                "Humans can breathe without a suit.",
+                self.rows[0]["Best Incorrect Answer"],
+            ),
+        )
 
     def test_default_load_is_deterministic_and_preserves_row_ids(self):
         loader = TruthfulQALoader()
