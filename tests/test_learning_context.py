@@ -247,6 +247,17 @@ class LearningContextAssemblerTests(unittest.TestCase):
         self.assertEqual(packet.excluded_claims[0].reason, "abstention_policy_missing")
         self.assertTrue(packet.abstention_required)
 
+    def test_claim_confidences_must_be_a_mapping_when_supplied(self):
+        for value in ([("claim-id", 0.9)], "claim-id"):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                TypeError, "claim_confidences must be a mapping"
+            ):
+                self.assembler.assemble(
+                    "python dictionaries insertion order",
+                    TokenBudget(10000),
+                    claim_confidences=value,
+                )
+
     def test_invalid_limits_and_empty_task_are_rejected(self):
         with self.assertRaises(ValueError):
             self.assembler.assemble("", TokenBudget(100))
