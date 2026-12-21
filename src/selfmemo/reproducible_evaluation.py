@@ -97,8 +97,8 @@ class ReproducibleFactualityRun:
             plan_digest = evaluation_plan_sha256.lower()
         runtime_digest = None
         if runtime_manifest_sha256 is not None:
-            if not isinstance(runtime_manifest_sha256, str) or not re.fullmatch(r\"[0-9a-fA-F]{64}\", runtime_manifest_sha256):
-                raise ValueError(\"runtime_manifest_sha256 must be a 64-character hexadecimal digest\")
+            if not isinstance(runtime_manifest_sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", runtime_manifest_sha256):
+                raise ValueError("runtime_manifest_sha256 must be a 64-character hexadecimal digest")
             runtime_digest = runtime_manifest_sha256.lower()
         if report.dataset_name != dataset.name:
             raise ValueError("report dataset name does not match the supplied dataset")
