@@ -157,10 +157,17 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - Require explicit, caller-declared acceptance criteria and minimum sample sizes; serialize the criteria, review coverage, source hashes, and results into a reproducible gate artifact.
 - Acceptance: incomplete or unauthorized review sets fail closed; mismatched responses/datasets fail; paired outcomes and exact McNemar calculation are deterministic; calibration metrics require enough observations. The gate infrastructure is merged; no empirical improvement claim is made until a real independent review set passes.
 
-#### Phase 2.17 — Manifest-verified TruthfulQA artifact loading (PR #99 open; CI pending)
-- Add `TruthfulQALoader.load_artifact()` to verify the acquired package's fixed file names, pinned upstream URLs/revision, CSV and license SHA-256, byte count, row count, Apache-2.0 license text, and bounded CSV size before loading.
-- Preserve the verified revision and CSV digest in the returned dataset provenance; add tampering and path-safety tests.
-- PR: https://github.com/no1xo/selfmemo/pull/99; branch `phase-2.17-verified-truthfulqa-artifact`; head `dd18a7ba4fc19174aece372ac42bf2b385f0129c`. Do not merge until required GitHub-hosted PR CI passes.
+#### Phase 2.17 — Manifest-verified TruthfulQA artifact loading (merged)
+- PR #99 merged as `ec0235c6dc4c4f5e5893a72ca8347d1470b411ce`.
+- PR CI Run #1071 (`50724853389`) and post-merge main CI Run #1072 (`50725017235`) passed.
+- `TruthfulQALoader.load_artifact()` verifies fixed filenames, pinned upstream URLs/revision, CSV and license SHA-256, byte count, row count, Apache-2.0 license text, and bounded CSV size before loading.
+- Tampering, path-safety, provenance, and row-count regression tests are included. The dataset remains an external Actions artifact; no dataset is committed.
+
+#### Phase 2.18 — Content-addressed model/runtime provenance (implementation in progress)
+- Add `ModelRuntimeManifest` to hash the exact local model file and llama.cpp server binary, record immutable model/runtime revisions, hardware facts, and server options without storing absolute paths or secrets.
+- Bind `runtime_manifest_sha256` into `FactualityEvaluationPlan`, `ReproducibleFactualityRun`, and `FactualityGateArtifact`; reject plan/run runtime mismatches.
+- Add standard-library-only tests for file tampering, manifest integrity, secret-field rejection, pinned revisions, and gate binding.
+- Branch: `phase-2.18-runtime-manifest-binding`; PR not yet opened; GitHub-hosted CI pending.
 
 ### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
@@ -169,7 +176,7 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - Real model/provider comparison and hardware-sensitive performance measurements.
 - Broader data-integrity, migration, and operational recovery exercises.
 
-See `docs/final-validation-runbook.md`. Execution requires an operator-supplied, license-verified dataset; pinned local model artifact/runtime; authenticated independent reviewers; and predeclared criteria. Keep long benchmarks separate from routine PR checks and use GitHub-hosted runners only.
+See `docs/final-validation-runbook.md`. Execution requires preservation of the acquired dataset artifact; a pinned local model artifact/runtime verified with Phase 2.18; authenticated independent reviewers; and predeclared criteria. Keep long benchmarks separate from routine PR checks and use GitHub-hosted runners only.
 
 ## 6. Required phase workflow
 
@@ -291,7 +298,7 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated after TruthfulQA acquisition artifact verification; Phase 2.17 PR #99 is pending.
+Snapshot updated after Phase 2.17 merge and post-merge CI; Phase 2.18 runtime-manifest binding is in progress.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
@@ -300,12 +307,12 @@ Snapshot updated after TruthfulQA acquisition artifact verification; Phase 2.17 
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
 - Phase 2.15: merged via PR #94; merge commit `6daabc2c2457c5e240bb9cadc7db0d5d679e51fe`; PR CI Run #1059 and post-merge main CI Run #1060 passed.
 - Final validation runbook: merged via PR #95; merge commit `cb071531b0ab62f3b2fd914f1f12755a5b241b7e`; PR CI Run #1061 and post-merge main CI Run #1062 passed.
-- Implementation roadmap: Phase 2.16 is merged; PR #97 and post-merge main CI passed (Runs #1065 and #1066). TruthfulQA artifact acquisition completed successfully (Actions runs #3/#4); run #4 artifact was downloaded and its archive digest, manifest hashes, license and 790-row CSV verified. Phase 2.17 PR #99 adds manifest-verified artifact loading; PR CI Run #1069 is pending. Final empirical validation still requires a pinned model artifact/runtime, authenticated independent reviewers, and predeclared criteria.
+- Implementation roadmap: Phase 2.17 is merged. PR #99 CI Run #1071 and post-merge main CI Run #1072 passed. TruthfulQA run #4 artifact was downloaded and its archive digest, manifest hashes, license, and 790-row CSV verified. `TruthfulQALoader.load_artifact()` now verifies the full acquisition package. Phase 2.18 is in progress on `phase-2.18-runtime-manifest-binding`; it adds model/runtime file hashing and binds the sidecar digest into plan, run, and gate artifacts. Final empirical validation still requires the exact local model/runtime manifest, authenticated independent reviewers, and predeclared criteria.
 - Runbook: `docs/final-validation-runbook.md`.
-- Outstanding prerequisites: preserve the acquired dataset artifact in the approved evaluation workspace before its 30-day expiry; pin the local model artifact and runtime metadata; establish a trusted reviewer registry plus authenticated independent reviewers; predeclare quality criteria.
+- Outstanding prerequisites: preserve the acquired dataset artifact in the approved evaluation workspace before its 30-day expiry; verify the local model/runtime files and create the Phase 2.18 sidecar; establish a trusted reviewer registry plus authenticated independent reviewers; predeclare quality criteria.
 - No full factuality benchmark, model comparison, or long stress/performance campaign has been run. Routine CI skipped long benchmark steps as required.
 - No factuality improvement claim is supported yet; fixture tests validate the gate mechanics only.
-- **Next operational action:** finish and merge PR #99 after CI. Then verify the locally available model artifact/runtime and its SHA-256, create the predeclared evaluation plan, capture baseline/augmented outputs, export review queues, collect real human assessments, and execute the quality gate. Only after that run the deferred final stress/performance campaign with explicit final-validation authorization.
+- **Next operational action:** complete Phase 2.18, open its PR, and wait for PR CI plus post-merge `main` CI. Then use `ModelRuntimeManifest.create_from_files()` on the local model and llama.cpp binary, verify both files, bind the digest into the predeclared plan and run, capture baseline/augmented outputs, export review queues, collect real human assessments, and execute the quality gate. Only after that run the deferred final stress/performance campaign with explicit final-validation authorization.
 
 
 ## 12. Session-independent, scheduled autonomous agent operation
