@@ -270,5 +270,80 @@ class LearningProviderVerticalSliceTests(unittest.TestCase):
         self.assertEqual(self.state.requests, [])
 
 
+    def test_tampered_verified_evidence_abstains_before_provider_invocation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            knowledge_db = root / "knowledge.db"
+            confidence_db = root / "confidence.db"
+            with SQLiteKnowledgeStore(knowledge_db) as knowledge_store:
+                knowledge_store.add_evidence(EvidenceSource.from_content(
+                    source_uri="https://example.org/security",
+                    source_type="official-documentation",
+                    content="The service requires signed requests.",
+                    evidence_id="tampered-provider-evidence",
+                ))
+                knowledge_store.add_claim(KnowledgeClaim(
+                    id="tampered-provider-claim",
+                    statement="The service requires signed requests.",
+                    proposition_key="service requires signed requests",
+                    polarity=True,
+                    evidence_ids=("tampered-provider-evidence",),
+                ))
+                knowledge_store.assess_claim(
+                    "tampered-provider-claim",
+                    status="verified",
+                    assessed_by="synthetic-test-reviewer",
+                    rationale="Synthetic fixture label for integrity-path testing.",
+                )
+                with knowledge_store._connection:
+                    knowledge_store._connection.execute(
+                        "UPDATE evidence_sources SET excerpt=? WHERE id=?",
+                        ("Altered persisted evidence.", "tampered-provider-evidence"),
+                    )
+
+            with SQLiteConfidenceStore(confidence_db) as confidence_store:
+                for index in range(20):
+                    confidence_store.record(ConfidenceObservation(
+                        id=f"synthetic-integrity-outcome-{index}",
+                        confidence=0.95,
+                        correct=True,
+                        assessed_by="synthetic-test-fixture",
+                        rationale="Synthetic calibration fixture; not a real-world truth label.",
+                    ))
+
+            with (
+                SQLiteLearningStore(root / "learning.db") as learning_store,
+                SQLiteKnowledgeStore(knowledge_db) as knowledge_store,
+                SQLiteConfidenceStore(confidence_db) as confidence_store,
+            ):
+                assembler = LearningContextAssembler(
+                    LearningEngine(learning_store),
+                    knowledge_store,
+                    abstention_policy=AbstentionPolicy(
+                        ConfidenceCalibrator(confidence_store),
+                        minimum_observations=20,
+                        minimum_lower_bound=0.80,
+                    ),
+                )
+                packet = assembler.assemble(
+                    "What is the service security requirement?",
+                    TokenBudget(8192),
+                    claim_confidences={"tampered-provider-claim": 0.95},
+                )
+                provider = LlamaCppGenerationProvider(
+                    self.base_url, model="integration-fixture"
+                )
+                result = LearningAugmentedGenerator().generate(
+                    provider,
+                    "What is the service security requirement?",
+                    packet,
+                )
+
+            self.assertTrue(result.abstained)
+            self.assertIsNone(result.response)
+            self.assertIn("evidence_integrity_failure", result.abstention_reasons)
+            self.assertEqual(self.state.requests, [])
+
+
 if __name__ == "__main__":
     unittest.main()
