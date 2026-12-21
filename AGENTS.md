@@ -22,6 +22,20 @@ This repository may be worked on by multiple AI or human contributors. These ins
 - One coherent task per branch and pull request; one accountable owner per task.
 - Independent tasks may proceed in parallel only when files and contracts are disjoint. Serialize edits to shared APIs, schemas, persistence contracts, or overlapping files.
 - Add targeted regression tests for fixes and positive/negative/boundary tests for new public behavior. Run the smallest relevant tests first; let required GitHub-hosted PR CI provide integration coverage.
+
+## CI and test-selection policy
+
+- **Risk-based verification; no unnecessary CI runs.** Select tests from the changed code, affected contracts, and failure risk—not from a fixed checklist or test-count target.
+- For every code change, run focused, fast unit and regression tests covering the changed behavior and relevant invariants.
+- Run the full Python 3.10–3.13 matrix only when Python-version compatibility, interpreter-specific behavior, or justified broad compatibility risk is affected.
+- Run wheel build/install plus SQLite persistence smoke only when packaging, build metadata, installation, dependencies, or persistence behavior is affected.
+- Run integration tests only for the adapter, provider, backend, or integration boundary changed by the task.
+- Run license/security audits when dependencies, bundled runtimes, or security policy change.
+- Run the full CI matrix for releases, critical architectural changes, or justified broad regression verification—not as a routine default.
+- Required PR checks are never optional: do not skip, suppress, or misrepresent them. Merge only after every required check passes on the exact tested PR head SHA.
+- Defer long benchmarks, stress tests, large data downloads, and hardware-sensitive validation to final validation unless explicitly authorized.
+- Use GitHub-hosted runners only. Keep self-hosted runners disabled; never reactivate or rely on them.
+
 - Do not duplicate the full CI matrix locally. Defer long benchmarks and stress tests as specified in `AI_HANDOFF.md`.
 - GitHub-hosted runners only. Self-hosted runners are prohibited.
 - Merge only after required checks pass; verify post-merge main CI.
