@@ -172,6 +172,12 @@ class ReproducibleFactualityRunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must not persist feedback"):
             self.create(report=report)
 
+    def test_verify_detects_report_or_response_tampering(self):
+        run = self.create()
+        self.assertTrue(run.verify())
+        run.report["cases"][0]["baseline_response"] = "tampered"
+        self.assertFalse(run.verify())
+
     def test_output_hashes_bind_exact_responses(self):
         run = self.create()
         output = run.to_dict()["manifest"]["outputs"]["case_response_sha256"][0]
