@@ -289,15 +289,44 @@ jobs:
           repository: ${{ github.repository }}
           run-id: ${{ env.RESUME_RUN_ID }}
 
-      - name: Restore resumable TruthfulQA progress
+      - name: Restore verified runtime identity and resumable TruthfulQA progress
         if: env.RESUME_RUN_ID != ''
         run: |
           set -euo pipefail
-          source="artifacts/resume/qwen-runtime/truthfulqa-runner-progress.ndjson"
-          test -f "$source"
-          mkdir -p artifacts/qwen-runtime
-          cp -- "$source" artifacts/qwen-runtime/truthfulqa-runner-progress.ndjson
-          echo "Restored prior progress file; capture runner will verify its dataset, model, runtime, code, and generation context before resuming."
+          source_manifest="artifacts/resume/qwen-runtime/runtime-manifest.json"
+          source_progress="artifacts/resume/qwen-runtime/truthfulqa-runner-progress.ndjson"
+          test -f "$source_manifest"
+          test -f "$source_progress"
+          PYTHONPATH=src python - <<'PY'
+          import json
+          from pathlib import Path
+          import shutil
+
+          from selfmemo import ModelRuntimeManifest
+
+          prior_path = Path("artifacts/resume/qwen-runtime/runtime-manifest.json")
+          current_path = Path("artifacts/qwen-runtime/runtime-manifest.json")
+          model_path = Path("model/Qwen3.5-0.8B-Q8_0.gguf")
+          runtime_path = Path("llama.cpp/build/bin/llama-server")
+
+          prior = ModelRuntimeManifest.from_dict(json.loads(prior_path.read_text(encoding="utf-8")))
+          current = ModelRuntimeManifest.from_dict(json.loads(current_path.read_text(encoding="utf-8")))
+          prior_identity = dict(prior.manifest)
+          current_identity = dict(current.manifest)
+          prior_identity.pop("created_at", None)
+          current_identity.pop("created_at", None)
+          if prior_identity != current_identity:
+              raise SystemExit("Prior runtime manifest differs beyond its volatile created_at timestamp")
+          if not prior.verify_files([model_path], runtime_path):
+              raise SystemExit("Prior runtime manifest does not match the current model/runtime bytes")
+          if not current.verify_files([model_path], runtime_path):
+              raise SystemExit("New runtime manifest does not match the current model/runtime bytes")
+
+          # Preserve the exact manifest identity bound into the completed progress records.
+          shutil.copyfile(prior_path, current_path)
+          PY
+          cp -- "$source_progress" artifacts/qwen-runtime/truthfulqa-runner-progress.ndjson
+          echo "Restored the byte-identical verified runtime manifest and prior progress; the capture runner will validate all context and record hashes before skipping completed inference."
 
       - name: Capture bounded TruthfulQA responses on the runner model
         shell: bash
