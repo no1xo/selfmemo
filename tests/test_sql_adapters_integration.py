@@ -256,6 +256,36 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertIsNotNone(successor)
             self.assertGreater(successor.fencing_token, lease.fencing_token)
             self.assertTrue(loser.release(successor))
+
+            # Expire the database row deterministically, without sleeping, then
+            # prove that the previous owner cannot renew or release its successor.
+            expired_owner = SQLLeaseCoordinator(store, owner_id="worker-expired")
+            replacement_owner = SQLLeaseCoordinator(peer, owner_id="worker-replacement")
+            expired_lease = expired_owner.acquire(lease_name, ttl_seconds=20)
+            self.assertIsNotNone(expired_lease)
+            expiry_sql = (
+                "UPDATE selfmemo_coordination_leases "
+                + ("SET lease_until=clock_timestamp() - INTERVAL '1 second' "
+                   if store.dialect == "postgresql"
+                   else "SET lease_until=DATE_SUB(CURRENT_TIMESTAMP(6), INTERVAL 1 SECOND) ")
+                + "WHERE lease_name=%s"
+            )
+            with store._transaction() as connection:
+                store._execute(connection, expiry_sql, (lease_name,))
+
+            replacement_lease = replacement_owner.acquire(lease_name, ttl_seconds=20)
+            self.assertIsNotNone(replacement_lease)
+            self.assertGreater(
+                replacement_lease.fencing_token, expired_lease.fencing_token
+            )
+            self.assertFalse(expired_owner.renew(expired_lease, ttl_seconds=20))
+            self.assertFalse(expired_owner.release(expired_lease))
+            self.assertTrue(replacement_owner.renew(replacement_lease, ttl_seconds=20))
+            # Stale-owner operations must not shorten or otherwise invalidate
+            # the current owner's active lease.
+            self.assertFalse(expired_owner.release(expired_lease))
+            self.assertTrue(replacement_owner.renew(replacement_lease, ttl_seconds=20))
+            self.assertTrue(replacement_owner.release(replacement_lease))
         finally:
             peer.close()
             store.close()
