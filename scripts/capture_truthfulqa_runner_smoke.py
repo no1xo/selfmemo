@@ -140,7 +140,7 @@ def load_progress(
         raise ValueError("progress output must be a regular file")
 
     payload = progress_path.read_bytes()
-    if payload and not payload.endswith(b"\\n"):
+    if payload and not payload.endswith(b"\n"):
         raise ValueError("progress output ends with an incomplete NDJSON record")
     try:
         lines = payload.decode("utf-8").splitlines()
