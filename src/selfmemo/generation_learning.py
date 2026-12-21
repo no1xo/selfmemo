@@ -114,6 +114,8 @@ class FactualityCase:
     expected_claims: tuple[str, ...] = ()
     known_unsupported_claims: tuple[str, ...] = ()
     known_unverifiable_claims: tuple[str, ...] = ()
+    source_references: tuple[str, ...] = ()
+    category: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("id", "prompt"):
@@ -207,8 +209,6 @@ class FactualityAssessment:
     unsupported_claims: tuple[str, ...]
     unverifiable_claims: tuple[str, ...]
     corrections: tuple[ClaimCorrection, ...] = ()
-    source_references: tuple[str, ...] = ()
-    category: str | None = None
 
     def __post_init__(self) -> None:
         raw_groups = {
