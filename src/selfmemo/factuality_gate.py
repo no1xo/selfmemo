@@ -389,6 +389,16 @@ class FactualityQualityGate:
                 "created_at": augmented_record.created_at,
             })
 
+        # The same exact response may appear in both arms; one immutable
+        # case/response review is sufficient and must not be double-counted.
+        unique_records = {
+            (item["case_id"], item["response_sha256"]): item
+            for item in review_records
+        }
+        review_records = [
+            unique_records[key] for key in sorted(unique_records)
+        ]
+
         baseline_success = augmented_success = paired_cases = wins = losses = ties = 0
         for item in report.cases:
             case = cases_by_id[item.case_id]
