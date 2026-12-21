@@ -112,13 +112,13 @@ class ModelRuntimeManifest:
         if parsed_uri.scheme not in {"https", "http"} or not parsed_uri.hostname or parsed_uri.username or parsed_uri.password:
             raise ValueError("model_source_uri must be an HTTP(S) URL without embedded credentials")
         model_revision = _text(model_source_revision, "model_source_revision")
-        if re.fullmatch(r"[0-9a-fA-F]{7,64}", model_revision) is None:
+        if re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", model_revision) is None:
             raise ValueError("model_source_revision must be a 7-64 character hexadecimal revision")
         license_name = _text(model_license, "model_license")
         runtime_id = _text(runtime_name, "runtime_name")
         runtime_ver = _text(runtime_version, "runtime_version")
         runtime_rev = _text(runtime_revision, "runtime_revision")
-        if re.fullmatch(r"[0-9a-fA-F]{7,64}", runtime_rev) is None:
+        if re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", runtime_rev) is None:
             raise ValueError("runtime_revision must be a 7-64 character hexadecimal revision")
         if hardware is not None and not isinstance(hardware, Mapping):
             raise TypeError("hardware must be a mapping")
@@ -214,15 +214,19 @@ class ModelRuntimeManifest:
                     return False
             model_revision = model.get("source_revision")
             runtime_revision = runtime.get("revision")
-            if not isinstance(model_revision, str) or re.fullmatch(r"[0-9a-fA-F]{7,64}", model_revision) is None:
+            if not isinstance(model_revision, str) or re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", model_revision) is None:
                 return False
-            if not isinstance(runtime_revision, str) or re.fullmatch(r"[0-9a-fA-F]{7,64}", runtime_revision) is None:
+            if not isinstance(runtime_revision, str) or re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", runtime_revision) is None:
                 return False
             if not isinstance(self.manifest.get("hardware"), Mapping) or not isinstance(self.manifest.get("server_options"), Mapping):
                 return False
             _reject_secret_fields(self.manifest.get("hardware"), path="hardware")
             _reject_secret_fields(self.manifest.get("server_options"))
-            if not isinstance(self.manifest.get("created_at"), str):
+            created_at = self.manifest.get("created_at")
+            if not isinstance(created_at, str):
+                return False
+            parsed_created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+            if parsed_created_at.tzinfo is None:
                 return False
             return hashlib.sha256(_canonical(dict(self.manifest)).encode("utf-8")).hexdigest() == self.manifest_sha256
         except (TypeError, ValueError):
