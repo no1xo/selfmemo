@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: qwen35-08b-runtime-validation-${{ github.ref }}
