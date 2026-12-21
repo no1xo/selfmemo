@@ -1,0 +1,75 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from selfmemo import LearningEngine, SQLiteLearningStore
+
+
+class LearningEngineTests(unittest.TestCase):
+    def setUp(self):
+        self.store = SQLiteLearningStore()
+        self.engine = LearningEngine(self.store)
+
+    def tearDown(self):
+        self.store.close()
+
+    def test_corrective_feedback_becomes_model_independent_guidance(self):
+        experience = self.engine.observe(
+            task="write python tests",
+            input_text="Create a test for a parser.",
+            output_text="The initial test omitted malformed input.",
+            provider="provider-a", model="model-a",
+            now="2026-01-01T00:00:00Z",
+        )
+        self.engine.feedback(
+            experience.id, score=-1.0,
+            correction="Always include malformed-input and boundary cases.",
+            feedback_id="feedback-1", now="2026-01-01T00:01:00Z",
+        )
+        rules = self.engine.recall("write python tests")
+        self.assertEqual(len(rules), 1)
+        self.assertIn("malformed-input", rules[0].guidance)
+        self.assertEqual(rules[0].confidence, 0.5)
+        # Provider/model provenance does not constrain retrieval.
+        self.assertEqual(rules[0].source_experience_id, experience.id)
+
+    def test_rating_without_correction_does_not_invent_a_rule(self):
+        experience = self.engine.observe(
+            task="summarize documents", input_text="Document", output_text="Summary"
+        )
+        self.engine.feedback(experience.id, score=1.0)
+        self.assertEqual(self.engine.recall("summarize documents"), [])
+
+    def test_feedback_requires_existing_experience(self):
+        with self.assertRaises(KeyError):
+            self.engine.feedback("missing", score=0.5)
+
+    def test_invalid_feedback_score_is_rejected(self):
+        experience = self.engine.observe(task="task", input_text="input", output_text="output")
+        with self.assertRaises(ValueError):
+            self.engine.feedback(experience.id, score=1.1)
+
+    def test_experience_and_learned_rule_survive_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "learning.db"
+            with SQLiteLearningStore(path) as store:
+                engine = LearningEngine(store)
+                item = engine.observe(
+                    task="database migrations", input_text="input", output_text="output",
+                    provider="model-x", model="model-x-v1", experience_id="exp-1",
+                )
+                engine.feedback(
+                    item.id, score=0.8, correction="Use transactional schema changes.",
+                    feedback_id="fb-1",
+                )
+            with SQLiteLearningStore(path) as reopened:
+                engine = LearningEngine(reopened)
+                self.assertEqual(engine.store.get_experience("exp-1").model, "model-x-v1")
+                self.assertEqual(
+                    engine.recall("database migrations")[0].guidance,
+                    "Use transactional schema changes.",
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

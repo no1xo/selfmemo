@@ -2,6 +2,44 @@
 
 A local-first, provider-independent memory, RAG, context assembly, and multimodal foundation.
 
+## Phase 2.0 — Model-independent learning core
+
+The learning core records model interactions as provider-neutral experiences,
+accepts explicit feedback, and turns supplied corrections into durable,
+searchable guidance. Provider/model identifiers are retained only as provenance:
+rule retrieval is task-based and does not depend on the model that produced the
+original experience. The implementation has no runtime dependencies and makes
+no model/API calls.
+
+```python
+from selfmemo import LearningEngine, SQLiteLearningStore
+
+with SQLiteLearningStore("./learning.db") as store:
+    learning = LearningEngine(store)
+    experience = learning.observe(
+        task="write unit tests",
+        input_text="Test the parser",
+        output_text="Initial test omitted malformed input",
+        provider="local",
+        model="qwen",
+    )
+    learning.feedback(
+        experience.id,
+        score=-1.0,
+        correction="Include malformed-input and boundary cases.",
+    )
+    reusable_guidance = learning.recall("write unit tests")
+```
+
+Experiences and feedback are retained as an auditable ledger. A numeric rating
+alone is evidence, not an instruction; only an explicit correction becomes a
+reusable rule. This initial phase deliberately does not infer corrections,
+change model weights, or autonomously execute rules. Applications decide how
+recalled guidance is supplied to a generation provider. Future phases will add
+candidate validation, contradiction handling, rule versioning/retraction,
+and closed-loop evaluation before enabling broader autonomous adaptation.
+
+
 ## Phase 1.1 — Lexical RAG foundation
 - Offline ingestion, deterministic chunking, SQLite FTS5 indexing, retrieval, and deletion.
 - Provider contracts for document storage, retrieval, and external RAG adapters.
