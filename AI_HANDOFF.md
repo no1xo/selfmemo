@@ -392,16 +392,15 @@ Do not busy-poll pending CI. Record the run and yield/resume when the result is 
 
 ## 14. Current checkpoint (2026-12-21)
 
-- Main HEAD: `0c062018fbcd2021e241bb640adcdbf38a091f1e`.
-- PR #139 (`docs: refresh autonomous development handoff`) merged at `34d10d6aa95b1d30d83eca104a18673811c196b4`; PR and post-merge CI passed.
-- PR #140 (`fix: atomically persist corrective feedback and learned rules`) merged at `a17ee1977ca90df4e426cc3d998332402a3e7c1c`. Explicit corrective feedback and its derived rule persist in one SQLite transaction; a rule-insert failure rolls back the feedback row. PR CI #50844139742 and post-merge CI #50844433762 passed (13 configured checks each; 5 long benchmarks skipped).
-- PR #141 (`fix: roll back learning transactions on cancellation`) merged at `c8a97c5ba970fc3c265736bb71d4bbf8acfd14b9`. Learning-store transactions roll back for all exceptional exits, including `BaseException`; a regression injects a cancellation-like failure after feedback insertion. PR CI #50844589012 and post-merge CI #50845202312 passed (13 configured checks each; 5 long benchmarks skipped).
-- PR #142 (`docs: checkpoint merged learning transaction fixes`) merged at `6f57bff39a3ee480c3c572ac11ab09b09770e6b2`; PR CI #50845530033 and post-merge CI #50845948529 passed (13 configured checks each; 5 long benchmarks skipped).
-- PR #143 (`fix: validate learning feedback input types`) merged at `0c062018fbcd2021e241bb640adcdbf38a091f1e`. `LearningFeedback` now rejects non-string IDs/text, boolean/non-numeric scores, and non-finite/out-of-range values before persistence; oversized integer scores are handled without `math.isfinite` overflow. PR CI #50845911059 and post-merge main CI #50846223904 passed (13 configured checks each; 5 long benchmarks skipped).
+- Main HEAD: `06013b87bbdbb8ee7130b3fca78dbcdc88b55784`.
+- PR #145 (`fix: validate learned rules before persistence`) merged; central persistence validation rejects malformed learned-rule fields, confidence values, and timestamps. PR CI #50846677482 and post-merge CI #50848564558 passed (13 configured checks; 5 long benchmarks skipped).
+- PR #146 (`fix: validate learning timestamp input types`) merged at `0875c997ed424eb00a78fd470581d3ef03c41209`; `_timestamp()` rejects invalid timestamp input types explicitly. PR CI #50848822194 passed; post-merge main CI #50849552295 passed (13 configured checks; 5 long benchmarks skipped).
+- PR #148 (`fix: represent empty calibration metrics as undefined`) merged at `06013b87bbdbb8ee7130b3fca78dbcdc88b55784`. Empty calibration scopes now report Brier score and expected calibration error as `None`, not misleading zero values; regression covers the empty-observation case. PR CI #50849721082 passed (13 configured checks; 5 long benchmarks skipped). Post-merge main CI must be verified before claiming the merge fully validated.
+- Earlier transaction-safety checkpoints remain: PR #140 made feedback plus learned-rule persistence atomic; PR #141 rolls back learning transactions on cancellation; PR #143 validates feedback input types before persistence. See merged history for their exact CI evidence.
 - The provider vertical slice verifies persisted correction retrieval after SQLite reopen, context assembly, provider adapter request formation, and factual abstention before provider invocation. It uses a local protocol fixture, not real model inference.
 - v1 next priority: close only demonstrated gaps in the install → persistent learning/retrieval → provider-neutral generation → factuality safeguards path. Reuse the existing local factuality capture/replay/review pipeline; do not add another orchestration layer.
 - Final-validation-only work: actual local model/runtime inference, independently authenticated human review, predeclared empirical factuality gate, large-scale benchmarks, stress and soak tests.
 - CI policy remains risk-based and mandatory at PR integration: GitHub-hosted runners only; self-hosted runner stays disabled; merge only exact tested PR heads after required checks pass; verify post-merge main CI. Long benchmarks remain deferred.
-- Exact next action: continue with one bounded, dependency-ready v1-critical gap from current source/tests.
+- Exact next action: verify PR #148 post-merge main CI, then continue with one bounded, dependency-ready v1-critical gap from current source/tests.
 
 **Resume rule:** refresh live main, relevant PR heads, and CI before continuing. Never trust a stale checkpoint over GitHub state.
