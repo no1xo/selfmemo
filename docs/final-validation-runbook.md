@@ -75,11 +75,9 @@ artifacts and retain its SHA-256. Re-load external JSON with
 
 - Pin the repository code revision.
 - Pin the dataset file bytes and upstream revision.
-- Pin the model file SHA-256, llama.cpp commit/build, quantization, context
-  length, GPU offload, thread count, and server options.
-- Record operating system, CPU/GPU model, RAM/VRAM, and relevant runtime
-  versions in a versioned sidecar JSON. Hash that sidecar and retain it with the
-  evaluation plan, run report, review queues, and gate artifact.
+- Use the verified ModelRuntimeManifest as the single authoritative record for
+  model/runtime file hashes, build revision, hardware, and server options.
+  Do not maintain a conflicting ad-hoc sidecar.
 - Use a deterministic generation configuration where supported (for example,
   temperature zero and a fixed seed). Record that seed reproducibility does
   not guarantee bitwise-identical GPU inference across different hardware or
@@ -188,10 +186,11 @@ Then create `ReproducibleFactualityRun` using:
 - the same dataset and final scored report;
 - assessment source identifying the immutable review ledger;
 - review batch/revision metadata;
-- the predeclared `evaluation_plan_sha256`.
+- the predeclared `evaluation_plan_sha256`;
+- the exact `runtime_manifest_sha256` used by the plan.
 
 The run's response hashes, report hash, dataset fingerprint, provider/model
-identities, and plan hash must verify before proceeding.
+identities, plan hash, and runtime manifest digest must verify before proceeding.
 
 ## 7. Execute the quality gate
 
