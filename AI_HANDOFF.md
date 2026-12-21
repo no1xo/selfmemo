@@ -307,9 +307,11 @@ Snapshot at Phase 2.12 implementation checkpoint; refresh after integration.
 - Branch: uclf/phase-2.12-review-workflow
 - Previous phase: Phase 2.11 merged in PR #90; merge commit `f101324a`.
 - Post-merge main CI: [Run #1032](https://github.com/no1xo/selfmemo/actions/runs/50716031866), all unit and live integration jobs successful; long benchmark jobs skipped by policy.
-- Phase 2.12 adds deterministic blind review-queue export, exact case/response hash validation, caller-configured reviewer identity/role validation, persisted assessor-role provenance with additive SQLite migration, partial-review coverage reporting, and atomic review import through the immutable ledger.
+- Phase 2.12 adds deterministic blind review-queue export, canonical task-context and exact response hash validation, caller-configured reviewer identity/role validation, persisted assessor-role provenance with additive SQLite migration, allowlist-aware partial-review coverage, and atomic/idempotent review import through the immutable ledger.
 - Phase 2.12 acceptance remains pending until focused tests, PR CI, merge, and post-merge main CI pass.
-- **Next operational action:** complete Phase 2.12 validation, open/update its PR, merge only after all required checks pass, then verify post-merge main CI.
+- **PR:** [#91 — Phase 2.12: add independent review workflow and adjudication operations](https://github.com/no1xo/selfmemo/pull/91)
+- **Current branch head:** 6e5752e901445ea500cb7ac909ee935fa5970574
+- **Next operational action:** complete Phase 2.12 validation on the current PR head, merge only after all required checks pass, then verify post-merge main CI.
 
 
 
