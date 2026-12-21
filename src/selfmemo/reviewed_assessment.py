@@ -83,6 +83,7 @@ class ReviewedAssessmentRecord:
     rationale: str
     assessment: FactualityAssessment
     created_at: str
+    assessor_role: str = "reviewer"
 
 
 class SQLiteReviewedAssessmentStore:
@@ -102,9 +103,13 @@ class SQLiteReviewedAssessmentStore:
                 rationale TEXT NOT NULL,
                 assessment_json TEXT NOT NULL,
                 created_at TEXT NOT NULL,
+                assessor_role TEXT NOT NULL DEFAULT 'reviewer',
                 PRIMARY KEY(case_id, response_sha256)
             )
         """)
+        columns = {row["name"] for row in self._connection.execute("PRAGMA table_info(reviewed_assessments)")}
+        if "assessor_role" not in columns:
+            self._connection.execute("ALTER TABLE reviewed_assessments ADD COLUMN assessor_role TEXT NOT NULL DEFAULT 'reviewer'")
         self._connection.executescript("""
             CREATE TRIGGER IF NOT EXISTS reviewed_assessments_no_update
             BEFORE UPDATE ON reviewed_assessments
@@ -123,6 +128,7 @@ class SQLiteReviewedAssessmentStore:
             rationale=row["rationale"],
             assessment=_assessment_from_dict(json.loads(row["assessment_json"])),
             created_at=row["created_at"],
+            assessor_role=row["assessor_role"],
         )
 
     def _insert(
@@ -134,6 +140,7 @@ class SQLiteReviewedAssessmentStore:
         rationale: str,
         assessment: FactualityAssessment,
         created_at: str,
+        assessor_role: str,
     ) -> ReviewedAssessmentRecord:
         payload = json.dumps(
             _assessment_to_dict(assessment),
@@ -150,6 +157,7 @@ class SQLiteReviewedAssessmentStore:
             same = (
                 existing["assessed_by"] == assessed_by
                 and existing["rationale"] == rationale
+                and existing["assessor_role"] == assessor_role
                 and existing["assessment_json"] == payload
             )
             if not same:
@@ -160,11 +168,11 @@ class SQLiteReviewedAssessmentStore:
         with self._connection:
             self._connection.execute("""
                 INSERT INTO reviewed_assessments
-                (case_id, response_sha256, assessed_by, rationale, assessment_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (case_id, response_sha256, assessed_by, rationale, payload, created_at))
+                (case_id, response_sha256, assessed_by, rationale, assessment_json, created_at, assessor_role)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (case_id, response_sha256, assessed_by, rationale, payload, created_at, assessor_role))
         return ReviewedAssessmentRecord(
-            case_id, response_sha256, assessed_by, rationale, assessment, created_at
+            case_id, response_sha256, assessed_by, rationale, assessment, created_at, assessor_role
         )
 
     def record(
@@ -176,6 +184,7 @@ class SQLiteReviewedAssessmentStore:
         assessed_by: str,
         rationale: str,
         created_at: str | None = None,
+        assessor_role: str = "reviewer",
     ) -> ReviewedAssessmentRecord:
         if not isinstance(case, FactualityCase):
             raise TypeError("case must be a FactualityCase")
@@ -183,6 +192,7 @@ class SQLiteReviewedAssessmentStore:
             raise TypeError("assessment must be a FactualityAssessment")
         _required(assessed_by, "assessed_by")
         _required(rationale, "rationale")
+        _required(assessor_role, "assessor_role")
         return self._insert(
             case_id=case.id,
             response_sha256=_response_digest(response_text),
@@ -190,6 +200,7 @@ class SQLiteReviewedAssessmentStore:
             rationale=rationale,
             assessment=assessment,
             created_at=_timestamp(created_at),
+            assessor_role=assessor_role,
         )
 
     def get(self, case_id: str, response_text: str) -> ReviewedAssessmentRecord | None:
@@ -218,6 +229,7 @@ class SQLiteReviewedAssessmentStore:
                 "rationale": item.rationale,
                 "assessment": _assessment_to_dict(item.assessment),
                 "created_at": item.created_at,
+                "assessor_role": item.assessor_role,
             }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False))
         return "\n".join(lines)
 
@@ -236,6 +248,7 @@ class SQLiteReviewedAssessmentStore:
                 digest = item["response_sha256"]
                 assessed_by = item["assessed_by"]
                 rationale = item["rationale"]
+                assessor_role = item.get("assessor_role", "reviewer")
                 if not isinstance(digest, str) or len(digest) != 64 or any(
                     char not in "0123456789abcdef" for char in digest
                 ):
@@ -243,6 +256,7 @@ class SQLiteReviewedAssessmentStore:
                 _required(case_id, "case_id")
                 _required(assessed_by, "assessed_by")
                 _required(rationale, "rationale")
+                _required(assessor_role, "assessor_role")
                 assessment = _assessment_from_dict(item["assessment"])
                 created_at = _timestamp(item["created_at"])
                 payload = json.dumps(
@@ -258,13 +272,14 @@ class SQLiteReviewedAssessmentStore:
                     "response_sha256": digest,
                     "assessed_by": assessed_by,
                     "rationale": rationale,
+                    "assessor_role": assessor_role,
                     "assessment_json": payload,
                     "created_at": created_at,
                 }
                 previous = parsed.get(key)
                 if previous is not None and any(
                     previous[name] != candidate[name]
-                    for name in ("assessed_by", "rationale", "assessment_json")
+                    for name in ("assessed_by", "rationale", "assessor_role", "assessment_json")
                 ):
                     raise ValueError("conflicting duplicate case/response records")
                 parsed.setdefault(key, candidate)
@@ -283,7 +298,7 @@ class SQLiteReviewedAssessmentStore:
                 continue
             if any(
                 existing[name] != candidate[name]
-                for name in ("assessed_by", "rationale", "assessment_json")
+                for name in ("assessed_by", "rationale", "assessor_role", "assessment_json")
             ):
                 raise ValueError(
                     "import conflicts with an existing immutable case/response assessment"
@@ -292,12 +307,12 @@ class SQLiteReviewedAssessmentStore:
         with self._connection:
             self._connection.executemany("""
                 INSERT INTO reviewed_assessments
-                (case_id, response_sha256, assessed_by, rationale, assessment_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                (case_id, response_sha256, assessed_by, rationale, assessment_json, created_at, assessor_role)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             """, [
                 (
                     item["case_id"], item["response_sha256"], item["assessed_by"],
-                    item["rationale"], item["assessment_json"], item["created_at"],
+                    item["rationale"], item["assessment_json"], item["created_at"], item["assessor_role"],
                 )
                 for item in new_records
             ])
