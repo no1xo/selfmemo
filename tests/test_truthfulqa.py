@@ -200,6 +200,17 @@ class TruthfulQALoaderTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "row count"):
                 TruthfulQALoader().load_artifact(root)
 
+    def test_load_artifact_rejects_unpinned_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = self._write_artifact(root)
+            manifest["upstream_revision"] = "0" * 40
+            (root / "truthfulqa-manifest.json").write_text(
+                json.dumps(manifest), encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "pinned upstream revision"):
+                TruthfulQALoader().load_artifact(root)
+
     def test_load_artifact_rejects_path_traversal_filename(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
