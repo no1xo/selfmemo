@@ -1243,3 +1243,31 @@ Security and test boundaries:
 - The existing capture/review/replay factuality runner remains the evaluation workflow; Stages 4 and 5 are not replaced by this UI.
 
 The UI intentionally uses plain HTML/JavaScript and the Python standard library. No frontend build chain or additional runtime dependency is required.
+
+
+### Extended test-console coverage
+
+The console also exposes the local backend/provider registries, raw SQLite vector
+operations, retrieval evaluation for documents and memories, deterministic multimodal
+pipeline fixtures, and model/runtime manifest creation and integrity checks.
+
+Semantic RAG can be enabled with `rag.configure_fastembed` only when the
+optional FastEmbed dependency and the requested model are already available in
+the local cache. The console enforces `local_files_only=True`; it does not
+download embedding models. Raw vector operations use explicitly supplied
+vectors and must not be interpreted as semantic model output.
+
+The multimodal fixture operation tests orchestration, partial failure handling,
+and provenance only. It does not open or decode media. Retrieval evaluation
+uses operator-supplied relevance IDs and reports retrieval metrics, not
+factuality or hallucination rates. Factuality capture/review/replay and
+PEFT/QLoRA training remain their existing CLI/operator workflows. Destructive
+test-data operations require an explicit browser confirmation.
+
+
+SQL replication is deliberately not exposed by the local console: the
+`SQLReplicationEngine` requires a DBAPI storage provider implementing durable
+replication journal, fencing, and lease contracts. The built-in `SQLiteStore`
+does not implement that contract. PostgreSQL/MySQL/MariaDB replication must be
+tested against an explicitly configured DBAPI backend, not a simulated SQLite
+replica.
