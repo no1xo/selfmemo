@@ -294,6 +294,27 @@ class PairedReviewManifest:
             raise ValueError("created paired review manifest failed self-verification")
         return result
 
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, object]) -> "PairedReviewManifest":
+        if not isinstance(payload, Mapping) or set(payload) != {
+            "schema", "schema_version", "manifest", "integrity"
+        }:
+            raise ValueError("paired review envelope has unexpected fields")
+        if payload.get("schema") != "selfmemo.paired-review-manifest" or payload.get("schema_version") != 1:
+            raise ValueError("unsupported paired review schema")
+        manifest, integrity = payload.get("manifest"), payload.get("integrity")
+        if not isinstance(manifest, Mapping) or not isinstance(integrity, Mapping):
+            raise ValueError("paired review envelope is incomplete")
+        if set(integrity) != {"manifest_sha256"}:
+            raise ValueError("paired review integrity has unexpected fields")
+        digest = integrity.get("manifest_sha256")
+        if not isinstance(digest, str) or _SHA256.fullmatch(digest) is None:
+            raise ValueError("manifest_sha256 must be a lowercase SHA-256 digest")
+        result = cls(dict(manifest), digest)
+        if not result.verify():
+            raise ValueError("paired review manifest failed verification")
+        return result
+
     def verify(self) -> bool:
         try:
             if set(self.manifest) != {
@@ -308,7 +329,7 @@ class PairedReviewManifest:
             count = self.manifest.get("review_count")
             if not isinstance(digest, str) or _SHA256.fullmatch(digest) is None:
                 return False
-            if isinstance(count, bool) or not isinstance(count, int) or not isinstance(reviews, list) or count != len(reviews):
+            if isinstance(count, bool) or not isinstance(count, int) or count < 1 or not isinstance(reviews, list) or count != len(reviews):
                 return False
             keys = []
             for item in reviews:
@@ -334,6 +355,21 @@ class PairedReviewManifest:
         except (TypeError, ValueError, OverflowError):
             return False
 
+    def verify_artifact(self, artifact: PairedEvaluationArtifact) -> bool:
+        if not self.verify() or not isinstance(artifact, PairedEvaluationArtifact) or not artifact.verify():
+            return False
+        if self.manifest.get("paired_evaluation_manifest_sha256") != artifact.manifest_sha256:
+            return False
+        expected = set()
+        for pair in artifact.manifest["response_pairs"]:
+            expected.add((pair["case_id"], "baseline", pair["baseline_response_sha256"]))
+            expected.add((pair["case_id"], "augmented", pair["augmented_response_sha256"]))
+        actual = {
+            (item["case_id"], item["mode"], item["response_sha256"])
+            for item in self.manifest["reviews"]
+        }
+        return actual == expected
+
     def to_dict(self) -> dict[str, object]:
         return {
             "schema": "selfmemo.paired-review-manifest",
@@ -342,3 +378,8 @@ class PairedReviewManifest:
             "integrity": {"manifest_sha256": self.manifest_sha256},
         }
 
+    def to_json(self, *, indent: int = 2) -> str:
+        if isinstance(indent, bool) or not isinstance(indent, int) or indent < 0:
+            raise ValueError("indent must be a non-negative integer")
+        return json.dumps(self.to_dict(), ensure_ascii=False, sort_keys=True,
+                          indent=indent, allow_nan=False)
