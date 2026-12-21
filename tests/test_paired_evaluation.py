@@ -209,6 +209,8 @@ class PairedEvaluationArtifactTests(unittest.TestCase):
             artifact, self.baseline, self.augmented, self.workflow
         )
         payload = reviews.to_dict()
+        payload["manifest"]["reviews"][0]["case_id"] = "mutated-case"
+        self.assertTrue(reviews.verify(), "serialized review payload mutation must not alias the frozen manifest")
         payload["manifest"]["review_count"] = 99
         self.assertFalse(PairedReviewManifest(
             payload["manifest"], reviews.manifest_sha256

@@ -18,6 +18,7 @@ from .training_adapter import AdapterTrainingResult, LoRATrainingConfig, train_l
 from .training_artifact_manifest import TrainingArtifactManifest
 from .holdout_evaluation import HoldoutEvaluationManifest
 from .paired_evaluation import PairedEvaluationArtifact, PairedReviewManifest
+from .evaluation_orchestration import FactualityEvaluationBundle
 from .reproducible_evaluation import ReproducibleFactualityRun, dataset_fingerprint
 from .runtime_manifest import ModelRuntimeManifest, capture_host_metadata
 from .factuality_gate import FactualityEvaluationPlan, FactualityGateArtifact, FactualityGateCheck, FactualityGateCriteria, FactualityQualityGate
@@ -51,7 +52,7 @@ from .testing import FakeDocumentProcessor, FakeGenerationProvider, FakeMultimod
 from .vector_store import SQLiteVectorStore
 
 __all__ = [
-    "AbstentionDecision", "AbstentionPolicy", "HoldoutEvaluationManifest", "PairedEvaluationArtifact", "PairedReviewManifest", "TrainingArtifactManifest", "AdapterTrainingResult", "LoRATrainingConfig", "train_lora_adapter", "ArtifactSegment", "BackendHealth", "BackendQueryFailure",
+    "AbstentionDecision", "AbstentionPolicy", "HoldoutEvaluationManifest", "PairedEvaluationArtifact", "PairedReviewManifest", "FactualityEvaluationBundle", "TrainingArtifactManifest", "AdapterTrainingResult", "LoRATrainingConfig", "train_lora_adapter", "ArtifactSegment", "BackendHealth", "BackendQueryFailure",
     "CalibrationEstimate", "CalibrationMetrics", "ConfidenceCalibrator", "ConfidenceObservation",
     "SQLiteConfidenceStore", "DBAPIConnectionPool", "QdrantVectorStore", "LanceDBVectorStore",
     "MilvusVectorStore", "WeaviateVectorStore", "DBAPIStorageProvider", "MariaDBStore", "MySQLStore",
