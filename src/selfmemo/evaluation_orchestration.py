@@ -97,16 +97,19 @@ class FactualityEvaluationBundle:
                 raise ValueError("paired artifact code revision differs from evaluation plan")
             if manifest.get("evaluation_runtime_manifest_sha256") != plan.runtime_manifest_sha256:
                 raise ValueError("paired artifact runtime differs from evaluation plan")
-            expected_pairs = [
-                {
-                    "case_id": item.case_id,
-                    "baseline_response_sha256": _response_digest(item.baseline_response),
-                    "augmented_response_sha256": _response_digest(item.augmented_response),
-                }
-                for item in report.cases
-                if isinstance(item.baseline_response, str)
-                and isinstance(item.augmented_response, str)
-            ]
+            expected_pairs = sorted(
+                [
+                    {
+                        "case_id": item.case_id,
+                        "baseline_response_sha256": _response_digest(item.baseline_response),
+                        "augmented_response_sha256": _response_digest(item.augmented_response),
+                    }
+                    for item in report.cases
+                    if isinstance(item.baseline_response, str)
+                    and isinstance(item.augmented_response, str)
+                ],
+                key=lambda item: item["case_id"],
+            )
             if manifest.get("response_pairs") != expected_pairs:
                 raise ValueError("paired artifact responses do not match the reproducible report")
             paired_digest = paired_artifact.manifest_sha256
