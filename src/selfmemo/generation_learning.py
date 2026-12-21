@@ -1,7 +1,7 @@
 """Provider-neutral generation bridge and factuality evaluation for learned context."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import json
 from typing import Callable, Mapping, Protocol, Sequence
 
@@ -330,6 +330,8 @@ class FactualityCaseResult:
     augmented_assessment: FactualityAssessment
     abstained: bool
     abstention_reasons: tuple[str, ...]
+    feedback_experience_id: str | None = None
+    feedback_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,6 +424,10 @@ class FactualityEvaluator:
         *,
         config: GenerationConfig | None = None,
         system_prompt: str | None = None,
+        feedback_recorder: object | None = None,
+        assessed_by: str | None = None,
+        assessment_rationale: str | None = None,
+        confidence_extractor: Callable[[GenerationResponse], float | None] | None = None,
     ) -> FactualityEvaluationReport:
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
@@ -435,12 +441,23 @@ class FactualityEvaluator:
             raise TypeError("config must be a GenerationConfig")
         if system_prompt is not None and not isinstance(system_prompt, str):
             raise TypeError("system_prompt must be a string when supplied")
+        if feedback_recorder is not None:
+            if not callable(getattr(feedback_recorder, "record", None)):
+                raise TypeError("feedback_recorder must implement record(...)")
+            for name, value in (("assessed_by", assessed_by), ("assessment_rationale", assessment_rationale)):
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"{name} is required when feedback_recorder is supplied")
+        elif assessed_by is not None or assessment_rationale is not None or confidence_extractor is not None:
+            raise ValueError("feedback metadata requires feedback_recorder")
+        if confidence_extractor is not None and not callable(confidence_extractor):
+            raise TypeError("confidence_extractor must be callable")
         generation_config = config or GenerationConfig()
 
         results: list[FactualityCaseResult] = []
         baseline_assessments: list[FactualityAssessment] = []
         augmented_assessments: list[FactualityAssessment] = []
         abstentions = 0
+        pending_feedback: list[tuple[FactualityCase, GenerationResponse, FactualityAssessment]] = []
         for case in dataset.cases:
             baseline_response = provider.generate(GenerationRequest(
                 prompt=case.prompt, config=generation_config,
@@ -469,6 +486,8 @@ class FactualityEvaluator:
                 augmented_assessment = assessor.assess(case, augmented_text)
                 if not isinstance(augmented_assessment, FactualityAssessment):
                     raise TypeError("assessor must return FactualityAssessment")
+                if feedback_recorder is not None:
+                    pending_feedback.append((case, augmented.response, augmented_assessment))
 
             baseline_assessments.append(baseline_assessment)
             augmented_assessments.append(augmented_assessment)
@@ -481,6 +500,37 @@ class FactualityEvaluator:
                 abstained=augmented.abstained,
                 abstention_reasons=augmented.abstention_reasons,
             ))
+
+        # Persist only after all cases have been evaluated. This prevents a
+        # correction from an earlier case leaking into later cases in the same run.
+        if feedback_recorder is not None:
+            feedback_ids: dict[str, tuple[str, str]] = {}
+            for case, response, assessment in pending_feedback:
+                predicted_confidence = (
+                    confidence_extractor(response)
+                    if confidence_extractor is not None and (case.expected_claims or case.acceptable_answers)
+                    else None
+                )
+                feedback_result = feedback_recorder.record(
+                    case=case,
+                    response=response,
+                    assessment=assessment,
+                    assessed_by=assessed_by,
+                    rationale=assessment_rationale,
+                    mode="augmented",
+                    predicted_confidence=predicted_confidence,
+                )
+                feedback_ids[case.id] = (
+                    feedback_result.experience.id, feedback_result.feedback.id
+                )
+            results = [
+                replace(
+                    item,
+                    feedback_experience_id=feedback_ids[item.case_id][0],
+                    feedback_id=feedback_ids[item.case_id][1],
+                ) if item.case_id in feedback_ids else item
+                for item in results
+            ]
 
         return FactualityEvaluationReport(
             dataset_name=dataset.name,
