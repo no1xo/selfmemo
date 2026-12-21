@@ -115,6 +115,33 @@ class LocalFactualityRunnerTests(unittest.TestCase):
         self.assertNotEqual(original_roles, runner._reviewer_roles_digest(changed_roles))
         changed_provider = dict(config, llama_cpp_model="different-model")
         self.assertNotEqual(original_provider, runner._provider_config_digest(changed_provider))
+    def test_config_resolves_paths_and_builds_typed_settings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "config.json"
+            payload = {
+                "dataset_artifact_dir": "dataset",
+                "runtime_manifest_path": "runtime.json",
+                "model_paths": ["model.gguf"],
+                "runtime_binary_path": "llama-server",
+                "llama_cpp_base_url": "http://127.0.0.1:8080",
+                "llama_cpp_model": "local-model",
+                "learning_db": "learning.db",
+                "knowledge_db": "knowledge.db",
+                "confidence_db": "confidence.db",
+                "review_db": "reviews.db",
+                "output_dir": "output",
+                "code_revision": "e" * 40,
+                "generation_config": {"temperature": 0.0, "max_tokens": 64},
+                "criteria": {"maximum_abstention_rate": 0.5},
+                "reviewer_roles": {"reviewer-1": "independent_reviewer"},
+                "claim_confidences": {"claim-1": 0.95},
+            }
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            config = runner.load_config(path)
+            self.assertEqual(config["model_paths"], [(root / "model.gguf").resolve()])
+            self.assertEqual(config["generation_config_object"].max_tokens, 64)
+            self.assertEqual(config["criteria_object"].maximum_abstention_rate, 0.5)
     def test_config_rejects_non_loopback_before_any_model_call(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
