@@ -662,3 +662,18 @@ This checkpoint supersedes the prior current-state snapshot after PR #186.
 - GitHub-hosted runners only; self-hosted remains disabled. Long benchmarks/stress tests remain deferred.
 
 **Resume rule:** refresh `main`, PR #187's exact head and required checks, and post-merge CI before starting another commit. Continue stage 3 only; stages 4 and 5 remain user-owned and untouched.
+
+
+## 29. Resumable Qwen3.5 capture verified on current main (2026-12-21)
+
+This checkpoint supersedes the pending PR #187 / Qwen3.5 validation status in Section 28.
+
+- Current `main` SHA: `77df75bca867828b3ed66d4a6f8438d1fae6db7e`. PR #187 is merged; its resumable capture implementation is present on this exact main revision. Post-merge main test CI run #50891125316 passed on this SHA: all 13 configured non-benchmark checks succeeded; five long benchmarks were skipped under policy.
+- Qwen3.5 runtime validation run #50891125212 completed successfully on the same SHA. The GitHub-hosted CPU runner verified the pinned TruthfulQA dataset, Qwen3.5-0.8B Q8_0 model bytes/hash/license provenance, built pinned llama.cpp revision `ca717f3052fc52acb9c0849df901ced6dab34150`, completed a real generation request, and created/verified a schema-v2 runtime manifest.
+- Evidence artifact #17476439817 (`qwen3.5-0.8b-runtime-evidence-50891125212-1`) ZIP SHA-256: `996299981ed7d80b942bf4711a5b2c51a030d535aabfa3a5990c831c5ed60c05`. Independent inspection passed 17/17 checks: 25 capture records; 25 progress NDJSON records exactly equal to canonical records; contiguous ordinals/case IDs; first 25 prompts match pinned CSV order; all question/response hashes and capture-context digests validate; every response is non-empty and has `finish_reason=stop`; runtime schema/model hash/llama.cpp revision/code revision and dataset metadata agree.
+- Capture provenance: model SHA-256 `49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30`; model source revision `1c0b5292de5ccd62235595d1557c0d70d46c3d9d`; TruthfulQA source revision `f6be04e52bbcb41d4d20daee6358231d4a5015d2`; 25 of 790 dataset cases captured. This is runner and raw-capture provenance evidence only.
+- The boolean-ordinal fail-closed guard is already present in `load_progress` (`type(ordinal) is int`) and `test_rejects_boolean_ordinal_before_resuming` is already present and exercises rejection before any resumed inference. No additional code patch was needed for that previously noted edge case.
+- Capture explicitly records `human_review_performed=false`, `ground_truth_labels_present=false`, and `quality_gate_evaluated=false`. Stage 4 authenticated independent human review and stage 5 final factuality quality gate remain user-owned, untouched, and are not inferred from this run. No hallucination-reduction claim is supported.
+- GitHub-hosted runners only; self-hosted remains disabled. Long benchmarks/stress tests remain deferred.
+
+**Resume rule:** refresh live `main`, current handoff checkpoint, relevant open PRs, and required CI. Continue only bounded stage-3 work; do not modify stages 4 or 5. Prioritize a concrete v1-critical blocker and do not invent work to replace the external local-runtime and human-review acceptance steps.
