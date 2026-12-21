@@ -66,6 +66,25 @@ class ModelRuntimeManifestTests(unittest.TestCase):
                     server_options={"api_key": "must-not-be-recorded"},
                 )
 
+    def test_manifest_rejects_absolute_paths_in_server_options(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            runtime = Path(directory) / "llama-server"
+            model.write_bytes(b"model")
+            runtime.write_bytes(b"runtime")
+            with self.assertRaisesRegex(ValueError, "absolute local path"):
+                ModelRuntimeManifest.create_from_files(
+                    model,
+                    runtime,
+                    model_source_uri="https://models.example.invalid/model",
+                    model_source_revision="a" * 40,
+                    model_license="fixture-license",
+                    runtime_name="llama.cpp",
+                    runtime_version="1.2.0",
+                    runtime_revision="b" * 40,
+                    server_options={"model_path": str(model)},
+                )
+
     def test_rejects_unpinned_model_and_runtime_revisions(self):
         with tempfile.TemporaryDirectory() as directory:
             model = Path(directory) / "model.gguf"
