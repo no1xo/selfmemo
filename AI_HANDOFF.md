@@ -283,15 +283,15 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 Verified against GitHub on 2026-12-21:
 - Repository: `no1xo/selfmemo`; default branch: `main`.
-- Main HEAD: `8ee703d87252991ccf9772cf4d39cffe2a948703` (PR #134 merge commit).
-- PR #134 (provider-generation vertical-slice test) is merged. Exact tested head `3edb92c3905158e8ce911e57d914b9010d21e0a3` passed the configured unit, package-install, SQL/vector integration, FastEmbed, and license checks in PR CI Run #50835694147; long benchmark jobs were skipped by design.
-- Post-merge main CI Run #50836064519 passed: 13 configured checks succeeded; 5 long benchmark jobs were skipped as intended.
-- PR #135 (risk-based CI policy in `AGENTS.md` and `AI_HANDOFF.md`) is merged as `670f473bc24e9c147320b03ec79e4e5ab3e3e848`; PR CI Run #50836516614 passed all 13 configured checks, with 5 long benchmark jobs skipped. Post-merge main CI Run #50836732896 also passed all 13 configured checks; 5 long benchmark jobs were skipped as intended.
-- PR #136 (baseline feedback isolation) is open: https://github.com/no1xo/selfmemo/pull/136. Current head: `c3359ba43e1eeb59cacd41ca95214d9b30f54ed8`; PR CI Run #50837046946 is queued at this checkpoint. Do not merge until all required checks pass on this exact head. The preceding run on the earlier head was cancelled after the branch advanced.
-- PR #133 (isolated wheel installation and SQLite persistence smoke) is merged; its post-merge main CI Run #50835466939 completed successfully.
-- The local factuality runner provides operator-driven capture/replay and review import. It does not authenticate reviewers, download models, train/promote adapters, or establish factuality improvement. Real local model execution and independent human review remain final-validation prerequisites.
-- v1 priority remains a stable, usable end-to-end path: clean package installation, durable learning across restart, provider-neutral generation integration, and evidence/contradiction/abstention safeguards.
-- No empirical hallucination-reduction claim is supported. Do not fabricate model runs or human reviews; preserve the current safety and evidence boundaries.
+- Main HEAD at this checkpoint: `c0035cdea9c81569c7011df1b01a3d061173bed5` (PR #138 merge commit).
+- PR #136 (baseline/control feedback isolation) is merged. Baseline responses are rejected by the low-level feedback recorder; only augmented responses may enter learning feedback.
+- PR #137 (feedback callback preflight) is merged. All confidence/scope callbacks are resolved before the first feedback write. This prevents callback failures from creating a partial feedback batch; it does not provide cross-store transaction atomicity.
+- PR #138 (confidence value preflight) is merged. Non-null confidence predictions reject booleans, non-numeric values, non-finite values, and values outside [0, 1] before feedback persistence.
+- Post-merge main CI Run #50842284964 passed: 13 configured checks succeeded; 5 long benchmark jobs were skipped intentionally. No configured checks remain pending or failed.
+- Latest provider-generation vertical-slice coverage includes SQLite learning/correction persistence across reopen, context assembly, the llama.cpp provider protocol adapter, and fail-closed factual-query abstention before provider invocation. The local HTTP fixture is not real model inference and does not establish factuality improvement.
+- The operator-driven factuality runner supports capture, exact response replay, human-review import, and reproducible quality-gate artifacts. Reviewer allowlist metadata is not authentication. Real local model execution and independently authenticated human review remain final-validation prerequisites.
+- v1 priority remains a stable, usable end-to-end path: clean installation, durable learning across restart, provider-neutral generation integration, and evidence/contradiction/abstention safeguards.
+- No empirical hallucination-reduction claim is supported. Preserve the current safety and evidence boundaries.
 
 ## 12. Session-independent, scheduled autonomous agent operation
 
@@ -392,15 +392,15 @@ Do not busy-poll pending CI. Record the run and yield/resume when the result is 
 
 ## 14. Current checkpoint (2026-12-21)
 
-- Main HEAD: `8ee703d87252991ccf9772cf4d39cffe2a948703` (PR #134 merge commit).
-- PR #134, `test: cover persistent learning through provider generation`, is merged: https://github.com/no1xo/selfmemo/pull/134. Exact tested head: `3edb92c3905158e8ce911e57d914b9010d21e0a3`.
-- PR CI Run #50835694147 passed. Post-merge main CI Run #50836064519 passed with 13 successful configured checks; 5 long benchmark jobs were skipped intentionally.
-- PR #135 risk-based CI policy is merged as `670f473bc24e9c147320b03ec79e4e5ab3e3e848`; PR CI Run #50836516614 and post-merge main CI Run #50836732896 passed all 13 configured checks, with 5 long benchmark jobs skipped intentionally. The policy is recorded in both `AGENTS.md` and this handoff.
-- PR #136, `fix: prevent baseline evaluations from entering learning feedback`, is open: https://github.com/no1xo/selfmemo/pull/136. Branch: `fix/prevent-baseline-learning-feedback`; current head before this handoff update: `c3359ba43e1eeb59cacd41ca95214d9b30f54ed8`. It rejects `mode="baseline"` in `AssessmentFeedbackRecorder.record()`, narrows `EvaluationMode` to augmented only, adds a regression proving rejected baseline input mutates neither ledger, and clarifies the Phase 2.7 contract. PR CI Run #50837046946 was queued at this checkpoint; refresh the head/checks after this handoff commit and merge only after required checks pass on the exact head.
-- PR #133 wheel-install/persistence smoke is merged; post-merge main CI Run #50835466939 passed.
-- Latest end-to-end software coverage includes SQLite learning/correction persistence across reopen, context assembly, `LearningAugmentedGenerator`, llama.cpp provider protocol integration, and fail-closed factual-query abstention before provider invocation. This uses a loopback protocol fixture; it is not real local model inference and does not establish factuality improvement.
-- Next action: refresh PR #135 head and checks, merge only the exact fully tested head, then verify post-merge main CI. After that, select the next v1-critical implementation gap without repeating a full repository audit. Defer real model execution, authenticated independent human review, and large-scale factuality/stress validation to final validation.
-- **Risk-based test policy (authoritative):** run targeted fast unit/regression tests for every code change. Run the Python 3.10–3.13 matrix only when Python compatibility/interpreter behavior or justified broad regression risk is affected. Run wheel+SQLite smoke only when packaging, installation, dependencies, or persistence is affected. Run only relevant integration tests for changed boundaries; run license/security audits when dependencies, bundled runtimes, or security policy change. Run the full CI matrix for releases, critical architecture changes, or justified broad regression—not routinely. Required PR checks must pass on the exact tested head and must never be bypassed. Long benchmarks/stress tests remain final-validation work. GitHub-hosted runners only; self-hosted remains disabled.
-- Test selection is based on changed surface and risk, not a desire to increase routine CI job counts.
+- Main HEAD: `c0035cdea9c81569c7011df1b01a3d061173bed5` (PR #138 merge commit).
+- PR #136, `fix: prevent baseline evaluations from entering learning feedback`, is merged. It prevents baseline/control responses from being recorded as learning feedback.
+- PR #137, `fix: preflight feedback callbacks before persistence`, is merged. Confidence extractors and scope resolvers are evaluated before the first persistence write. This is callback preflight, not a transaction spanning independent stores.
+- PR #138, `fix: validate confidence values before feedback persistence`, is merged. Tested head: `6d1d34802aca9e0b40192bcaafb9657dd4e969da`; it rejects boolean, non-numeric, non-finite, and out-of-range confidence values before feedback writes.
+- Post-merge main CI Run #50842284964 completed with 13 configured checks successful, 5 long benchmark jobs skipped, and no failures or pending jobs.
+- The latest provider vertical slice verifies persisted correction retrieval after SQLite reopen, context assembly, provider adapter request formation, and factual abstention before provider invocation. It uses a local protocol fixture, not a real inference model.
+- v1 next priority: continue closing demonstrated gaps in the stable install → persistent learning/retrieval → provider-neutral generation → factuality safeguards path. Reuse the existing local factuality capture/replay/review pipeline; do not add another orchestration layer.
+- Final-validation-only work: actual local model/runtime inference, independently authenticated human review, predeclared empirical factuality gate, large-scale benchmarks, stress and soak tests.
+- CI policy remains risk-based and mandatory at PR integration: GitHub-hosted runners only; self-hosted runner stays disabled; merge only exact tested PR heads after required checks pass; verify post-merge main CI. Long benchmarks remain deferred.
+- Exact next action: select one dependency-ready v1-critical implementation gap from current source/tests, create a bounded PR with a regression test, and keep the next checkpoint current.
 
-**Resume rule:** refresh live main, current task/PR heads, and CI. Merge only the exact tested PR head after all required checks pass; verify post-merge main CI before dependent integration.
+**Resume rule:** refresh live main, relevant PR heads, and CI before continuing. Never trust a stale checkpoint over GitHub state.
