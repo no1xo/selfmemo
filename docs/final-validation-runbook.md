@@ -2,9 +2,10 @@
 
 ## Status and prerequisites
 
-The implementation roadmap through Phase 2.18 is merged. Phase 2.17 PR #99
+The implementation roadmap through Phase 2.19 is merged. Phase 2.17 PR #99
 passed PR CI Run #1071 and post-merge `main` CI Run #1072. Phase 2.18 PR #101
-passed PR CI Run #1087 and post-merge `main` CI Run #1090. TruthfulQA
+passed PR CI Run #1087 and post-merge `main` CI Run #1090. Phase 2.19 PR #104
+passed PR CI Run #1093 and post-merge `main` CI Run #1094. TruthfulQA
 acquisition runs #3 and #4 completed successfully on `main`; run #4 artifact
 `truthfulqa-50724315784-1` was downloaded and independently checked. Its ZIP
 SHA-256 matches the Actions artifact digest; the manifest CSV/license hashes
