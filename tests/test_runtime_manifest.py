@@ -85,6 +85,35 @@ class ModelRuntimeManifestTests(unittest.TestCase):
                     server_options={"model_path": str(model)},
                 )
 
+    def test_manifest_rejects_absolute_paths_and_secrets_in_hardware_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            runtime = Path(directory) / "llama-server"
+            model.write_bytes(b"model")
+            runtime.write_bytes(b"runtime")
+            with self.assertRaisesRegex(ValueError, "absolute local path"):
+                ModelRuntimeManifest.create_from_files(
+                    model, runtime,
+                    model_source_uri="https://models.example.invalid/model",
+                    model_source_revision="a" * 40,
+                    model_license="fixture-license",
+                    runtime_name="llama.cpp",
+                    runtime_version="1.2.0",
+                    runtime_revision="b" * 40,
+                    hardware={"device_path": str(model)},
+                )
+            with self.assertRaisesRegex(ValueError, "secret-bearing"):
+                ModelRuntimeManifest.create_from_files(
+                    model, runtime,
+                    model_source_uri="https://models.example.invalid/model",
+                    model_source_revision="a" * 40,
+                    model_license="fixture-license",
+                    runtime_name="llama.cpp",
+                    runtime_version="1.2.0",
+                    runtime_revision="b" * 40,
+                    hardware={"api-key": "must-not-be-recorded"},
+                )
+
     def test_rejects_unpinned_model_and_runtime_revisions(self):
         with tempfile.TemporaryDirectory() as directory:
             model = Path(directory) / "model.gguf"
