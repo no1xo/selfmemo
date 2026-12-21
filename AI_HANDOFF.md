@@ -313,7 +313,86 @@ Snapshot at authoring time; refresh after integration.
 - The ledger does not establish reviewer qualifications or prove truth from a hash.
 - **Next operational action:** verify PR #90 current head and all required checks; merge only if current checks pass; then verify post-merge main CI. Do not begin Phase 2.12 before this gate.
 
-## 11. Agent completion checklist
+
+## 12. Session-independent, scheduled autonomous agent operation
+
+### Operating objective
+
+Agents are expected to operate as resumable, scheduled workers rather than as chat-session-bound assistants. Work must survive the end of a conversation, process restart, runner replacement, context-window loss, and migration to another compatible agent runtime.
+
+“Timeless” means **continuous and resumable over time**, not literally infinite execution inside one process. Every invocation must be bounded, checkpointed, and safe to stop. The durable project state lives in GitHub and repository artifacts—not in an agent's hidden memory, terminal session, local workspace, or conversation transcript.
+
+### Approval policy for autonomous work
+
+- Do not wait for conversational approval for routine, reversible, in-scope roadmap tasks. Select the next dependency-ready task and proceed.
+- Before each task, reload this handoff, current source, open PRs/issues, branch heads, and CI status. A prior session's assumptions are not authority.
+- Continue through implementation, focused validation, PR creation, CI monitoring, merge, and post-merge CI when repository permissions and all required checks allow it.
+- If a check is pending, persist the checkpoint and resume on the next scheduled invocation; do not spin indefinitely or falsely mark it complete.
+- Escalate only for the explicit stop conditions in Section 9: scope/product changes, security/privacy boundary changes, paid or irreversible external operations, destructive migrations without recovery, or required permissions/secrets unavailable.
+- A scheduled agent must not interpret missing user response as approval for any action that Section 9 reserves for the project owner.
+
+### Durable state and session handoff
+
+GitHub is the durable coordination plane:
+
+1. **Roadmap state:** keep phase status, dependencies, acceptance criteria, and deferred work in version-controlled documentation and/or GitHub issues.
+2. **Task identity:** every autonomous unit of work has a stable phase/task identifier, objective, branch, and acceptance criteria.
+3. **Checkpoint:** before yielding, write a concise durable checkpoint containing current task, last verified commit SHA, changed paths, tests/CI run IDs and outcomes, blockers, and exact next action. Store it in the relevant PR/issue and update this handoff when the project-level state changes.
+4. **Resume:** a new invocation must reconstruct state from GitHub, verify that referenced commits and runs still exist, compare current branch head with checkpoint SHA, and continue from the last verified state. Never trust a stale local checkout.
+5. **Idempotency:** retries must not duplicate issues, PRs, commits, imported review records, or external side effects. Search for an existing task/PR before creating another.
+6. **Conflict handling:** if another agent or human has advanced the branch, do not overwrite their work. Rebase/reconcile through a safe, reviewable path or stop and record the conflict.
+7. **Portable workspace:** no required project state may exist only in an ephemeral filesystem, process memory, local cache, shell history, or one provider's proprietary agent memory.
+
+### Scheduler and worker model
+
+When an approved agent execution runtime is available, use a scheduler/worker arrangement:
+
+- **Scheduler:** periodically discovers eligible roadmap work and dispatches a bounded worker invocation. A schedule trigger is a wake-up signal, not proof that work ran.
+- **Worker:** performs one coherent, dependency-ready task or one bounded continuation of an existing task.
+- **Coordinator/lock:** prevents two workers from concurrently modifying the same phase/branch. Use GitHub concurrency groups, leases, or another durable coordination mechanism; define expiry and stale-owner recovery.
+- **Checkpoint store:** persists task state and next action in GitHub.
+- **CI gate:** treats GitHub Actions results as authoritative. The worker waits by yielding/rescheduling rather than busy-polling forever.
+- **Recovery:** after timeout, cancellation, runner loss, or agent failure, a later worker resumes from the last verified checkpoint and reruns any validation whose result cannot be verified.
+
+A scheduled workflow must use GitHub-hosted runners only. Do not enable or depend on self-hosted runners. Do not put model/API credentials in source code, workflow logs, artifacts, or PR content. Use least-privilege permissions and repository-approved secret handling.
+
+### Invocation protocol
+
+Every scheduled invocation follows this exact loop:
+
+1. Acquire a task/phase lock or prove that no conflicting worker owns the task.
+2. Read this handoff and the latest durable checkpoint.
+3. Refresh repository state: default branch, open PRs, issues, branches, latest commits, and workflow runs.
+4. Verify dependencies and acceptance gates; discard stale assumptions.
+5. Select the highest-priority dependency-ready task within the approved roadmap.
+6. Execute one bounded unit of work; keep changes focused and branch-scoped.
+7. Run focused tests; open/update the PR; let required GitHub-hosted CI finish.
+8. Merge only when repository policy and required checks permit it; verify post-merge main CI.
+9. Persist a checkpoint and update phase/roadmap status.
+10. Release the lock. If eligible work remains, let the scheduler dispatch the next invocation; otherwise record the blocker or wait for the next schedule.
+
+### Runtime independence and honest capability boundaries
+
+- The repository defines the durable work contract; the scheduler and AI execution engine are replaceable infrastructure.
+- Agents must not depend on a specific conversation ID, model vendor, agent product, runner machine, working directory, or process lifetime.
+- Keep task descriptions, state, and outputs in open, inspectable formats (Markdown, JSON/JSONL, Git commits, GitHub issues/PRs).
+- The same task must be resumable by another compatible agent after it independently reloads repository state.
+- Do not claim that an agent is running continuously merely because a schedule file exists. A real autonomous schedule requires an enabled scheduler, an available agent execution runtime, least-privilege repository access, and any required credentials. Verify each prerequisite and report actual execution evidence.
+- Do not create a fake cron workflow that only runs tests or echoes a message and label it an autonomous AI developer. GitHub Actions alone does not supply an AI coding agent.
+- If the execution runtime or credentials are unavailable, preserve this operating contract and continue work in the currently available authorized environment; report the infrastructure dependency without blocking ordinary repository development.
+
+### Autonomous operation safety limits
+
+- One invocation must have a bounded time, compute, token, and change budget. Yield with a checkpoint before limits are reached.
+- No unbounded self-triggering workflow loops. Schedule cadence and concurrency must be explicit.
+- Never bypass branch protection, required reviews/checks, secret scanning, or repository permissions to keep automation moving.
+- Never merge failing, cancelled, stale, or missing CI runs as if they passed.
+- Never execute destructive operations, publish releases, deploy externally, spend money, or transmit private data without the explicit authorization required by Section 9.
+- Do not create artificial commits or modify source solely to keep a scheduled job appearing active. No-op invocations should exit cleanly after recording that no eligible task exists.
+- Scheduled work must be observable: record invocation timestamp, task identifier, agent/runtime identity, commit SHA, actions taken, validation evidence, and reason for yielding. Avoid recording private prompts or secrets.
+
+
+## 13. Agent completion checklist
 
 - [ ] Change advances one of the two primary goals.
 - [ ] Existing implementation and contracts were inspected first.
