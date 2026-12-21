@@ -6,7 +6,7 @@ on:
     paths:
       - ".github/workflows/qwen-0.6b-runtime-validation.yml"
       - "scripts/create_runtime_manifest.py"
-      - "src/selfmemo/**"
+      - "src/selfmemo/runtime_manifest.py"
 
 permissions:
   contents: read
