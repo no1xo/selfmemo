@@ -398,6 +398,7 @@ class SQLReplicationEngine:
             raise ValueError("batch_size must be an integer from 1 to 10000")
         target_backend_id, run_id = target_backend_id.strip(), run_id.strip()
         target = self.registry.require("sql", target_backend_id)
+        target_backend_id = target.descriptor.backend_id
         if target_backend_id == self.primary_backend_id or target.descriptor.role != "replica":
             raise ValueError("target_backend_id must identify a distinct registered SQL replica")
 
