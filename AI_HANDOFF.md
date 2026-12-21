@@ -571,10 +571,12 @@ This section supersedes the prior current-state snapshot. Earlier sections remai
 - Next work: continue the highest-priority v1-critical vertical-slice task from Section 5. Stages 4 and 5 remain owner-controlled and are not to be started or modified here.
 - GitHub-hosted runners only; self-hosted remains disabled. Long benchmarks/stress tests remain deferred.
 
-## Current checkpoint — learning-context confidence input contract (2026-12-22)
+## Completed checkpoint — learning-context confidence input contract (2026-12-22)
 
-- Active task: make `LearningContextAssembler.assemble()` reject a non-mapping `claim_confidences` argument at the public API boundary with an explicit `TypeError`.
-- Added a focused regression covering list and string inputs. Existing `None` and mapping behavior is unchanged; confidence values continue through the existing calibration validation path.
-- Changed paths: `src/selfmemo/learning_context.py`, `tests/test_learning_context.py`.
-- PR CI and post-merge main CI are the integration gates; no local or long-running benchmark suite was run.
-- Continue with the next demonstrated v1-critical gap after exact-head CI and merge. Do not reopen the closed Qwen capture/resume workstream. Stages 4 and 5 remain owner-controlled.
+- PR #198 merged at `9a3a57a340fe83d6657520e486c44dd259290e71`.
+- Exact PR head `77cd463efc7eb3bd8ded068479811133c6798f05`: GitHub-hosted PR CI #50915247863 passed (13 configured checks; 5 long benchmarks skipped).
+- Post-merge main CI #50915514706 passed on the exact merge commit (13 configured checks; 5 long benchmarks skipped).
+- `LearningContextAssembler.assemble()` now rejects non-mapping `claim_confidences` inputs immediately with `TypeError`; regression tests cover list and string inputs. Existing `None` and mapping behavior, plus calibration semantics, are unchanged.
+- Changed paths: `src/selfmemo/learning_context.py`, `tests/test_learning_context.py`, and this handoff checkpoint.
+- The provider-neutral persistence/generation vertical slice, offline quickstart, replay path, and local factuality runner CLI already have focused end-to-end or command-dispatch coverage. No further software work should be invented merely to keep development active.
+- Next actionable acceptance work requires the exact local model/runtime and independently authenticated human reviewers; Stages 4 and 5 remain owner-controlled. Do not reopen the closed Qwen capture/resume workstream.
