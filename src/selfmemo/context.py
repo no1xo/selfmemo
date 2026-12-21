@@ -6,6 +6,14 @@ import json, math
 from typing import Any, Mapping, Protocol, Sequence
 from .models import MemoryRecall, SearchResult
 
+
+def _is_finite_number(value: int | float) -> bool:
+    """Return false for numeric values that cannot be represented as finite floats."""
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
 class TokenCounter(Protocol):
     def count_tokens(self, text: str) -> int: ...
 
@@ -40,7 +48,7 @@ class ContextCandidate:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise TypeError(f"{name} must be numeric")
-            if not math.isfinite(value) or not 0 <= value <= 1:
+            if not _is_finite_number(value) or not 0 <= value <= 1:
                 raise ValueError(f"{name} must be finite and between 0 and 1")
         if self.created_at is not None:
             if not isinstance(self.created_at, str):
@@ -86,12 +94,12 @@ class ContextPolicy:
         )
         if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in weights):
             raise TypeError("policy weights must be numeric")
-        if any(not math.isfinite(value) or value < 0 for value in weights) or sum(weights) <= 0:
+        if any(not _is_finite_number(value) or value < 0 for value in weights) or sum(weights) <= 0:
             raise ValueError("policy weights must be finite, non-negative, and not all zero")
         half_life = self.recency_half_life_seconds
         if isinstance(half_life, bool) or not isinstance(half_life, (int, float)):
             raise TypeError("recency_half_life_seconds must be numeric")
-        if not math.isfinite(half_life) or half_life <= 0:
+        if not _is_finite_number(half_life) or half_life <= 0:
             raise ValueError("recency_half_life_seconds must be positive and finite")
         if not isinstance(self.source_priority, Mapping):
             raise TypeError("source_priority must be a mapping")
@@ -101,7 +109,7 @@ class ContextPolicy:
                 raise ValueError("source priority keys must be non-empty strings")
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise TypeError("source priority values must be numeric")
-            if not math.isfinite(value):
+            if not _is_finite_number(value):
                 raise ValueError("source priority values must be finite")
         object.__setattr__(self, "source_priority", priorities)
 
