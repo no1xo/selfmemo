@@ -259,6 +259,16 @@ class SQLReplicationEngine:
                 if lease is None:
                     return 0, 0, 0, len(items), failures
                 try:
+                    # The initial scan only discovers targets. Refresh this
+                    # target's queue after acquiring its lease: another worker
+                    # may have acknowledged newer events between the scan and
+                    # lease acquisition, and replaying that stale snapshot can
+                    # regress the replica.
+                    items = self.primary.pending_replication(
+                        limit=limit, target_backend_id=target_id
+                    )
+                    if not items:
+                        return 0, 0, 0, 0, failures
                     group = self._replication_group(target_id)
                     if not target.provider.advance_replication_fence(group, lease.fencing_token):
                         raise RuntimeError(
