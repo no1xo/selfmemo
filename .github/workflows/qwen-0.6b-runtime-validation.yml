@@ -34,36 +34,30 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y cmake ninja-build
 
-      - name: Resolve and download immutable Qwen3 0.6B GGUF
+      - name: Download the pinned Qwen3 0.6B GGUF and license
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p artifacts/qwen-runtime model
           python - <<'PY'
+          import hashlib
           import json
           import urllib.request
           from pathlib import Path
 
           repo = "Qwen/Qwen3-0.6B-GGUF"
+          revision = "23749fefcc72300e3a2ad315e1317431b06b590a"
           filename = "Qwen3-0.6B-Q8_0.gguf"
-          metadata_url = f"https://huggingface.co/api/models/{repo}"
-          request = urllib.request.Request(metadata_url, headers={"User-Agent": "selfmemo-runtime-validation/1.0"})
-          with urllib.request.urlopen(request, timeout=30) as response:
-              metadata = json.load(response)
-          revision = metadata.get("sha")
-          if not isinstance(revision, str) or len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
-              raise SystemExit("Hugging Face did not return a full immutable model revision")
-          siblings = {item.get("rfilename") for item in metadata.get("siblings", [])}
-          if filename not in siblings or "LICENSE" not in siblings:
-              raise SystemExit("Pinned model revision is missing the expected GGUF or LICENSE file")
+          expected_bytes = 639446688
+          expected_sha256 = "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"
 
           for name, destination in (
               (filename, Path("model") / filename),
               ("LICENSE", Path("artifacts/qwen-runtime") / "model-LICENSE"),
           ):
               url = f"https://huggingface.co/{repo}/resolve/{revision}/{name}"
-              req = urllib.request.Request(url, headers={"User-Agent": "selfmemo-runtime-validation/1.0"})
-              with urllib.request.urlopen(req, timeout=120) as response, destination.open("wb") as output:
+              request = urllib.request.Request(url, headers={"User-Agent": "selfmemo-runtime-validation/1.0"})
+              with urllib.request.urlopen(request, timeout=180) as response, destination.open("wb") as output:
                   while True:
                       chunk = response.read(1024 * 1024)
                       if not chunk:
@@ -72,24 +66,43 @@ jobs:
               if destination.stat().st_size == 0:
                   raise SystemExit(f"Downloaded file is empty: {name}")
 
+          model_path = Path("model") / filename
+          hasher = hashlib.sha256()
+          with model_path.open("rb") as stream:
+              for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+                  hasher.update(chunk)
+          digest = hasher.hexdigest()
+          if model_path.stat().st_size != expected_bytes or digest != expected_sha256:
+              raise SystemExit(
+                  f"Pinned model integrity mismatch: bytes={model_path.stat().st_size}, sha256={digest}"
+              )
+
           Path("artifacts/qwen-runtime/model-source.json").write_text(
               json.dumps({
                   "model_source_uri": f"https://huggingface.co/{repo}",
                   "model_source_revision": revision,
                   "model_file": filename,
-                  "model_bytes": (Path("model") / filename).stat().st_size,
+                  "model_bytes": expected_bytes,
+                  "model_sha256": expected_sha256,
                   "model_license": "Apache-2.0",
               }, indent=2, sort_keys=True) + "\n",
               encoding="utf-8",
           )
-          print(f"Resolved {repo}@{revision}; downloaded {(Path('model') / filename).stat().st_size} bytes")
+          print(f"Verified {repo}@{revision}: {expected_bytes} bytes, sha256={digest}")
           PY
 
-      - name: Build llama.cpp CPU server from recorded source revision
+      - name: Build llama.cpp CPU server from pinned source revision
+        shell: bash
         run: |
           set -euo pipefail
-          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git llama.cpp
-          git -C llama.cpp rev-parse HEAD | tee artifacts/qwen-runtime/llama-cpp-revision.txt
+          LLAMA_CPP_REVISION="ca717f3052fc52acb9c0849df901ced6dab34150"
+          git init llama.cpp
+          git -C llama.cpp remote add origin https://github.com/ggml-org/llama.cpp.git
+          git -C llama.cpp fetch --depth 1 origin "$LLAMA_CPP_REVISION"
+          git -C llama.cpp checkout --detach FETCH_HEAD
+          ACTUAL_REVISION="$(git -C llama.cpp rev-parse HEAD)"
+          test "$ACTUAL_REVISION" = "$LLAMA_CPP_REVISION"
+          printf '%s\n' "$ACTUAL_REVISION" | tee artifacts/qwen-runtime/llama-cpp-revision.txt
           cmake -S llama.cpp -B llama.cpp/build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DGGML_NATIVE=OFF \
