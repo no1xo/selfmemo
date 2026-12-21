@@ -631,3 +631,18 @@ This section supersedes older in-progress status notes above; those notes remain
 - GitHub-hosted runners only; self-hosted remains disabled. Long benchmark/stress jobs remain deferred unless explicitly required by existing CI policy.
 
 **Resume rule:** refresh current `main`, post-merge run #50885454293, and Qwen3.5 run #50884169249. Continue stage 3 only; do not modify stages 4 or 5.
+
+
+## 27. Verified incremental Qwen3.5 capture — run #50884169249 (2026-12-21)
+
+This checkpoint supersedes the prior pending status for run #50884169249.
+
+- Run #50884169249 completed successfully on code SHA `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36`; all workflow steps, including bounded TruthfulQA capture and evidence upload, succeeded.
+- Artifact #17475610504, name `qwen3.5-0.8b-runtime-evidence-50884169249-1`, ZIP SHA-256 `c690c5b660cbff3de677d8e124d6a1c29a17f4477c2d27581b264c9e05bb5940`.
+- Independent artifact verification passed 21/21 checks: 25 ordered capture records; 25 ordered NDJSON progress records exactly equal to canonical records; each question/response SHA-256 valid; first 25 prompts match pinned CSV rows; dataset CSV/source-manifest hashes, capture hash, model/runtime binary hashes, runtime-manifest file/digest, pinned llama.cpp revision, and code revision all agree.
+- All 25 records have `finish_reason=stop` with generation `max_tokens=1024`. Runtime manifest is schema v2. Dataset has 790 rows; this run captures the first 25 only.
+- Capture explicitly records raw inference only: no ground-truth labels, no human review, and no quality-gate evaluation. This is runner/provenance/persistence evidence only, not factuality or hallucination-reduction evidence.
+- Post-merge main test CI run #50885454293 passed on `538bcedab6176dba48d26d4d963ba6b9b0416475` (the docs checkpoint commit). PR #185 documents this evidence; merge only its exact tested head after PR CI passes, then verify post-merge main CI.
+- Stage 3 only. Stage 4 independent authenticated human review and stage 5 final factuality quality gate remain user-owned and untouched.
+
+**Resume rule:** refresh live `main`, PR #185 and its exact-head checks, and post-merge CI. Continue stage 3 only; do not modify stages 4 or 5.
