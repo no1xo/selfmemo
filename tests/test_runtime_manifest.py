@@ -169,6 +169,16 @@ class ModelRuntimeManifestTests(unittest.TestCase):
                     runtime_version="1.2.0",
                     runtime_revision="b" * 40,
                 )
+            with self.assertRaisesRegex(ValueError, "model_source_revision"):
+                ModelRuntimeManifest.create_from_files(
+                    model, runtime,
+                    model_source_uri="https://models.example.invalid/model",
+                    model_source_revision="abcdef0",
+                    model_license="fixture-license",
+                    runtime_name="llama.cpp",
+                    runtime_version="1.2.0",
+                    runtime_revision="b" * 40,
+                )
             with self.assertRaisesRegex(ValueError, "runtime_revision"):
                 ModelRuntimeManifest.create_from_files(
                     model, runtime,
@@ -179,6 +189,18 @@ class ModelRuntimeManifestTests(unittest.TestCase):
                     runtime_version="1.2.0",
                     runtime_revision="unknown",
                 )
+
+    def test_verify_rejects_naive_manifest_timestamp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model, runtime, manifest = self.create_manifest(directory)
+            payload = manifest.to_dict()
+            payload["manifest"]["created_at"] = "2026-12-21T00:00:00"
+            import hashlib
+            import json
+            canonical = json.dumps(payload["manifest"], ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            payload["integrity"]["manifest_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                ModelRuntimeManifest.from_dict(payload)
 
     def test_from_dict_rejects_tampered_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
