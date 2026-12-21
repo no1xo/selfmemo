@@ -18,7 +18,7 @@ from .reproducible_evaluation import ReproducibleFactualityRun, dataset_fingerpr
 from .runtime_manifest import ModelRuntimeManifest, capture_host_metadata
 from .factuality_gate import FactualityEvaluationPlan, FactualityGateArtifact, FactualityGateCheck, FactualityGateCriteria, FactualityQualityGate
 from .truthfulqa import TruthfulQALoader
-from .knowledge import ClaimAssessment, EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
+from .knowledge import (ClaimAssessment, ClaimVerificationResult, EvidenceIntegrityResult, EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore)
 from .confidence import (
     AbstentionDecision, AbstentionPolicy, CalibrationEstimate, CalibrationMetrics,
     ConfidenceCalibrator, ConfidenceObservation, SQLiteConfidenceStore,
@@ -62,7 +62,7 @@ __all__ = [
     "FakeOCRProvider", "GenerationConfig", "GenerationError", "GenerationProvider", "GenerationRequest",
     "GenerationResponse", "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule", "LearningRuleEvent",
     "SQLiteLearningStore", "ExcludedKnowledge", "LearningContextAssembler", "LearningContextPacket",
-    "ClaimCorrection", "EvidenceBoundFactualityAssessor", "FactualityAssessment", "FactualityAssessor", "FactualityCase", "FactualityDataset",
+    "ClaimCorrection", "ClaimVerificationResult", "EvidenceIntegrityResult", "EvidenceBoundFactualityAssessor", "FactualityAssessment", "FactualityAssessor", "FactualityCase", "FactualityDataset",
     "FactualityEvaluationReport", "FactualityEvaluator", "FactualityMetrics",
     "LearningAugmentedGenerator", "LearningGenerationResult", "LiteralPhraseAssessor",
     "AssessmentFeedbackRecorder", "AssessmentFeedbackResult", "ReviewedAssessmentRecord", "ReviewedFactualityAssessor", "SQLiteReviewedAssessmentStore", "ReviewQueueSummary", "ReviewedAssessmentWorkflow", "ReproducibleFactualityRun", "dataset_fingerprint", "FactualityEvaluationPlan", "FactualityGateArtifact", "FactualityGateCheck", "FactualityGateCriteria", "FactualityQualityGate", "ModelRuntimeManifest", "capture_host_metadata", "TruthfulQALoader", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
