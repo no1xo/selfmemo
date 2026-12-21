@@ -50,4 +50,24 @@ class ContextTests(unittest.TestCase):
         r=ContextAssembler(counter=CharCounter()).assemble([ContextCandidate("x","text","rag")],TokenBudget(1000))
         self.assertEqual(r.token_count,len(r.text))
 
+    def test_context_candidate_rejects_invalid_timestamp_and_mapping_types(self):
+        with self.assertRaisesRegex(TypeError, "created_at must be a string"):
+            ContextCandidate("x", "text", "rag", created_at=123)
+        with self.assertRaisesRegex(TypeError, "metadata must be a mapping"):
+            ContextCandidate("x", "text", "rag", metadata=[("key", "value")])
+        with self.assertRaisesRegex(TypeError, "provenance must be a mapping"):
+            ContextCandidate("x", "text", "rag", provenance="source")
+
+    def test_context_policy_rejects_boolean_and_invalid_numeric_inputs(self):
+        with self.assertRaisesRegex(TypeError, "policy weights must be numeric"):
+            ContextPolicy(relevance_weight=True)
+        with self.assertRaisesRegex(TypeError, "recency_half_life_seconds must be numeric"):
+            ContextPolicy(recency_half_life_seconds=False)
+        with self.assertRaisesRegex(TypeError, "source_priority values must be numeric"):
+            ContextPolicy(source_priority={"learned_guidance": True})
+        with self.assertRaisesRegex(ValueError, "source priority keys must be non-empty"):
+            ContextPolicy(source_priority={" ": 0.1})
+        with self.assertRaisesRegex(TypeError, "source_priority must be a mapping"):
+            ContextPolicy(source_priority=[("rag", 0.1)])
+
 if __name__=="__main__": unittest.main()
