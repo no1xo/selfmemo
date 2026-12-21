@@ -12,7 +12,7 @@ from .learning import LearningEngine, LearningExperience, LearningFeedback
 from .runtime import GenerationResponse
 
 
-EvaluationMode = Literal["baseline", "augmented"]
+EvaluationMode = Literal["augmented"]
 
 
 @dataclass(frozen=True, slots=True)
