@@ -1,6 +1,4 @@
 import unittest
-import tempfile
-from pathlib import Path
 from dataclasses import replace
 
 from selfmemo.generation_learning import (
@@ -197,6 +195,12 @@ class ReproducibleFactualityRunTests(unittest.TestCase):
         self.assertEqual(run.manifest["runtime_manifest_sha256"], digest)
         with self.assertRaisesRegex(ValueError, "runtime_manifest_sha256"):
             self.create(runtime_manifest_sha256="not-a-digest")
+
+    def test_verify_detects_runtime_manifest_digest_tampering(self):
+        run = self.create(runtime_manifest_sha256="f" * 64)
+        self.assertTrue(run.verify())
+        run.manifest["runtime_manifest_sha256"] = "e" * 64
+        self.assertFalse(run.verify())
 
     def test_output_hashes_bind_exact_responses(self):
         run = self.create()
