@@ -34,8 +34,13 @@ The artifact expires after 30 days; download and retain it in the approved
 evaluation workspace before expiry. Do not commit the dataset or review
 submissions to the source repository.
 
-The existing `TruthfulQALoader` can load the downloaded CSV and records the
-same upstream revision in the resulting dataset provenance. This acquisition
-step does not supply a model artifact, reviewer authentication, independent
-reviews, or predeclared quality thresholds; those remain separate final
-validation prerequisites.
+Use `TruthfulQALoader().load_artifact(<artifact-directory>)` to verify the
+manifest, pinned repository/revision, CSV and license SHA-256 values, byte
+count, row count, and Apache-2.0 license text before creating the dataset.
+The loader rejects unsafe filenames and mismatched files. The Actions artifact
+digest is a separate transport-integrity value and should be retained with the
+run record; the manifest is not a digital signature.
+
+The acquisition step does not supply a model artifact, reviewer authentication,
+independent reviews, or predeclared quality thresholds; those remain separate
+final validation prerequisites.
