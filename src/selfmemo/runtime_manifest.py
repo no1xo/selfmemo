@@ -10,6 +10,7 @@ from pathlib import Path
 import platform
 import re
 from typing import Mapping
+from urllib.parse import urlsplit
 
 
 def _canonical(value: object) -> str:
@@ -57,10 +58,11 @@ def capture_host_metadata() -> dict[str, object]:
 
 
 def _reject_secret_fields(value: object, path: str = "server_options") -> None:
-    forbidden = {"password", "token", "secret", "api_key", "authorization", "access_token", "refresh_token"}
+    forbidden_fragments = ("password", "token", "secret", "credential", "authorization", "api_key", "apikey", "private_key", "access_key")
     if isinstance(value, Mapping):
         for key, child in value.items():
-            if isinstance(key, str) and key.lower().replace("-", "_") in forbidden:
+            normalized = re.sub(r"[^a-z0-9]+", "_", key.lower()) if isinstance(key, str) else ""
+            if any(fragment in normalized for fragment in forbidden_fragments):
                 raise ValueError(f"{path} contains a secret-bearing field")
             _reject_secret_fields(child, f"{path}.{key}")
     elif isinstance(value, str):
@@ -106,6 +108,9 @@ class ModelRuntimeManifest:
             raise ValueError("runtime_binary_path must identify a non-empty runtime file")
 
         model_uri = _text(model_source_uri, "model_source_uri")
+        parsed_uri = urlsplit(model_uri)
+        if parsed_uri.scheme not in {"https", "http"} or not parsed_uri.hostname or parsed_uri.username or parsed_uri.password:
+            raise ValueError("model_source_uri must be an HTTP(S) URL without embedded credentials")
         model_revision = _text(model_source_revision, "model_source_revision")
         if re.fullmatch(r"[0-9a-fA-F]{7,64}", model_revision) is None:
             raise ValueError("model_source_revision must be a 7-64 character hexadecimal revision")
