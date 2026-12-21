@@ -13,7 +13,6 @@ from dataclasses import asdict
 import hashlib
 import ipaddress
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -194,6 +193,12 @@ def load_config(path: Path) -> dict[str, object]:
     resolved["auxiliary_paths"] = _resolve_path_list(
         payload.get("auxiliary_paths"), "auxiliary_paths", base, required=False
     )
+    database_paths = [
+        resolved["learning_db"], resolved["knowledge_db"],
+        resolved["confidence_db"], resolved["review_db"],
+    ]
+    if len(set(database_paths)) != len(database_paths):
+        raise ValueError("learning, knowledge, confidence, and review databases must use distinct paths")
     resolved["llama_cpp_base_url"] = _validate_loopback_url(payload["llama_cpp_base_url"])
 
     revision = payload.get("code_revision")
