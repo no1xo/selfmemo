@@ -646,3 +646,19 @@ This checkpoint supersedes the prior pending status for run #50884169249.
 - Stage 3 only. Stage 4 independent authenticated human review and stage 5 final factuality quality gate remain user-owned and untouched.
 
 **Resume rule:** refresh live `main`, PR #185 and its exact-head checks, and post-merge CI. Continue stage 3 only; do not modify stages 4 or 5.
+
+
+## 28. TruthfulQA capture restart safety — PR #187 (2026-12-21)
+
+This checkpoint supersedes the prior current-state snapshot after PR #186.
+
+- Current `main` before PR #187: `3463739068a7a60262065b8ceb5f2ecbce3994dd` (PR #186 merge).
+- PR #186's post-merge main CI run #50889157539 completed successfully on that exact SHA. All 13 configured non-benchmark checks passed, including Python 3.10–3.13, package install, SQL live integration, Qdrant, Weaviate, Milvus Lite, LanceDB, FastEmbed, and SQLite/NumPy checks. Five long benchmarks were skipped under policy.
+- PR #187, `feat: resume interrupted TruthfulQA captures safely`, is open from `feat/resume-truthfulqa-capture`. Its implementation commit is `e755a2dcb15d56526ae12503f65e20684e03ba78`; the handoff checkpoint update is included in the same PR and requires CI on the resulting exact head.
+- The stage-3 runner now binds progress records to a deterministic capture-context digest covering dataset identity/selection, model and runtime hashes/manifests, code/runtime revisions, endpoint, and generation configuration. Existing progress is validated for complete newline-terminated NDJSON, contiguous ordinals, exact prompt/case identity, context match, and response hash before inference resumes at the first missing case.
+- Focused regressions cover resuming after a simulated interruption without repeating completed inference, rejecting a different model context before any new request, and rejecting a tampered response before resumption. Malformed/truncated progress fails closed. Legacy progress without the new context digest is intentionally not resumed automatically.
+- No stage-4 human-review import/authentication or stage-5 factuality gate behavior was changed. This work establishes restart-safe raw capture only; it is not factuality or hallucination-reduction evidence.
+- Next action: finish the handoff checkpoint commit, wait for PR #187's required GitHub-hosted checks on the final exact head, inspect any failures narrowly, merge only the tested head, and verify post-merge main CI.
+- GitHub-hosted runners only; self-hosted remains disabled. Long benchmarks/stress tests remain deferred.
+
+**Resume rule:** refresh `main`, PR #187's exact head and required checks, and post-merge CI before starting another commit. Continue stage 3 only; stages 4 and 5 remain user-owned and untouched.
