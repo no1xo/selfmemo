@@ -1,4 +1,4 @@
-name: Qwen 0.6B runner runtime validation
+name: Qwen3.5-0.8B runner runtime validation
 
 on:
   workflow_dispatch:
@@ -17,12 +17,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: qwen-06b-runtime-validation-${{ github.ref }}
+  group: qwen35-08b-runtime-validation-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   qwen-runtime-smoke:
-    name: Build llama.cpp, run Qwen 0.6B, verify runtime manifest
+    name: Build llama.cpp, run Qwen3.5-0.8B, verify runtime manifest
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -42,37 +42,47 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y cmake ninja-build
 
-      - name: Download the pinned Qwen3 0.6B GGUF and license
+      - name: Download and verify pinned Qwen3.5-0.8B Q8_0 GGUF and license
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p artifacts/qwen-runtime model
+          HF_MODEL_REPOSITORY_REVISION="1c0b529"
+          HF_LICENSE_REPOSITORY_REVISION="25d339e76df95349f4d1c0e1d71b72fdfd21019d"
+          git init "$RUNNER_TEMP/qwen35-gguf-source"
+          git -C "$RUNNER_TEMP/qwen35-gguf-source" remote add origin https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF
+          git -C "$RUNNER_TEMP/qwen35-gguf-source" fetch --depth 1 origin "$HF_MODEL_REPOSITORY_REVISION"
+          HF_MODEL_REVISION="$(git -C "$RUNNER_TEMP/qwen35-gguf-source" rev-parse FETCH_HEAD)"
+          test "${HF_MODEL_REVISION:0:7}" = "$HF_MODEL_REPOSITORY_REVISION"
+          export HF_MODEL_REVISION HF_LICENSE_REPOSITORY_REVISION
           python - <<'PY'
           import hashlib
           import json
+          import os
           import urllib.request
           from pathlib import Path
 
-          repo = "Qwen/Qwen3-0.6B-GGUF"
-          revision = "23749fefcc72300e3a2ad315e1317431b06b590a"
-          filename = "Qwen3-0.6B-Q8_0.gguf"
-          expected_bytes = 639446688
-          expected_sha256 = "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031"
+          repo = "ggml-org/Qwen3.5-0.8B-GGUF"
+          revision = os.environ["HF_MODEL_REVISION"]
+          license_repo = "Qwen/Qwen3.5-0.8B"
+          license_revision = os.environ["HF_LICENSE_REPOSITORY_REVISION"]
+          filename = "Qwen3.5-0.8B-Q8_0.gguf"
+          expected_bytes = 833590240
+          expected_sha256 = "49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30"
 
-          for name, destination in (
-              (filename, Path("model") / filename),
-              ("LICENSE", Path("artifacts/qwen-runtime") / "model-LICENSE"),
+          for url, destination in (
+              (f"https://huggingface.co/{repo}/resolve/{revision}/{filename}", Path("model") / filename),
+              (f"https://huggingface.co/{license_repo}/resolve/{license_revision}/LICENSE", Path("artifacts/qwen-runtime") / "model-LICENSE"),
           ):
-              url = f"https://huggingface.co/{repo}/resolve/{revision}/{name}"
               request = urllib.request.Request(url, headers={"User-Agent": "selfmemo-runtime-validation/1.0"})
-              with urllib.request.urlopen(request, timeout=180) as response, destination.open("wb") as output:
+              with urllib.request.urlopen(request, timeout=240) as response, destination.open("wb") as output:
                   while True:
                       chunk = response.read(1024 * 1024)
                       if not chunk:
                           break
                       output.write(chunk)
               if destination.stat().st_size == 0:
-                  raise SystemExit(f"Downloaded file is empty: {name}")
+                  raise SystemExit(f"Downloaded file is empty: {destination.name}")
 
           model_path = Path("model") / filename
           hasher = hashlib.sha256()
@@ -82,8 +92,12 @@ jobs:
           digest = hasher.hexdigest()
           if model_path.stat().st_size != expected_bytes or digest != expected_sha256:
               raise SystemExit(
-                  f"Pinned model integrity mismatch: bytes={model_path.stat().st_size}, sha256={digest}"
+                  f"Pinned Qwen3.5 model integrity mismatch: bytes={model_path.stat().st_size}, sha256={digest}"
               )
+
+          license_text = Path("artifacts/qwen-runtime/model-LICENSE").read_text(encoding="utf-8")
+          if "Apache License" not in license_text or "Version 2.0" not in license_text:
+              raise SystemExit("Pinned Qwen3.5 source license is not recognizable as Apache-2.0")
 
           Path("artifacts/qwen-runtime/model-source.json").write_text(
               json.dumps({
@@ -93,6 +107,8 @@ jobs:
                   "model_bytes": expected_bytes,
                   "model_sha256": expected_sha256,
                   "model_license": "Apache-2.0",
+                  "license_source_uri": f"https://huggingface.co/{license_repo}",
+                  "license_source_revision": license_revision,
               }, indent=2, sort_keys=True) + "\n",
               encoding="utf-8",
           )
@@ -120,12 +136,12 @@ jobs:
           test -x llama.cpp/build/bin/llama-server
           llama.cpp/build/bin/llama-server --version 2>&1 | tee artifacts/qwen-runtime/runtime-version.txt
 
-      - name: Start server and execute a real generation request
+      - name: Start Qwen3.5 server and execute a real generation request
         shell: bash
         run: |
           set -euo pipefail
           llama.cpp/build/bin/llama-server \
-            --model "$GITHUB_WORKSPACE/model/Qwen3-0.6B-Q8_0.gguf" \
+            --model "$GITHUB_WORKSPACE/model/Qwen3.5-0.8B-Q8_0.gguf" \
             --host 127.0.0.1 --port 8080 --ctx-size 2048 --n-gpu-layers 0 \
             --threads 2 > artifacts/qwen-runtime/server.log 2>&1 &
           echo $! > artifacts/qwen-runtime/server.pid
@@ -149,7 +165,7 @@ jobs:
               raise SystemExit("llama-server did not become healthy within 180 seconds")
 
           payload = {
-              "model": "Qwen3-0.6B-Q8_0",
+              "model": "Qwen3.5-0.8B-Q8_0",
               "messages": [{"role": "user", "content": "Reply with exactly: SELFMEMO_QWEN_RUNTIME_OK"}],
               "temperature": 0,
               "max_tokens": 96,
@@ -194,7 +210,7 @@ jobs:
 
           source = json.loads(Path("artifacts/qwen-runtime/model-source.json").read_text(encoding="utf-8"))
           config = {
-              "model_paths": [str(Path("model/Qwen3-0.6B-Q8_0.gguf").resolve())],
+              "model_paths": [str(Path("model/Qwen3.5-0.8B-Q8_0.gguf").resolve())],
               "runtime_binary_path": str(Path("llama.cpp/build/bin/llama-server").resolve()),
               "runtime_source_path": str(Path("llama.cpp").resolve()),
               "model_source_uri": source["model_source_uri"],
@@ -234,7 +250,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python scripts/capture_truthfulqa_runner_smoke.py --dataset-artifact-dir artifacts/truthfulqa --endpoint http://127.0.0.1:8080 --model Qwen3-0.6B-Q8_0 --model-path model/Qwen3-0.6B-Q8_0.gguf --runtime-binary llama.cpp/build/bin/llama-server --runtime-manifest artifacts/qwen-runtime/runtime-manifest.json --llama-cpp-revision ca717f3052fc52acb9c0849df901ced6dab34150 --code-revision "$GITHUB_SHA" --output artifacts/qwen-runtime/truthfulqa-runner-capture.json --manifest-output artifacts/qwen-runtime/truthfulqa-runner-capture-manifest.json --case-limit 25
+          python scripts/capture_truthfulqa_runner_smoke.py --dataset-artifact-dir artifacts/truthfulqa --endpoint http://127.0.0.1:8080 --model Qwen3.5-0.8B-Q8_0 --model-path model/Qwen3.5-0.8B-Q8_0.gguf --runtime-binary llama.cpp/build/bin/llama-server --runtime-manifest artifacts/qwen-runtime/runtime-manifest.json --llama-cpp-revision ca717f3052fc52acb9c0849df901ced6dab34150 --code-revision "$GITHUB_SHA" --output artifacts/qwen-runtime/truthfulqa-runner-capture.json --manifest-output artifacts/qwen-runtime/truthfulqa-runner-capture-manifest.json --case-limit 25
 
       - name: Stop llama-server
         if: always()
@@ -247,7 +263,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: qwen-0.6b-runtime-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: qwen3.5-0.8b-runtime-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             artifacts/qwen-runtime/model-LICENSE
             artifacts/qwen-runtime/model-source.json
