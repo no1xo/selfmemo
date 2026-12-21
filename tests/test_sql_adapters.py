@@ -379,6 +379,31 @@ class SQLAdapterTests(unittest.TestCase):
         self.assertTrue(self.store.complete_vector_sync(item_id, newer_revision))
         self.assertEqual(self.store.vector_sync_status(), {"pending": 0, "attempts": 0})
 
+    def test_replication_outbox_rejects_scalar_target_sequences_before_mutation(self):
+        document = Document("scalar-target-upsert", "must not be written")
+        for targets in ("replica-a", b"replica-a"):
+            with self.subTest(targets=targets):
+                with self.assertRaises(TypeError):
+                    self.store.upsert_document_with_replication_outbox(
+                        document, [], targets
+                    )
+                self.assertIsNone(self.store.get_document(document.id))
+                self.assertEqual(self.store.replication_journal_high_watermark(), 0)
+                self.assertEqual(self.store.pending_replication(), [])
+
+        existing = Document("scalar-target-delete", "must remain")
+        self.store.upsert_document(existing, [])
+        watermark = self.store.replication_journal_high_watermark()
+        for targets in ("replica-a", b"replica-a"):
+            with self.subTest(targets=targets):
+                with self.assertRaises(TypeError):
+                    self.store.delete_document_with_replication_outbox(
+                        existing.id, targets
+                    )
+                self.assertEqual(self.store.get_document(existing.id), existing)
+                self.assertEqual(self.store.replication_journal_high_watermark(), watermark)
+                self.assertEqual(self.store.pending_replication(), [])
+
     def test_replication_journal_is_immutable_ordered_and_covers_document_mutations(self):
         first = Document("journal-a", "first state", {"version": 1})
         first_chunks = [Chunk("journal-a-1", "journal-a", "first state", 0)]
