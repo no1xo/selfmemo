@@ -73,6 +73,7 @@ class LearningContextAssembler:
         scope: str = "global",
         max_rules: int = 5,
         max_claims: int = 10,
+        allow_guidance_only: bool = False,
     ) -> LearningContextPacket:
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task must be a non-empty string")
@@ -83,6 +84,8 @@ class LearningContextAssembler:
                 raise ValueError(f"{name} must be a non-negative integer")
         if not isinstance(scope, str) or not scope.strip():
             raise ValueError("scope must be a non-empty string")
+        if not isinstance(allow_guidance_only, bool):
+            raise TypeError("allow_guidance_only must be bool")
 
         rules = tuple(self.learning_engine.recall(task, limit=max_rules)) if max_rules else ()
         candidates: list[ContextCandidate] = []
@@ -169,11 +172,14 @@ class LearningContextAssembler:
                 excluded.append(ExcludedKnowledge(claim.id, "token_budget_exceeded"))
                 abstention_reasons.append("token_budget_exceeded")
 
+        # Guidance-only generation is an explicit caller opt-in for tasks that
+        # do not require factual assertions. The default remains fail-closed.
+        guidance_only_allowed = allow_guidance_only and bool(selected_rules)
         return LearningContextPacket(
             report=report,
             rules=selected_rules,
             claims=selected_claims,
             excluded_claims=tuple(excluded),
-            abstention_required=not bool(selected_claims),
+            abstention_required=not bool(selected_claims) and not guidance_only_allowed,
             abstention_reasons=tuple(dict.fromkeys(abstention_reasons)),
         )
