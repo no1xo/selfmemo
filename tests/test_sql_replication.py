@@ -642,5 +642,52 @@ class SQLReplicationTests(unittest.TestCase):
 
 
 
+    def test_reconcile_refreshes_outbox_after_lease_to_avoid_stale_replay(self):
+        self.engine.upsert(Document("lease-refresh", "old version"), [])
+        original_pending = self.primary.pending_replication
+        stale_snapshot_ready = threading.Event()
+        release_stale_worker = threading.Event()
+
+        def delayed_pending(*, limit=100, target_backend_id=None):
+            snapshot = original_pending(limit=limit, target_backend_id=target_backend_id)
+            if target_backend_id is None and not stale_snapshot_ready.is_set():
+                stale_snapshot_ready.set()
+                if not release_stale_worker.wait(3):
+                    raise TimeoutError("test did not release the stale worker")
+            return snapshot
+
+        self.primary.pending_replication = delayed_pending
+        stale_reports = []
+        stale_errors = []
+
+        def run_stale_worker():
+            try:
+                stale_reports.append(self.engine.reconcile_pending())
+            except Exception as exc:
+                stale_errors.append(exc)
+
+        stale_worker = threading.Thread(target=run_stale_worker)
+        stale_worker.start()
+        self.assertTrue(stale_snapshot_ready.wait(2))
+
+        # A second worker drains the old event, then a newer revision. The
+        # first worker still holds its pre-lease snapshot of only the old event.
+        fresh_engine = SQLReplicationEngine(self.registry, worker_id="fresh-worker")
+        fresh_old = fresh_engine.reconcile_pending()
+        self.assertEqual((fresh_old.replicated, fresh_old.failed), (1, 0))
+        fresh_engine.upsert(Document("lease-refresh", "new version"), [])
+        fresh_new = fresh_engine.reconcile_pending()
+        self.assertEqual((fresh_new.replicated, fresh_new.failed), (1, 0))
+        self.assertEqual(self.replica.get_document("lease-refresh").text, "new version")
+
+        release_stale_worker.set()
+        stale_worker.join(3)
+        self.assertFalse(stale_worker.is_alive())
+        self.assertFalse(stale_errors)
+        self.assertEqual(len(stale_reports), 1)
+        self.assertEqual(self.replica.get_document("lease-refresh").text, "new version")
+        self.assertEqual(self.primary.outbox, [])
+
+
 if __name__ == "__main__":
     unittest.main()
