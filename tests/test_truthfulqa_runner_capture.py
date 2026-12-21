@@ -86,7 +86,7 @@ class TruthfulQARunnerCaptureTests(unittest.TestCase):
             server_options={"host": "127.0.0.1"},
             created_at="2026-01-01T00:00:00Z",
         )
-        runtime_manifest.write_text(manifest.to_json() + "\\n", encoding="utf-8")
+        runtime_manifest.write_text(manifest.to_json(), encoding="utf-8")
         return dataset_dir, model_path, runtime_path, runtime_manifest
 
     def _capture(self, root: Path, opener, **overrides):
