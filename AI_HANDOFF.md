@@ -562,3 +562,17 @@ This section supersedes the prior current-state snapshot. Earlier sections remai
 
 **Resume rule:** refresh live `main`, active PR heads, and CI before continuing. Prioritize demonstrated v1-critical blockers; do not invent code work to replace the external local-runtime and human-review acceptance steps.
 
+
+
+## 23. Current checkpoint — Qwen3.5-0.8B runner migration (2026-12-21)
+
+This section supersedes earlier runner-model references for current validation; prior Qwen3-0.6B results remain historical only.
+
+- Current `main` HEAD at checkpoint: `3234df8e2fce51c451e39dd691a42300f25b567d`.
+- PR #178, “feat: validate Selfmemo runner with Qwen3.5-0.8B”, merged at `3234df8e2fce51c451e39dd691a42300f25b567d`. It replaces the runner model with pinned `ggml-org/Qwen3.5-0.8B-GGUF` Q8_0 (833,590,240 bytes; SHA-256 `49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30`) and pins the source revision and Apache-2.0 license provenance.
+- The earlier 0.6B capture built llama.cpp and completed a real inference request, but failed while loading the full TruthfulQA dataset because the source labels `Unknown` as both correct and incorrect. The loader now moves only intersecting answer labels to `known_unverifiable_claims`; it does not silently choose a truth label.
+- Post-merge Qwen3.5 workflow run #50877196727: TruthfulQA acquisition and integrity verification passed; Qwen3.5 model download, byte count, SHA-256, and source license checks passed. At this checkpoint, the pinned llama.cpp CPU build remained in progress. Real Qwen3.5 inference, schema-v2 manifest, and the 25-question capture are pending; do not claim success until the workflow completes.
+- Stage 3 only: pinned dataset verification, real runner inference, and label-free raw capture. Stages 4 (authenticated independent human review) and 5 (quality gate) are explicitly untouched and remain external acceptance work.
+- GitHub-hosted runners only; self-hosted runner remains disabled. No synthetic labels are ground truth and no hallucination-reduction claim is permitted without the independent evaluation gate.
+
+**Resume rule:** refresh live `main`, workflow #50877196727, open PRs, and required CI before continuing.
