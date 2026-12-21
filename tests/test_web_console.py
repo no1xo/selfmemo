@@ -202,5 +202,215 @@ class WebConsoleTests(unittest.TestCase):
                 state.close()
 
 
+
+
+    def test_backend_registry_and_sql_replication_are_operational(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                registrations = state.dispatch("backend.list", {})
+                self.assertEqual(
+                    {item.role for item in registrations if item.kind == "sql"},
+                    {"primary", "replica"},
+                )
+                self.assertEqual(
+                    state.dispatch("backend.resolve", {
+                        "kind": "sql", "backend_id": "sqlite-primary",
+                    }).backend_id,
+                    "sqlite-primary",
+                )
+                result = state.dispatch("replication.upsert", {
+                    "id": "replication-test-doc",
+                    "text": "A durable primary outbox replicates documents to a fenced SQLite replica.",
+                })
+                self.assertEqual(result["document_id"], "replication-test-doc")
+                report = state.dispatch("replication.reconcile", {"limit": 20})
+                self.assertEqual(report.replicated, 1)
+                self.assertEqual(report.failed, 0)
+                audit = state.dispatch("replication.audit", {})
+                self.assertTrue(audit.consistent)
+            finally:
+                state.close()
+
+    def test_raw_vector_store_operations_preserve_embedding_space(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                args = {
+                    "space": {
+                        "provider": "manual", "model": "test-3d",
+                        "version": "1", "dimensions": 3,
+                    },
+                    "records": [{
+                        "document_id": "vector-doc", "chunk_id": "vector-chunk",
+                        "values": [0.1, 0.2, 0.3], "text": "vector fixture",
+                    }],
+                }
+                state.dispatch("vector.upsert", args)
+                results = state.dispatch("vector.search", {
+                    "space": args["space"], "query_vector": [0.1, 0.2, 0.3],
+                    "limit": 1,
+                })
+                self.assertEqual(results[0].document_id, "vector-doc")
+                self.assertAlmostEqual(results[0].score, 1.0)
+                self.assertEqual(
+                    len(state.dispatch("vector.list", {"space": args["space"]})),
+                    1,
+                )
+            finally:
+                state.close()
+
+    def test_retrieval_evaluation_uses_actual_lexical_rag_results(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                state.dispatch("rag.add_document", {
+                    "id": "evaluation-doc",
+                    "text": "SQLite lexical retrieval uses FTS for exact local document search.",
+                })
+                report = state.dispatch("evaluation.retrieval", {
+                    "name": "console-eval", "mode": "lexical", "k": 1,
+                    "queries": [{
+                        "id": "q1", "query": "SQLite lexical retrieval",
+                        "relevant_ids": ["evaluation-doc"],
+                    }],
+                })
+                self.assertEqual(report.metrics.query_count, 1)
+                self.assertEqual(report.metrics.recall_at_k, 1.0)
+                self.assertEqual(report.metrics.precision_at_k, 1.0)
+            finally:
+                state.close()
+
+    def test_multimodal_fixture_pipeline_exposes_partial_failure_and_provenance(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                result = state.dispatch("media.pipeline_fixture", {
+                    "uri": "fixture://local/document.pdf",
+                    "media_type": "application/pdf",
+                    "document_processing": True,
+                    "ocr": True,
+                    "document_text": "document fixture",
+                    "ocr_text": "OCR fixture",
+                    "languages": ["en"],
+                    "page_numbers": [1],
+                    "fail_document": True,
+                })
+                self.assertEqual(result.status, "partial")
+                self.assertEqual(len(result.artifacts), 1)
+                self.assertEqual(result.artifacts[0].content, "OCR fixture")
+                self.assertEqual(
+                    result.artifacts[0].provenance.provider, "fixture-ocr"
+                )
+            finally:
+                state.close()
+
+    def test_runtime_manifest_create_and_verify_hash_local_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / "model.gguf"
+            runtime = root / "llama-server"
+            model.write_bytes(b"model fixture bytes")
+            runtime.write_bytes(b"runtime fixture bytes")
+            state = ConsoleState(root / "console")
+            try:
+                envelope = state.dispatch("runtime_manifest.create", {
+                    "model_path": str(model),
+                    "runtime_binary_path": str(runtime),
+                    "model_source_uri": "https://example.invalid/model",
+                    "model_source_revision": "a" * 40,
+                    "model_license": "Apache-2.0",
+                    "runtime_name": "llama.cpp",
+                    "runtime_version": "test",
+                    "runtime_revision": "b" * 40,
+                    "hardware": {"architecture": "test"},
+                    "server_options": {"threads": 2},
+                })
+                verification = state.dispatch("runtime_manifest.verify", {
+                    "manifest": envelope,
+                })
+                self.assertTrue(verification["valid"])
+                self.assertEqual(
+                    verification["manifest_sha256"],
+                    envelope["integrity"]["manifest_sha256"],
+                )
+            finally:
+                state.close()
+
+    def test_provider_registry_capability_discovery(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                matches = state.dispatch("provider.find", {
+                    "capability": "document.process",
+                    "modality": "document",
+                })
+                self.assertEqual([item.provider_id for item in matches], ["fixture-document"])
+            finally:
+                state.close()
+
+    def test_semantic_search_fails_closed_until_embedding_provider_is_configured(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                with self.assertRaisesRegex(RuntimeError, "requires an embedding provider"):
+                    state.dispatch("rag.search_semantic", {"query": "not configured"})
+            finally:
+                state.close()
+
+
+    def test_http_rejects_non_loopback_host_and_cross_host_origin(self) -> None:
+        import json
+        from http.client import HTTPConnection
+        from threading import Thread
+        from selfmemo.web_console import _Server
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            server = _Server(("127.0.0.1", 0), state)
+            server.timeout = 3
+            port = server.server_port
+
+            def request(headers: dict[str, str], *, method: str = "GET") -> int:
+                result: list[int] = []
+
+                def client() -> None:
+                    connection = HTTPConnection("127.0.0.1", port, timeout=3)
+                    body = json.dumps({"operation": "system.status", "args": {}})
+                    connection.request(
+                        method, "/api/action" if method == "POST" else "/api/status",
+                        body=body if method == "POST" else None,
+                        headers=headers,
+                    )
+                    response = connection.getresponse()
+                    result.append(response.status)
+                    response.read()
+                    connection.close()
+
+                worker = Thread(target=client)
+                worker.start()
+                server.handle_request()
+                worker.join(timeout=3)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(len(result), 1)
+                return result[0]
+
+            try:
+                self.assertEqual(
+                    request({"Host": f"attacker.example:{port}"}), 403
+                )
+                self.assertEqual(
+                    request({
+                        "Host": f"127.0.0.1:{port}",
+                        "Origin": f"http://localhost:{port}",
+                        "Content-Type": "application/json",
+                    }, method="POST"),
+                    403,
+                )
+            finally:
+                server.server_close()
+                state.close()
+
+
 if __name__ == "__main__":
     unittest.main()

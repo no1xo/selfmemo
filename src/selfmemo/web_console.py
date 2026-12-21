@@ -10,6 +10,7 @@ from dataclasses import asdict, is_dataclass
 import ipaddress
 import json
 from pathlib import Path
+import socket
 import traceback
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
@@ -24,13 +25,26 @@ from .knowledge import EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
 from .learning import LearningEngine, SQLiteLearningStore
 from .memory import MemoryEngine
 from .memory_store import SQLiteMemoryStore
-from .models import Document, MemoryRecord
+from .models import (
+    Document, EmbeddingSpace, MemoryRecord, VectorRecord,
+)
 from .rag import RAGEngine
 from .runtime import GenerationConfig, GenerationRequest
 from .context import TokenBudget
 from .learning_context import LearningContextAssembler
 from .generation_learning import LearningAugmentedGenerator
 from .sqlite_store import SQLiteStore
+from .vector_store import SQLiteVectorStore
+from .backends import BackendDescriptor, BackendRegistry
+from .providers import ProviderCapability, ProviderDescriptor, ProviderRegistry
+from .sql_replication import SQLReplicationEngine
+from .chunking import chunk_document
+from .evaluation import EvaluationDataset, EvaluationQuery, RetrievalEvaluator
+from .media import (
+    ExtractedArtifact, MediaReference, ProcessingResult, Provenance,
+)
+from .pipeline import MediaPipeline, MediaPipelineRequest
+from .runtime_manifest import ModelRuntimeManifest
 
 _MAX_BODY = 1_048_576
 
@@ -83,8 +97,11 @@ _FEATURES = [
         "label": "Lexical RAG",
         "status": "available",
         "operations": [
-            "rag.add_document", "rag.search", "rag.delete_document",
-            "rag.vector_sync_status",
+            "rag.add_document", "rag.search", "rag.search_semantic",
+            "rag.search_hybrid", "rag.search_semantic_batch",
+            "rag.search_hybrid_batch", "rag.configure_fastembed",
+            "rag.reconcile_pending", "rag.vector_sync_status",
+            "rag.audit_vector_consistency", "rag.delete_document",
         ],
     },
     {
@@ -96,31 +113,73 @@ _FEATURES = [
     },
     {
         "id": "semantic_retrieval",
-        "label": "Semantic and hybrid retrieval",
-        "status": "adapter_required",
-        "operations": [],
-        "note": "Requires an explicitly configured embedding provider and vector store; the console never fabricates embeddings.",
+        "label": "Embeddings and vector store",
+        "status": "optional_local_model",
+        "operations": [
+            "vector.upsert", "vector.search", "vector.list",
+            "vector.delete_document", "rag.configure_fastembed",
+        ],
+        "note": "Raw vector operations accept caller-supplied vectors. Real semantic RAG requires the optional FastEmbed extra and an already cached model; local_files_only is enforced and no download is initiated.",
     },
     {
         "id": "evaluation",
-        "label": "Evaluation and replay",
+        "label": "Retrieval evaluation",
+        "status": "available",
+        "operations": ["evaluation.retrieval", "evaluation.memory"],
+        "note": "These are retrieval metrics against caller-supplied relevance IDs. Factuality scoring, blind review, and replay remain in the existing CLI workflow.",
+    },
+    {
+        "id": "multimodal",
+        "label": "Multimodal pipeline contracts",
+        "status": "fixture_only",
+        "operations": ["media.pipeline_fixture"],
+        "note": "Uses explicit deterministic fixture providers to test pipeline orchestration and provenance. It does not read, decode, OCR, or transcribe actual media files.",
+    },
+    {
+        "id": "providers",
+        "label": "Provider discovery",
+        "status": "available",
+        "operations": ["provider.list", "provider.find"],
+        "note": "Registry metadata advertises capabilities; it does not guarantee a provider's runtime compatibility.",
+    },
+    {
+        "id": "backends",
+        "label": "Backend registry and SQL replication",
+        "status": "available",
+        "operations": [
+            "backend.list", "backend.resolve", "replication.upsert",
+            "replication.delete", "replication.reconcile",
+            "replication.status", "replication.audit",
+        ],
+        "note": "Exercises local SQLite primary/replica and vector backends. Remote SQL adapters still require explicit optional dependencies and caller-managed connection configuration.",
+    },
+    {
+        "id": "runtime",
+        "label": "Model/runtime manifests",
+        "status": "available",
+        "operations": ["runtime_manifest.create", "runtime_manifest.verify"],
+        "note": "Creates content-addressed manifests by hashing user-specified local files. It does not download models or attest to source claims.",
+    },
+    {
+        "id": "factuality",
+        "label": "Factuality runner and replay",
         "status": "cli_workflow",
         "operations": [],
-        "note": "Use the existing factuality runner CLI and its documented capture/review/replay workflow. The console does not synthesize truth labels.",
+        "note": "Use the existing local factuality runner for paired generation, frozen capture, blind review queue export, review import, and exact-response replay. The console does not create ground-truth labels.",
     },
     {
         "id": "review",
         "label": "Independent review",
         "status": "owner_controlled",
         "operations": [],
-        "note": "Human reviewer authentication and independent factuality acceptance remain external, owner-controlled gates.",
+        "note": "Reviewer identity/role configuration and independent factuality acceptance remain external, owner-controlled gates.",
     },
     {
-        "id": "backends",
-        "label": "SQL and vector adapters",
-        "status": "adapter_required",
+        "id": "training",
+        "label": "Training adapters",
+        "status": "optional_cli",
         "operations": [],
-        "note": "Backend constructors require explicit caller configuration and optional dependencies; no credentials or remote endpoints are inferred.",
+        "note": "PEFT/QLoRA extras and reviewed-dataset training remain explicit CLI/operator workflows; this console does not start expensive training jobs or infer trusted labels.",
     },
 ]
 
@@ -138,11 +197,56 @@ def _jsonable(value: Any) -> Any:
 
 def _required(args: dict[str, Any], key: str, *, kind: type = str) -> Any:
     value = args.get(key)
-    if not isinstance(value, kind):
+    if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
         raise TypeError(f"{key} must be {kind.__name__}")
     if kind is str and not value.strip():
         raise ValueError(f"{key} must not be empty")
     return value
+
+
+
+class _FixtureDocumentProcessor:
+    """Deterministic test adapter; never opens or decodes the referenced media."""
+
+    def process(self, request: Any) -> ProcessingResult:
+        if request.options.get("fail"):
+            raise RuntimeError("fixture document processor failure requested")
+        artifact = ExtractedArtifact(
+            id=str(uuid4()), media_id=request.media.id, modality="document",
+            artifact_type="text", content=request.options.get("content", ""),
+            provenance=Provenance(
+                provider="fixture-document", operation="document.process",
+                source_media_id=request.media.id, provider_version="1",
+            ),
+        )
+        return ProcessingResult(status="succeeded", artifacts=(artifact,))
+
+
+class _FixtureOCRProvider:
+    """Deterministic OCR test adapter; never opens or decodes the referenced media."""
+
+    def extract(self, request: Any) -> ProcessingResult:
+        if request.options.get("fail"):
+            raise RuntimeError("fixture OCR provider failure requested")
+        artifact = ExtractedArtifact(
+            id=str(uuid4()), media_id=request.media.id, modality="text",
+            artifact_type="ocr", content=request.options.get("content", ""),
+            provenance=Provenance(
+                provider="fixture-ocr", operation="ocr.extract",
+                source_media_id=request.media.id, provider_version="1",
+                parameters={"languages": list(request.languages), "pages": list(request.page_numbers)},
+            ),
+        )
+        return ProcessingResult(status="succeeded", artifacts=(artifact,))
+
+
+def _embedding_space(args: dict[str, Any]) -> EmbeddingSpace:
+    return EmbeddingSpace(
+        provider=_required(args, "provider"),
+        model=_required(args, "model"),
+        version=_required(args, "version"),
+        dimensions=_required(args, "dimensions", kind=int),
+    )
 
 
 class ConsoleState:
@@ -160,6 +264,42 @@ class ConsoleState:
         self.calibrator = ConfidenceCalibrator(self.confidence_store)
         self.abstention = AbstentionPolicy(self.calibrator)
         self.document_store = SQLiteStore(self.data_dir / "documents.sqlite3")
+        self.replica_store = SQLiteStore(self.data_dir / "replica.sqlite3")
+        self.vector_store = SQLiteVectorStore(self.data_dir / "vectors.sqlite3")
+        self.backends = BackendRegistry()
+        self.backends.register(
+            BackendDescriptor("sqlite-primary", "sql", "sqlite", "local", role="primary"),
+            self.document_store,
+        )
+        self.backends.register(
+            BackendDescriptor("sqlite-replica", "sql", "sqlite", "local", role="replica"),
+            self.replica_store,
+        )
+        self.backends.register(
+            BackendDescriptor("sqlite-vectors", "vector", "sqlite", "local", role="independent"),
+            self.vector_store,
+        )
+        self.replication = SQLReplicationEngine(
+            self.backends, primary_backend_id="sqlite-primary"
+        )
+        self.providers = ProviderRegistry()
+        self.document_fixture = _FixtureDocumentProcessor()
+        self.ocr_fixture = _FixtureOCRProvider()
+        self.providers.register(
+            ProviderDescriptor(
+                "fixture-document", "Deterministic document fixture", "1",
+                (ProviderCapability("document.process", modalities=("document",)),),
+            ),
+            self.document_fixture,
+        )
+        self.providers.register(
+            ProviderDescriptor(
+                "fixture-ocr", "Deterministic OCR fixture", "1",
+                (ProviderCapability("ocr.extract", modalities=("text",)),),
+            ),
+            self.ocr_fixture,
+        )
+        self.embedding_provider = None
         self.rag = RAGEngine(self.document_store)
 
     def status(self) -> dict[str, Any]:
@@ -172,9 +312,18 @@ class ConsoleState:
                 "knowledge": "SQLite",
                 "confidence": "SQLite",
                 "documents": "SQLite",
+                "replica": "SQLite",
+                "vectors": "SQLite",
             },
+            "backends": [item.descriptor for item in self.backends.list()],
+            "providers": [item.descriptor for item in self.providers.list()],
             "generation": "not_configured",
-            "semantic_retrieval": "not_configured",
+            "semantic_retrieval": (
+                "configured" if self.embedding_provider is not None else "not_configured"
+            ),
+            "embedding_space": (
+                self.embedding_provider.space if self.embedding_provider is not None else None
+            ),
         }
 
     def dispatch(self, operation: str, args: dict[str, Any]) -> Any:
@@ -185,6 +334,232 @@ class ConsoleState:
 
         if op == "system.status":
             return self.status()
+
+
+        if op == "backend.list":
+            return [item.descriptor for item in self.backends.list(
+                kind=a.get("kind"), role=a.get("role"), location=a.get("location")
+            )]
+        if op == "backend.resolve":
+            return self.backends.resolve(
+                _required(a, "kind"), a.get("backend_id")
+            ).descriptor
+        if op == "provider.list":
+            return [item.descriptor for item in self.providers.list()]
+        if op == "provider.find":
+            return [
+                item.descriptor for item in self.providers.find(
+                    _required(a, "capability"), modality=a.get("modality"),
+                    media_type=a.get("media_type"), model_id=a.get("model_id"),
+                )
+            ]
+
+        if op == "vector.upsert":
+            space = _embedding_space(a.get("space", {}))
+            items = a.get("records")
+            if not isinstance(items, list) or not items:
+                raise ValueError("records must be a non-empty array")
+            records = [
+                VectorRecord(
+                    document_id=_required(item, "document_id"),
+                    chunk_id=_required(item, "chunk_id"), space=space,
+                    values=tuple(item.get("values", ())),
+                    metadata=item.get("metadata") or {}, text=item.get("text", ""),
+                )
+                for item in items
+            ]
+            self.vector_store.upsert_vectors(records)
+            return {"upserted": len(records), "space": space}
+        if op == "vector.search":
+            return self.vector_store.search_vectors(
+                a.get("query_vector", ()), space=_embedding_space(a.get("space", {})),
+                limit=a.get("limit", 5),
+            )
+        if op == "vector.list":
+            return self.vector_store.list_vectors(space=_embedding_space(a.get("space", {})))
+        if op == "vector.delete_document":
+            return {"deleted_vectors": self.vector_store.delete_document(
+                _required(a, "document_id"),
+                space=_embedding_space(a["space"]) if a.get("space") else None,
+            )}
+
+        if op == "rag.configure_fastembed":
+            from .adapter import ProviderExecutionPolicy
+            from .embedding import EmbeddingProviderAdapter
+            from .fastembed import FastEmbedBackend
+            model_name = a.get(
+                "model_name", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+            )
+            backend = FastEmbedBackend(
+                model_name=model_name,
+                cache_dir=Path(a["cache_dir"]).expanduser() if a.get("cache_dir") else None,
+                local_files_only=True,
+            )
+            descriptor = ProviderDescriptor(
+                "fastembed", "FastEmbed local embedding", "1",
+                (ProviderCapability("embedding.generate", modalities=("text",)),),
+                metadata={"model_name": model_name, "local_files_only": True},
+            )
+            space = EmbeddingSpace(
+                provider="fastembed", model=model_name, version="1",
+                dimensions=backend.embedding_size,
+            )
+            provider = EmbeddingProviderAdapter(
+                descriptor, space, backend,
+                execution_policy=ProviderExecutionPolicy(timeout_seconds=None),
+            )
+            rag = RAGEngine(
+                self.document_store, embedding_provider=provider,
+                vector_store=self.vector_store,
+            )
+            self.providers.register(descriptor, provider, replace=True)
+            self.embedding_provider = provider
+            self.rag = rag
+            return {"configured": True, "space": space, "local_files_only": True}
+        if op == "rag.search_semantic":
+            return self.rag.search_semantic(
+                _required(a, "query"), limit=a.get("limit", 5)
+            )
+        if op == "rag.search_hybrid":
+            return self.rag.search_hybrid(
+                _required(a, "query"), limit=a.get("limit", 5),
+                candidate_limit=a.get("candidate_limit"),
+                lexical_weight=a.get("lexical_weight", 1.0),
+                semantic_weight=a.get("semantic_weight", 1.0),
+                rrf_k=a.get("rrf_k", 60), parallel=False,
+            )
+        if op == "rag.search_semantic_batch":
+            return self.rag.search_semantic_batch(
+                a.get("queries", ()), limit=a.get("limit", 5)
+            )
+        if op == "rag.search_hybrid_batch":
+            return self.rag.search_hybrid_batch(
+                a.get("queries", ()), limit=a.get("limit", 5),
+                candidate_limit=a.get("candidate_limit"),
+                lexical_weight=a.get("lexical_weight", 1.0),
+                semantic_weight=a.get("semantic_weight", 1.0),
+                rrf_k=a.get("rrf_k", 60), parallel=False,
+            )
+        if op == "rag.reconcile_pending":
+            return self.rag.reconcile_pending(
+                limit=a.get("limit", 100), batch_size=a.get("batch_size", 1)
+            )
+        if op == "rag.audit_vector_consistency":
+            return self.rag.audit_vector_consistency(
+                repair=a.get("repair", False), limit=a.get("limit", 1000)
+            )
+
+        if op == "evaluation.retrieval":
+            queries = tuple(
+                EvaluationQuery(
+                    id=_required(item, "id"), query=_required(item, "query"),
+                    relevant_ids=tuple(item.get("relevant_ids", ())),
+                )
+                for item in a.get("queries", ())
+            )
+            dataset = EvaluationDataset(queries, name=a.get("name", "console-retrieval"))
+            mode = a.get("mode", "lexical")
+            if mode == "lexical":
+                retriever = lambda query, limit: self.rag.search(query, limit=limit)
+            elif mode == "semantic":
+                retriever = lambda query, limit: self.rag.search_semantic(query, limit=limit)
+            elif mode == "hybrid":
+                retriever = lambda query, limit: self.rag.search_hybrid(
+                    query, limit=limit, parallel=False
+                )
+            else:
+                raise ValueError("mode must be lexical, semantic, or hybrid")
+            return RetrievalEvaluator().evaluate(
+                dataset, retriever, k=a.get("k", 5),
+                provider_name=f"sqlite-{mode}",
+            )
+        if op == "evaluation.memory":
+            queries = tuple(
+                EvaluationQuery(
+                    id=_required(item, "id"), query=_required(item, "query"),
+                    relevant_ids=tuple(item.get("relevant_ids", ())),
+                )
+                for item in a.get("queries", ())
+            )
+            dataset = EvaluationDataset(queries, name=a.get("name", "console-memory"))
+            return RetrievalEvaluator().evaluate(
+                dataset,
+                lambda query, limit: self.memory.recall(query, limit=limit),
+                k=a.get("k", 5), provider_name="sqlite-memory",
+            )
+
+        if op == "media.pipeline_fixture":
+            media = MediaReference(
+                id=a.get("media_id") or str(uuid4()),
+                uri=_required(a, "uri"), media_type=_required(a, "media_type"),
+                metadata={"test_fixture": True},
+            )
+            document_enabled = a.get("document_processing", False)
+            ocr_enabled = a.get("ocr", False)
+            pipeline = MediaPipeline(
+                document_processor=self.document_fixture if document_enabled else None,
+                ocr_provider=self.ocr_fixture if ocr_enabled else None,
+            )
+            return pipeline.process(MediaPipelineRequest(
+                media=media, document_processing=document_enabled, ocr=ocr_enabled,
+                languages=tuple(a.get("languages", ())),
+                page_numbers=tuple(a.get("page_numbers", ())),
+                document_options={
+                    "content": a.get("document_text", ""),
+                    "fail": a.get("fail_document", False),
+                },
+                ocr_options={
+                    "content": a.get("ocr_text", ""),
+                    "fail": a.get("fail_ocr", False),
+                },
+            ))
+
+        if op == "replication.upsert":
+            document = Document(
+                id=a.get("id") or str(uuid4()), text=_required(a, "text"),
+                metadata=a.get("metadata") or {},
+            )
+            chunks = chunk_document(
+                document, chunk_size=a.get("chunk_size", 800),
+                overlap=a.get("overlap", 120),
+            )
+            result = self.replication.upsert(document, chunks)
+            return {"document_id": document.id, "chunk_count": len(chunks), "outbox": result}
+        if op == "replication.delete":
+            return {"outbox": self.replication.delete(_required(a, "document_id"))}
+        if op == "replication.reconcile":
+            return self.replication.reconcile_pending(
+                limit=a.get("limit", 100), batch_size=a.get("batch_size", 1),
+                parallel_targets=False,
+            )
+        if op == "replication.status":
+            return self.replication.status()
+        if op == "replication.audit":
+            return self.replication.audit_replica_consistency(
+                repair=a.get("repair", False)
+            )
+
+        if op == "runtime_manifest.create":
+            manifest = ModelRuntimeManifest.create_from_files(
+                model_path=a.get("model_path"),
+                runtime_binary_path=_required(a, "runtime_binary_path"),
+                auxiliary_paths=a.get("auxiliary_paths", ()),
+                model_source_uri=_required(a, "model_source_uri"),
+                model_source_revision=_required(a, "model_source_revision"),
+                model_license=_required(a, "model_license"),
+                runtime_name=_required(a, "runtime_name"),
+                runtime_version=_required(a, "runtime_version"),
+                runtime_revision=_required(a, "runtime_revision"),
+                hardware=a.get("hardware"),
+                server_options=a.get("server_options"),
+            )
+            return manifest.to_dict()
+        if op == "runtime_manifest.verify":
+            manifest = ModelRuntimeManifest.from_dict(a.get("manifest"))
+            return {
+                "valid": manifest.verify(),
+                "manifest_sha256": manifest.manifest_sha256,
+            }
 
         if op == "learning.observe":
             return self.learning.observe(
@@ -384,9 +759,14 @@ class ConsoleState:
         raise KeyError(f"unsupported console operation: {op}")
 
     def close(self) -> None:
+        for registration in self.providers.list():
+            closer = getattr(registration.provider, "close", None)
+            if callable(closer):
+                closer()
         for store in (
             self.learning_store, self.memory_store, self.knowledge,
-            self.confidence_store, self.document_store,
+            self.confidence_store, self.document_store, self.replica_store,
+            self.vector_store,
         ):
             store.close()
 
@@ -447,6 +827,29 @@ const examples={
 "confidence.decide":{confidence:0.9,evidence_verified:false,contradiction_free:false,scope:"provider/model/task"},
 "rag.add_document":{text:"Selfmemo provides provider-neutral learning and evidence-aware retrieval.",chunk_size:800,overlap:120},
 "rag.search":{query:"provider-neutral learning",limit:5},
+"rag.search_semantic":{query:"provider-neutral learning",limit:5},
+"rag.search_hybrid":{query:"provider-neutral learning",limit:5},
+"rag.search_semantic_batch":{queries:["provider-neutral learning","durable memory"],limit:5},
+"rag.search_hybrid_batch":{queries:["provider-neutral learning","durable memory"],limit:5},
+"rag.configure_fastembed":{model_name:"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",cache_dir:"~/.cache/fastembed"},
+"vector.upsert":{space:{provider:"manual",model:"test-3d",version:"1",dimensions:3},records:[{document_id:"doc-1",chunk_id:"chunk-1",values:[0.1,0.2,0.3],text:"fixture vector"}]},
+"vector.search":{space:{provider:"manual",model:"test-3d",version:"1",dimensions:3},query_vector:[0.1,0.2,0.3],limit:5},
+"vector.list":{space:{provider:"manual",model:"test-3d",version:"1",dimensions:3}},
+"vector.delete_document":{document_id:"doc-1",space:{provider:"manual",model:"test-3d",version:"1",dimensions:3}},
+"backend.list":{},
+"backend.resolve":{kind:"sql",backend_id:"sqlite-primary"},
+"provider.list":{},
+"provider.find":{capability:"document.process",modality:"document"},
+"evaluation.retrieval":{name:"lexical-smoke",mode:"lexical",k:3,queries:[{id:"q1",query:"SQLite lexical retrieval",relevant_ids:["doc-1"]}]},
+"evaluation.memory":{name:"memory-smoke",k:3,queries:[{id:"q1",query:"SQLite persistence",relevant_ids:["memory-1"]}]},
+"media.pipeline_fixture":{uri:"fixture://local/sample.pdf",media_type:"application/pdf",document_processing:true,ocr:true,document_text:"Fixture document text",ocr_text:"Fixture OCR text",languages:["en"],page_numbers:[1]},
+"replication.upsert":{id:"replicated-doc-1",text:"Replicated SQLite document content",chunk_size:800,overlap:120},
+"replication.delete":{document_id:"replicated-doc-1"},
+"replication.reconcile":{limit:100,batch_size:1},
+"replication.status":{},
+"replication.audit":{repair:false},
+"runtime_manifest.create":{model_path:"/path/to/model.gguf",runtime_binary_path:"/path/to/llama-server",model_source_uri:"https://example.invalid/model",model_source_revision:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",model_license:"Apache-2.0",runtime_name:"llama.cpp",runtime_version:"1.0",runtime_revision:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+"runtime_manifest.verify":{manifest:{}},
 "generation.llama_cpp":{base_url:"http://127.0.0.1:8080",model:"local-model",prompt:"Explain the difference between evidence integrity and truth.",temperature:0.2,max_tokens:256},
 "generation.learning_augmented":{base_url:"http://127.0.0.1:8080",model:"local-model",task:"explain evidence integrity",prompt:"Explain evidence integrity.",allow_guidance_only:false,context_budget:4096,temperature:0.2,max_tokens:256}
 };
@@ -456,7 +859,7 @@ function loadExample(){const op=$("operation").value;$("args").value=JSON.string
 async function request(path,body){const r=await fetch(path,{method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:{},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw d;return d}
 async function refresh(){try{const d=await request("/api/status");$("connection").textContent="API connected";$("status").textContent=JSON.stringify(d,null,2)}catch(e){$("connection").textContent="API unavailable";$("status").textContent=JSON.stringify(e,null,2)}}
 $("operation").onchange=loadExample;$("refresh").onclick=refresh;
-$("execute").onclick=async()=>{const b=$("execute");b.disabled=true;try{const args=JSON.parse($("args").value);const out=await request("/api/action",{operation:$("operation").value,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false}};
+$("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","replication.delete","learning.retract_rule","learning.resolve_rule_conflict"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true)||(op==="replication.audit"&&args.repair===true);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false}};
 (async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
 </script></body></html>"""
 
@@ -467,6 +870,7 @@ class _Server(HTTPServer):
 
     def __init__(self, address: tuple[str, int], state: ConsoleState) -> None:
         self.state = state
+        self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         super().__init__(address, _Handler)
 
 
@@ -502,6 +906,9 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             parsed = urlsplit("//" + host)
             hostname = parsed.hostname or ""
+            host_port = parsed.port
+            if host_port is not None and host_port != self.server.server_port:
+                return False
             if hostname.casefold() == "localhost":
                 return True
             return ipaddress.ip_address(hostname).is_loopback
@@ -514,10 +921,14 @@ class _Handler(BaseHTTPRequestHandler):
             return True
         try:
             parsed = urlsplit(origin)
-            host = parsed.hostname or ""
+            origin_host = parsed.hostname or ""
+            request_host = urlsplit("//" + self.headers.get("Host", "")).hostname or ""
             port = parsed.port or (443 if parsed.scheme == "https" else 80)
-            local = host.casefold() == "localhost" or ipaddress.ip_address(host).is_loopback
-            return local and port == self.server.server_port and parsed.scheme == "http"
+            local = origin_host.casefold() == "localhost" or ipaddress.ip_address(origin_host).is_loopback
+            return (
+                local and origin_host.casefold() == request_host.casefold()
+                and port == self.server.server_port and parsed.scheme == "http"
+            )
         except ValueError:
             return False
 

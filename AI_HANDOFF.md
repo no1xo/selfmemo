@@ -591,3 +591,14 @@ This section supersedes the prior current-state snapshot. Earlier sections remai
 - Semantic/vector retrieval, optional SQL/vector adapters, multimodal pipelines, training artifacts, and the full evaluation/review CLI workflow are not represented as working UI operations until their real configuration and safe operator contracts are integrated. The UI must label prerequisites rather than simulate success.
 - Assessor labels and names remain caller-supplied metadata; the console does not authenticate reviewers or create independent truth labels. It does not replace the factuality runner or owner-controlled Stages 4 and 5.
 - Continue only within this explicitly approved test-console scope. Preserve provider neutrality, provenance, evidence integrity, abstention, local-first behavior, and the existing Stage 3 closure. No new factuality claims.
+
+
+## Local test console — extended feature coverage
+
+- The owner-authorized test-console scope was extended without changing Selfmemo core contracts or the owner-controlled factuality gates.
+- The console now exposes the actual provider/backend registries, local SQLite vector CRUD/search, optional cached-only FastEmbed configuration for semantic/hybrid RAG, retrieval evaluation for document and memory retrieval, SQL primary/replica replication with fenced reconciliation and consistency audit, model/runtime manifest creation and verification, and deterministic multimodal fixture pipeline execution.
+- Semantic embedding configuration enforces FastEmbed `local_files_only=True`; no model downloads are started. Raw vector CRUD uses caller-supplied vectors and is not presented as semantic model output.
+- Multimodal fixtures validate pipeline routing, partial failures, and provenance but do not decode media or substitute for production OCR/document processors.
+- Retrieval evaluation reports only retrieval metrics from caller-supplied relevance IDs. Factuality capture/review/replay and PEFT/QLoRA training remain CLI/operator workflows. Reviewer authentication and Stages 4/5 remain owner-controlled.
+- Destructive UI operations now require browser confirmation. HTTP Host/Origin checks require loopback and matching same-origin host/port. IPv4 and IPv6 loopback binding are supported.
+- Next validation: targeted console tests plus the existing GitHub-hosted CI matrix on the exact PR head. No benchmark/stress work is added to this phase.
