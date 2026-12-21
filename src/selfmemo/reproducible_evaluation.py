@@ -77,6 +77,7 @@ class ReproducibleFactualityRun:
         assessor_id: str,
         assessment_source: str,
         assessment_revision: str,
+        evaluation_plan_sha256: str | None = None,
     ) -> "ReproducibleFactualityRun":
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
@@ -88,6 +89,11 @@ class ReproducibleFactualityRun:
         assessor = _required_text(assessor_id, "assessor_id")
         source = _required_text(assessment_source, "assessment_source")
         assessment_rev = _required_text(assessment_revision, "assessment_revision")
+        plan_digest = None
+        if evaluation_plan_sha256 is not None:
+            if not isinstance(evaluation_plan_sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", evaluation_plan_sha256):
+                raise ValueError("evaluation_plan_sha256 must be a 64-character hexadecimal digest")
+            plan_digest = evaluation_plan_sha256.lower()
         if report.dataset_name != dataset.name:
             raise ValueError("report dataset name does not match the supplied dataset")
         expected_ids = [case.id for case in dataset.cases]
@@ -139,6 +145,7 @@ class ReproducibleFactualityRun:
                 "case_count": len(dataset.cases),
             },
             "code_revision": revision.lower(),
+            "evaluation_plan_sha256": plan_digest,
             "generation": {
                 "config": dict(report.generation_config or {}),
                 "baseline_provider_models": baseline_models,

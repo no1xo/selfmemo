@@ -140,22 +140,16 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - **Phase 2.11:** immutable exact-response-bound reviewed-assessment ledger and JSONL interchange.
 - **Phase 2.12:** deterministic blind review workflow, task/response-bound reviewer submissions, allowlist-aware coverage, atomic/idempotent import; merged PR #91.
 - **Phase 2.13:** reproducible factuality-run manifest with dataset fingerprint, code revision, generation/provider provenance, response/report/run hashes, metric recomputation, and tamper verification; merged PR #92.
+- **Phase 2.14:** learned-rule lifecycle governance with immutable events, transactional status projection, explicit supersede/retract/conflict resolution, active-only retrieval, legacy migration, and concurrent transition tests; merged PR #93.
 
 ### Current roadmap
 
-#### Phase 2.14 — Learning safety, lifecycle, and correction governance (in progress)
-- Add an append-only lifecycle event ledger for learned rules and an explicitly derived current-state projection.
-- Support explicit supersession, retraction, and conflict marking/resolution without editing historical rule content or feedback provenance.
-- Exclude superseded, retracted, conflicted, and stale rules from active retrieval and generation context.
-- Preserve backward compatibility: existing rules migrate as active; historical experiences, feedback, and rule records remain readable.
-- Corrections remain unverified guidance. Lifecycle state must never promote a correction into verified world knowledge.
-- Acceptance: restart/migration tests; immutable event history; deterministic conflict handling; retracted/superseded/conflicted rules never re-enter active context; invalid transitions fail closed; idempotent lifecycle operations.
-
-#### Phase 2.15 — Measured factuality improvement and regression gates
-- Establish stable baseline and independently reviewed evaluation set.
-- Track supported-claim precision, unsupported-claim rate, contradiction rate, abstention/coverage trade-off, Brier score, ECE, and paired baseline-vs-augmented changes where labels permit.
-- Add lightweight regression checks to routine CI only when dataset and labels are stable and small enough.
-- Acceptance: predeclared metrics and thresholds, disclosed uncertainty/limitations, no cherry-picked subsets, repeatable report. Do not set arbitrary targets after seeing results.
+#### Phase 2.15 — Measured factuality improvement and regression gates (in progress)
+- Use the Phase 2.12 review workflow and immutable ledger as the only assessment source for quality-gate acceptance; no model-as-judge labels.
+- Require exact baseline/augmented response binding and allowlisted reviewer-role provenance for every scored case.
+- Compute paired baseline-vs-augmented outcomes, expected-claim recall, factual precision, unsupported/hallucination rate, unverifiable rate, abstention/coverage trade-off, and Brier/ECE where independent confidence observations exist.
+- Require explicit, caller-declared acceptance criteria and minimum sample sizes; serialize the criteria, review coverage, source hashes, and results into a reproducible gate artifact.
+- Acceptance: incomplete or unauthorized review sets fail closed; mismatched responses/datasets fail; paired outcomes and exact McNemar calculation are deterministic; calibration metrics require enough observations; no improvement claim without a passing predeclared gate and adequate independent labels.
 
 ### Final validation backlog — deferred, not routine CI
 
@@ -286,19 +280,20 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated at Phase 2.14 implementation checkpoint; CI/merge acceptance is pending.
+Snapshot updated at Phase 2.15 implementation checkpoint; focused validation and PR CI are pending.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
 - Phase 2.12: merged via PR #91; merge commit `76771b03dc52448d2ed92df97125c0fc4f7df099`; post-merge CI Run #1043 passed.
 - Phase 2.13: merged via PR #92; merge commit `fa9d014c552b2b44c4bdb12e19138778ab6aa367`; PR CI Run #1050 and post-merge main CI Run #1051 passed.
-- Current work: Phase 2.14 — learning safety, lifecycle, and correction governance.
-- Branch: `uclf/phase-2.14-learning-rule-lifecycle`
-- Implemented so far: append-only `learned_rule_events`, current-state projection, active-only FTS retrieval, explicit supersede/retract/conflict/resolve APIs, transactional lifecycle transitions, migration of legacy rules as active, public audit-event export, focused lifecycle, context-exclusion, and concurrent-transition tests, and phase documentation.
-- Changed files so far: `src/selfmemo/learning.py`, `src/selfmemo/__init__.py`, `tests/test_learning_rule_lifecycle.py`, `docs/phase-2.14-learning-rule-lifecycle.md`, and this handoff.
-- Latest implementation commit before handoff update: `174bcc946a2e7e53b42bb1ebb0e4271c56039636`.
-- Focused tests and PR CI: pending.
-- **Next operational action:** complete code review and targeted tests; fix any issues without weakening lifecycle, immutability, migration, or abstention invariants; then open PR and follow the required CI/merge/main-CI gates before Phase 2.15.
+- Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
+- Current work: Phase 2.15 — measured factuality improvement and regression gates.
+- Branch: `uclf/phase-2.15-factuality-quality-gates`
+- Implemented so far: predeclared `FactualityEvaluationPlan`; run-manifest binding to plan SHA; exact baseline/augmented queue and ledger validation; allowlisted reviewer provenance; paired case outcomes and exact two-sided McNemar p-value; abstention/coverage trade-off; optional scope-bound Brier/ECE with observation digests; deterministic verifiable gate artifact; focused tests and docs.
+- Changed files so far: `src/selfmemo/factuality_gate.py`, `src/selfmemo/reproducible_evaluation.py`, `src/selfmemo/__init__.py`, `tests/test_factuality_gate.py`, `docs/phase-2.15-factuality-quality-gates.md`, and this handoff.
+- Latest implementation commit before handoff update: `794b242e83ee2ececea8a56968fcd69dae045a6d`.
+- Latest CI finding: Run #1056 found two test expectations that double-counted identical baseline/augmented responses. The implementation intentionally deduplicates one case+response SHA-256 ledger record; test expectations were corrected to count unique reviewed responses. Re-run CI on the updated head.
+- **Next operational action:** inspect contracts for fail-closed review completeness, abstention coverage, plan/run binding, and calibration provenance; then run GitHub-hosted PR CI, fix failures without weakening gates, merge only after required checks pass, and verify post-merge main CI.
 
 
 ## 12. Session-independent, scheduled autonomous agent operation
