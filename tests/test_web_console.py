@@ -148,6 +148,123 @@ class WebConsoleTests(unittest.TestCase):
             finally:
                 state.close()
 
+    def test_diagnostics_are_bounded_redacted_and_session_only(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                state.record_diagnostic(
+                    layer="python", event="operation_failed",
+                    request_id="request-1",
+                    details={
+                        "message": "api_key=super-secret",
+                        "authorization": "Bearer hidden-token",
+                        "operation": "generation.test",
+                    },
+                )
+                diagnostics = state.diagnostics()
+                self.assertEqual(diagnostics["retention"], "in_memory_session_only")
+                self.assertEqual(diagnostics["count"], 1)
+                serialized = str(diagnostics)
+                self.assertNotIn("super-secret", serialized)
+                self.assertNotIn("hidden-token", serialized)
+                self.assertIn("[REDACTED]", serialized)
+                self.assertEqual(diagnostics["entries"][0]["request_id"], "request-1")
+
+                for index in range(260):
+                    state.record_diagnostic(
+                        layer="api", event="operation_succeeded",
+                        details={"operation": f"test.{index}"},
+                    )
+                self.assertEqual(state.diagnostics()["count"], 250)
+                state.clear_diagnostics()
+                self.assertEqual(state.diagnostics()["count"], 0)
+            finally:
+                state.close()
+
+            reopened = ConsoleState(Path(directory))
+            try:
+                self.assertEqual(reopened.diagnostics()["count"], 0)
+            finally:
+                reopened.close()
+
+    def test_http_diagnostics_capture_python_and_browser_errors_and_clear(self) -> None:
+        import json
+        from http.client import HTTPConnection
+        from threading import Thread
+        from selfmemo.web_console import _Server
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            server = _Server(("127.0.0.1", 0), state)
+            server.timeout = 3
+            port = server.server_port
+
+            def exchange(method: str, path: str, payload: dict | None = None,
+                         request_id: str = "diagnostic-test") -> tuple[int, dict]:
+                result: list[tuple[int, dict]] = []
+
+                def client() -> None:
+                    connection = HTTPConnection("127.0.0.1", port, timeout=3)
+                    body = json.dumps(payload) if payload is not None else None
+                    headers = {"Host": f"127.0.0.1:{port}"}
+                    if body is not None:
+                        headers["Content-Type"] = "application/json"
+                        headers["X-Request-ID"] = request_id
+                    connection.request(method, path, body=body, headers=headers)
+                    response = connection.getresponse()
+                    raw = response.read()
+                    result.append((response.status, json.loads(raw) if raw else {}))
+                    connection.close()
+
+                worker = Thread(target=client)
+                worker.start()
+                server.handle_request()
+                worker.join(timeout=3)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(len(result), 1)
+                return result[0]
+
+            try:
+                status, failed = exchange(
+                    "POST", "/api/action",
+                    {"operation": "not.allowed", "args": {}},
+                )
+                self.assertEqual(status, 400)
+                self.assertEqual(failed["request_id"], "diagnostic-test")
+                status, browser = exchange(
+                    "POST", "/api/diagnostics/client",
+                    {
+                        "event": "javascript_error",
+                        "details": {"message": "ReferenceError: missingValue is not defined"},
+                        "request_id": "browser-error-1",
+                    },
+                    request_id="browser-error-1",
+                )
+                self.assertEqual(status, 200)
+                status, diagnostics = exchange("GET", "/api/diagnostics")
+                self.assertEqual(status, 200)
+                self.assertEqual(diagnostics["count"], 2)
+                self.assertEqual(
+                    {item["layer"] for item in diagnostics["entries"]},
+                    {"python", "browser"},
+                )
+                python_entry = next(
+                    item for item in diagnostics["entries"] if item["layer"] == "python"
+                )
+                self.assertEqual(python_entry["request_id"], "diagnostic-test")
+                self.assertIn("traceback", python_entry["details"])
+                self.assertEqual(
+                    next(item for item in diagnostics["entries"] if item["layer"] == "browser")["request_id"],
+                    "browser-error-1",
+                )
+                status, cleared = exchange("POST", "/api/diagnostics/clear", {})
+                self.assertEqual(status, 200)
+                self.assertTrue(cleared["cleared"])
+                self.assertEqual(state.diagnostics()["count"], 0)
+            finally:
+                server.server_close()
+                state.close()
+
     def test_feature_catalog_does_not_fake_external_prerequisites(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state = ConsoleState(Path(directory))

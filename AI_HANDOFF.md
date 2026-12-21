@@ -607,3 +607,12 @@ This section supersedes earlier current-state snapshots; prior sections remain h
 - Real FastEmbed provider preparation remains cached-only (`local_files_only=True`); no model downloads are started by the console.
 - Runtime manifest checks now include both manifest self-integrity and actual model/runtime file-hash verification.
 - Cutover, rollback, non-dry-run migration, and vector consistency repair require explicit browser confirmation.
+
+
+## Session-only diagnostics in the local test console
+
+- Diagnostics are intentionally ephemeral: bounded in-memory buffer (250 events), no log files and no database persistence.
+- Captures Python operation exceptions and tracebacks, successful/failed operation metadata and duration, browser JavaScript errors, unhandled promise rejections, and failed HTTP/network requests.
+- API and browser events carry request IDs for correlation. The UI provides Copy JSON, Download JSON, Refresh, and Clear actions.
+- Credential-like fields and bearer tokens are redacted. Request payloads and successful response bodies are not logged.
+- This is a debugging bundle intended to be shared with ChatGPT; do not treat it as a durable audit log.

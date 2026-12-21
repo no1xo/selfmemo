@@ -1244,6 +1244,15 @@ Security and test boundaries:
 
 The UI intentionally uses plain HTML/JavaScript and the Python standard library. No frontend build chain or additional runtime dependency is required.
 
+Diagnostics are session-only and kept in a bounded in-memory buffer (250 entries);
+they are never written to disk or SQLite. The console captures Python operation
+failures and tracebacks, operation outcomes/durations, browser JavaScript errors,
+unhandled promise rejections, and failed HTTP/network requests. Request IDs correlate
+API and browser-side failures. Use **Copy JSON** or **Download JSON** in the
+Session diagnostics panel to share a diagnostic bundle for debugging; **Clear**
+removes the current in-memory buffer. Common credential fields and bearer tokens
+are redacted. Request payloads and successful response bodies are not logged.
+
 
 ### Extended test-console coverage
 
