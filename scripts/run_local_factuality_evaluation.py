@@ -520,6 +520,7 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
         "code_revision": plan.code_revision,
         "context_config_sha256": _context_config_digest(config),
         "reviewer_roles_sha256": _reviewer_roles_digest(config),
+        "review_db_path_sha256": _sha256_text(str(config["review_db"])),
         "provider_config_sha256": _provider_config_digest(config),
         "store_sha256": store_hashes,
         "artifact_sha256": {name: _sha256_text(content) for name, content in artifacts.items()},
@@ -562,6 +563,7 @@ def _verify_capture(config: Mapping[str, object], dataset, runtime):
         or manifest.get("code_revision") != config["code_revision"].lower()
         or manifest.get("context_config_sha256") != _context_config_digest(config)
         or manifest.get("reviewer_roles_sha256") != _reviewer_roles_digest(config)
+        or manifest.get("review_db_path_sha256") != _sha256_text(str(config["review_db"]))
         or manifest.get("provider_config_sha256") != _provider_config_digest(config)
     ):
         raise ValueError("capture dataset/runtime/code binding does not match current inputs")
