@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -14,6 +15,8 @@ from selfmemo import (
     FactualityEvaluationPlan,
     FactualityGateCriteria,
     GenerationConfig,
+    ReviewedAssessmentWorkflow,
+    SQLiteReviewedAssessmentStore,
 )
 
 
@@ -278,6 +281,108 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "artifact digest mismatch"):
                 runner._verify_capture(config, dataset, runtime)
+
+
+
+    def test_score_preview_rejects_late_invalid_review_without_persisting_any(self):
+        dataset = FactualityDataset(
+            (FactualityCase("case-1", "Is this statement supported?"),),
+            name="score-preview-fixture",
+        )
+        roles = {"reviewer-1": "independent_reviewer"}
+        baseline_response = "Synthetic baseline response."
+        augmented_response = "Synthetic augmented response."
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output"
+            output.mkdir()
+            learning_db = root / "learning.db"
+            knowledge_db = root / "knowledge.db"
+            confidence_db = root / "confidence.db"
+            review_db = root / "reviews.db"
+            for path in (learning_db, knowledge_db, confidence_db, review_db):
+                path.touch()
+
+            with SQLiteReviewedAssessmentStore() as queue_store:
+                workflow = ReviewedAssessmentWorkflow(
+                    queue_store, reviewer_roles=roles
+                )
+                baseline_queue = workflow.export_queue(
+                    dataset, {"case-1": baseline_response}
+                )
+                augmented_queue = workflow.export_queue(
+                    dataset, {"case-1": augmented_response}
+                )
+
+            def submission(queue, response, *, tamper_hash=False):
+                task = json.loads(queue)["tasks"][0]
+                digest = runner._sha256_text(response)
+                if tamper_hash:
+                    digest = "0" * 64
+                assessment = {
+                    "asserted_claims": [response],
+                    "supported_claims": [],
+                    "unsupported_claims": [response],
+                    "unverifiable_claims": [],
+                    "corrections": [],
+                    "evidence_ids_by_claim": {},
+                }
+                return json.dumps({
+                    "schema_version": 1,
+                    "reviews": [{
+                        "case_id": task["case_id"],
+                        "response_sha256": digest,
+                        "task_sha256": task["task_sha256"],
+                        "assessed_by": "reviewer-1",
+                        "assessor_role": "independent_reviewer",
+                        "rationale": "Synthetic fixture for import atomicity.",
+                        "created_at": "2026-12-21T00:00:00+00:00",
+                        "assessment": assessment,
+                    }],
+                })
+
+            (output / "baseline_review_queue.json").write_text(
+                baseline_queue, encoding="utf-8"
+            )
+            (output / "augmented_review_queue.json").write_text(
+                augmented_queue, encoding="utf-8"
+            )
+            baseline_reviews = root / "baseline-reviews.json"
+            augmented_reviews = root / "augmented-reviews.json"
+            baseline_reviews.write_text(
+                submission(baseline_queue, baseline_response), encoding="utf-8"
+            )
+            augmented_reviews.write_text(
+                submission(augmented_queue, augmented_response, tamper_hash=True),
+                encoding="utf-8",
+            )
+            config = {
+                "output_dir": output,
+                "review_db": review_db,
+                "learning_db": learning_db,
+                "knowledge_db": knowledge_db,
+                "confidence_db": confidence_db,
+                "reviewer_roles": roles,
+                "code_revision": "c" * 40,
+            }
+            plan = SimpleNamespace(plan_sha256="d" * 64)
+            runtime = SimpleNamespace(manifest_sha256="e" * 64)
+
+            with (
+                patch.object(runner, "_verify_code_revision"),
+                patch.object(runner, "_load_dataset", return_value=dataset),
+                patch.object(runner, "_load_runtime", return_value=runtime),
+                patch.object(runner, "_load_plan", return_value=plan),
+                patch.object(
+                    runner, "_verify_capture",
+                    return_value={"evaluation_plan_sha256": plan.plan_sha256},
+                ),
+                self.assertRaisesRegex(ValueError, "does not match an exported case/response"),
+            ):
+                runner._score(config, baseline_reviews, augmented_reviews)
+
+            with SQLiteReviewedAssessmentStore(review_db) as persisted:
+                self.assertEqual(persisted.records(), [])
 
 
 
