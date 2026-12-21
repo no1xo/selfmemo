@@ -9,7 +9,8 @@ from .fastembed import FastEmbedBackend
 from .evaluation import BenchmarkRunner, EvaluationDataset, EvaluationMetrics, EvaluationQuery, EvaluationReport, QueryEvaluation, RetrievalEvaluator
 from .learning import LearningEngine, LearningExperience, LearningFeedback, LearnedRule, SQLiteLearningStore
 from .learning_context import ExcludedKnowledge, LearningContextAssembler, LearningContextPacket
-from .generation_learning import (FactualityAssessment, FactualityAssessor, FactualityCase, FactualityDataset, FactualityEvaluationReport, FactualityEvaluator, FactualityMetrics, LearningAugmentedGenerator, LearningGenerationResult, LiteralPhraseAssessor)
+from .generation_learning import (ClaimCorrection, FactualityAssessment, FactualityAssessor, FactualityCase, FactualityDataset, FactualityEvaluationReport, FactualityEvaluator, FactualityMetrics, LearningAugmentedGenerator, LearningGenerationResult, LiteralPhraseAssessor)
+from .learning_feedback import AssessmentFeedbackRecorder, AssessmentFeedbackResult
 from .knowledge import ClaimAssessment, EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
 from .confidence import (
     AbstentionDecision, AbstentionPolicy, CalibrationEstimate, CalibrationMetrics,
@@ -54,9 +55,9 @@ __all__ = [
     "FakeOCRProvider", "GenerationConfig", "GenerationError", "GenerationProvider", "GenerationRequest",
     "GenerationResponse", "LearningEngine", "LearningExperience", "LearningFeedback", "LearnedRule",
     "SQLiteLearningStore", "ExcludedKnowledge", "LearningContextAssembler", "LearningContextPacket",
-    "FactualityAssessment", "FactualityAssessor", "FactualityCase", "FactualityDataset",
+    "ClaimCorrection", "FactualityAssessment", "FactualityAssessor", "FactualityCase", "FactualityDataset",
     "FactualityEvaluationReport", "FactualityEvaluator", "FactualityMetrics",
-    "LearningAugmentedGenerator", "LearningGenerationResult", "LiteralPhraseAssessor", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
+    "LearningAugmentedGenerator", "LearningGenerationResult", "LiteralPhraseAssessor",\n    "AssessmentFeedbackRecorder", "AssessmentFeedbackResult", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
     "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "LlamaCppGenerationProvider",
     "MemoryEngine", "MemoryRecall", "MemoryRecord", "MultimodalProvider", "MultimodalProviderAdapter",
     "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRProviderAdapter", "OCRRequest",
