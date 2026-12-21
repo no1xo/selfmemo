@@ -82,6 +82,10 @@ class ReviewedAssessmentWorkflowTests(unittest.TestCase):
             self.queue, self.submission(), required_role="independent_reviewer"
         )
         self.assertEqual(imported, 1)
+        self.assertEqual(
+            self.workflow.import_reviews(self.queue, self.submission()),
+            0,
+        )
         record = self.store.records()[0]
         self.assertEqual(record.assessed_by, "reviewer-1")
         self.assertEqual(record.assessor_role, "independent_reviewer")
@@ -141,6 +145,19 @@ class ReviewedAssessmentWorkflowTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "task hash mismatch"):
             self.workflow.coverage(tampered_prompt)
+
+    def test_conflicting_reviewer_submission_cannot_overwrite_review(self):
+        self.workflow.import_reviews(self.queue, self.submission())
+        conflicting = self.submission(
+            reviewer="reviewer-2",
+            role="domain_expert",
+            rationale="A conflicting independent review.",
+        )
+        with self.assertRaisesRegex(ValueError, "different immutable assessment"):
+            self.workflow.import_reviews(self.queue, conflicting)
+        record = self.store.records()[0]
+        self.assertEqual(record.assessed_by, "reviewer-1")
+        self.assertEqual(record.assessor_role, "independent_reviewer")
 
     def test_unregistered_ledger_record_does_not_count_as_workflow_review(self):
         self.store.record(
