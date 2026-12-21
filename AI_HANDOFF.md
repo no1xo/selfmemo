@@ -171,6 +171,13 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - `runtime_manifest_sha256` is bound into `FactualityEvaluationPlan`, `ReproducibleFactualityRun`, and `FactualityGateArtifact`; the quality gate rejects plan/run runtime mismatches.
 - PR #100 and duplicate PR #102 were closed as superseded during GitHub Actions concurrency recovery; PR #101 is the merged implementation.
 
+#### Phase 2.19 — Multi-file model and auxiliary artifact provenance (implementation in progress)
+- Extend ModelRuntimeManifest schema to v2 while preserving schema v1 single-file read/verification compatibility.
+- Hash every model shard and every inference-affecting auxiliary file (lookup caches, draft weights, adapters, or other runtime-loaded assets) in addition to the runtime binary.
+- Verify deterministic ordering, aggregate digests, total sizes, duplicate basename rejection, and exact file-set matching.
+- Test tampering, missing shards/auxiliary files, duplicate basenames, and legacy v1 manifests.
+- Branch: phase-2.19-multifile-runtime-artifacts; PR pending.
+
 ### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
 - Full/large TruthfulQA evaluation and additional broad factuality datasets after license and methodology review.
@@ -300,7 +307,7 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated after Phase 2.18 merge and post-merge main CI.
+Snapshot updated after Phase 2.18 merge and post-merge main CI; Phase 2.19 multi-file artifact coverage is in progress.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
@@ -309,12 +316,12 @@ Snapshot updated after Phase 2.18 merge and post-merge main CI.
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
 - Phase 2.15: merged via PR #94; merge commit `6daabc2c2457c5e240bb9cadc7db0d5d679e51fe`; PR CI Run #1059 and post-merge main CI Run #1060 passed.
 - Final validation runbook: merged via PR #95; merge commit `cb071531b0ab62f3b2fd914f1f12755a5b241b7e`; PR CI Run #1061 and post-merge main CI Run #1062 passed.
-- Implementation roadmap: Phase 2.18 is merged. PR #101 CI Run #1087 and post-merge main CI Run #1090 passed. TruthfulQA run #4 artifact was downloaded and its archive digest, manifest hashes, license, and 790-row CSV verified. `TruthfulQALoader.load_artifact()` verifies the full acquisition package. `ModelRuntimeManifest` now hashes the exact model/runtime files and its digest is bound into plan, run, and gate artifacts. Final empirical validation still requires creation and verification of the local model/runtime manifest, authenticated independent reviewers, and predeclared criteria.
+- Implementation roadmap: Phase 2.18 is merged. PR #101 CI Run #1087 and post-merge main CI Run #1090 passed. TruthfulQA run #4 artifact was downloaded and its archive digest, manifest hashes, license, and 790-row CSV verified. `TruthfulQALoader.load_artifact()` verifies the full acquisition package. `ModelRuntimeManifest` hashes the model/runtime files and binds its digest into plan, run, and gate artifacts. Phase 2.19 is in progress to extend this to split model shards and all inference-affecting auxiliary artifacts; a previous local inference configuration uses both. Final empirical validation still requires a verified local model/runtime manifest, authenticated independent reviewers, and predeclared criteria.
 - Runbook: `docs/final-validation-runbook.md`.
-- Outstanding prerequisites: preserve the acquired dataset artifact in the approved evaluation workspace before its 30-day expiry; run `ModelRuntimeManifest.create_from_files()` against the actual local model and llama.cpp binary and verify both files; establish a trusted reviewer registry plus authenticated independent reviewers; predeclare quality criteria.
+- Outstanding prerequisites: preserve the acquired dataset artifact in the approved evaluation workspace before its 30-day expiry; complete Phase 2.19 and create a schema-v2 manifest covering every model shard, auxiliary inference artifact, and llama.cpp binary; establish a trusted reviewer registry plus authenticated independent reviewers; predeclare quality criteria.
 - No full factuality benchmark, model comparison, or long stress/performance campaign has been run. Routine CI skipped long benchmark steps as required.
 - No factuality improvement claim is supported yet; fixture tests validate the gate mechanics only.
-- **Next operational action:** generate and verify the model/runtime sidecar on the machine that owns the local model and llama.cpp binary. Bind its digest into the predeclared evaluation plan and reproducible run; then capture baseline/augmented outputs, export review queues, collect authenticated independent human assessments, and execute the quality gate. Only after the quality gate passes should the deferred final stress/performance campaign run with explicit final-validation authorization.
+- **Next operational action:** complete Phase 2.19 multi-file provenance and its CI gates. Then generate and verify the schema-v2 sidecar on the machine that owns the model shards, auxiliary files, and llama.cpp binary. Bind its digest into the predeclared evaluation plan and reproducible run; then capture baseline/augmented outputs, export review queues, collect authenticated independent human assessments, and execute the quality gate. Only after the quality gate passes should the deferred final stress/performance campaign run with explicit final-validation authorization.
 
 
 ## 12. Session-independent, scheduled autonomous agent operation
