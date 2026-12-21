@@ -299,22 +299,19 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot at Phase 2.12 implementation checkpoint; refresh after integration.
+Snapshot updated for Phase 2.13 implementation checkpoint; refresh after CI and integration.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
-- Current work: Phase 2.12 — review workflow and adjudication operations.
-- Branch: uclf/phase-2.12-review-workflow
-- Previous phase: Phase 2.11 merged in PR #90; merge commit `f101324a`.
-- Post-merge main CI: [Run #1032](https://github.com/no1xo/selfmemo/actions/runs/50716031866), all unit and live integration jobs successful; long benchmark jobs skipped by policy.
-- Phase 2.12 adds deterministic blind review-queue export, canonical task-context and exact response hash validation, caller-configured reviewer identity/role validation, persisted assessor-role provenance with additive SQLite migration, allowlist-aware partial-review coverage, and atomic/idempotent review import through the immutable ledger.
-- Phase 2.12 acceptance remains pending until focused tests, PR CI, merge, and post-merge main CI pass.
-- **PR:** [#91 — Phase 2.12: add independent review workflow and adjudication operations](https://github.com/no1xo/selfmemo/pull/91)
-- **Latest implementation commit at checkpoint:** fbb12d57ff68b10135e700310acd27693593527f
-- **Latest CI finding:** Run #1041 exposed one test assertion expecting the wrong conflict-error wording; the ledger correctly rejected the conflicting immutable assessment. The assertion was aligned with the actual error contract; rerun CI on the updated head before acceptance.
-- **Next operational action:** complete Phase 2.12 validation on the current PR head, merge only after all required checks pass, then verify post-merge main CI.
-
-
+- Phase 2.12: merged via PR #91; merge commit `76771b03dc52448d2ed92df97125c0fc4f7df099`.
+- Phase 2.12 post-merge CI: [Run #1043](https://github.com/no1xo/selfmemo/actions/runs/50718220564), all required unit and integration jobs successful; long benchmark jobs skipped.
+- Current work: Phase 2.13 — reproducible end-to-end local factuality evaluation.
+- Branch: `uclf/phase-2.13-reproducible-evaluation`
+- Implementation includes `src/selfmemo/reproducible_evaluation.py`, public exports, focused tests, and `docs/phase-2.13-reproducible-evaluation.md`.
+- API: `dataset_fingerprint(dataset)` and `ReproducibleFactualityRun.create(...)`.
+- Latest implementation checkpoint before handoff update: `a180d2ae5bb26d6bd41fb0979967defe35223fcf`.
+- Focused tests and PR CI: pending.
+- **Next operational action:** run targeted validation via GitHub-hosted PR CI, inspect failures and correct them without weakening invariants, then merge only after all required checks pass; verify post-merge main CI before Phase 2.14.
 
 ## 12. Session-independent, scheduled autonomous agent operation
 
