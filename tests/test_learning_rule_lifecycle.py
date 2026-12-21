@@ -3,7 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from selfmemo import (\n    LearningContextAssembler, LearningEngine, SQLiteKnowledgeStore,\n    SQLiteLearningStore, TokenBudget,\n)
+from selfmemo import (
+    LearningContextAssembler, LearningEngine, SQLiteKnowledgeStore,
+    SQLiteLearningStore, TokenBudget,
+)
 
 
 class LearningRuleLifecycleTests(unittest.TestCase):
