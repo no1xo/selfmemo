@@ -136,6 +136,25 @@ class ReviewedAssessmentWorkflowTests(unittest.TestCase):
                 self.queue, json.dumps({"schema_version": 2, "reviews": []})
             )
 
+    def test_unregistered_ledger_record_does_not_count_as_workflow_review(self):
+        self.store.record(
+            case=self.case,
+            response_text=self.response,
+            assessment=FactualityAssessment(
+                asserted_claims=(self.response,),
+                supported_claims=(self.response,),
+                unsupported_claims=(),
+                unverifiable_claims=(),
+            ),
+            assessed_by="unregistered-reviewer",
+            assessor_role="administrator",
+            rationale="Not authorized by the workflow registry.",
+        )
+        summary = self.workflow.coverage(self.queue)
+        self.assertEqual(summary.reviewed_cases, 0)
+        self.assertEqual(summary.pending_cases, 1)
+        self.assertFalse(summary.complete)
+
 
 if __name__ == "__main__":
     unittest.main()
