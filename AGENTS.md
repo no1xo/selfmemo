@@ -3,10 +3,10 @@
 This repository may be worked on by multiple AI or human contributors. These instructions define the repository-wide agent contract.
 
 ## Required initialization
-1. Read this file and `AI_HANDOFF.md` before acting.
+1. Read this file and the mission, invariants, execution policy, escalation policy, and latest checkpoint sections of `AI_HANDOFF.md`.
 2. Treat `AI_HANDOFF.md` as the authoritative source for current project state, roadmap, approval boundaries, CI policy, and resumable autonomous operation.
-3. Read the relevant architecture and phase documents before changing code.
-4. Inspect the current default branch, open pull requests, issues, branch heads, and CI results. Do not rely on conversation memory or stale handoffs.
+3. Read only the architecture, phase documents, source, tests, and workflow definitions relevant to the active task; expand the inspection when a public contract or subsystem boundary is affected.
+4. Refresh the live default-branch SHA, active task branch/head, relevant overlapping PRs, and CI for the active task. Do not perform a repository-wide issue/branch inventory for every bounded change.
 
 ## Project invariants
 - The only two primary objectives are (1) model-independent persistent learning and (2) measurable reduction of hallucinations/fabricated information.
@@ -15,13 +15,17 @@ This repository may be worked on by multiple AI or human contributors. These ins
 - Prefer local-first, reproducible, free/open-source implementations. Do not add telemetry, hidden network behavior, paid services, or implicit model downloads without authorization.
 - Never fabricate tests, reviews, CI results, benchmark measurements, or completion status.
 
-## Change discipline
+## v1-first change discipline
+- The immediate objective is a usable first release. Finish the smallest coherent end-to-end path before adding optional features or further architecture.
+- Do not repeat full repository/history reviews. Inspect only the active task's relevant contracts, callers, tests, and CI; reopen earlier decisions only when new evidence requires it.
+- Do not create design documents, phase essays, or speculative abstractions for routine changes. Record material decisions in the PR; write separate design records only for public API, schema, security, or cross-subsystem changes.
 - One coherent task per branch and pull request; one accountable owner per task.
-- Do not concurrently edit the same files or shared interfaces. Obtain architecture review for shared APIs, schemas, and persistence contracts.
-- Add regression tests for fixes and positive/negative/boundary tests for new public behavior.
-- Keep routine validation focused and bounded. Defer long benchmarks and stress tests as specified in `AI_HANDOFF.md`.
+- Independent tasks may proceed in parallel only when files and contracts are disjoint. Serialize edits to shared APIs, schemas, persistence contracts, or overlapping files.
+- Add targeted regression tests for fixes and positive/negative/boundary tests for new public behavior. Run the smallest relevant tests first; let required GitHub-hosted PR CI provide integration coverage.
+- Do not duplicate the full CI matrix locally. Defer long benchmarks and stress tests as specified in `AI_HANDOFF.md`.
 - GitHub-hosted runners only. Self-hosted runners are prohibited.
 - Merge only after required checks pass; verify post-merge main CI.
+- Defer nonessential adapters, broad refactors, optimization, and polish until the core v1 path is functional.
 
 ## Multi-agent contract
 Role definitions and coordination procedures live in [docs/multi-agent/README.md](docs/multi-agent/README.md). Those documents supplement, and do not override, `AI_HANDOFF.md`.
