@@ -77,6 +77,43 @@ class ReviewedAssessmentWorkflowTests(unittest.TestCase):
         self.assertEqual(task["response"], self.response)
         self.assertEqual(len(task["response_sha256"]), 64)
 
+    def test_queue_can_select_only_non_abstained_cases(self):
+        second = FactualityCase(
+            "case-2", "Does the second service require signed requests?"
+        )
+        dataset = FactualityDataset(
+            (self.case, second),
+            name=self.dataset.name,
+            source_uri=self.dataset.source_uri,
+            source_license=self.dataset.source_license,
+            source_revision=self.dataset.source_revision,
+            source_sha256=self.dataset.source_sha256,
+        )
+        queue = self.workflow.export_queue(
+            dataset, {"case-1": self.response}, case_ids=("case-1",)
+        )
+        tasks = json.loads(queue)["tasks"]
+        self.assertEqual([task["case_id"] for task in tasks], ["case-1"])
+        self.assertEqual(tasks[0]["response"], self.response)
+
+    def test_subset_queue_rejects_invalid_or_mismatched_case_ids(self):
+        second = FactualityCase("case-2", "Second prompt")
+        dataset = FactualityDataset((self.case, second), name=self.dataset.name)
+        with self.assertRaisesRegex(ValueError, "outside the supplied dataset"):
+            self.workflow.export_queue(
+                dataset, {"missing": "response"}, case_ids=("missing",)
+            )
+        with self.assertRaisesRegex(ValueError, "duplicates"):
+            self.workflow.export_queue(
+                dataset, {"case-1": self.response}, case_ids=("case-1", "case-1")
+            )
+        with self.assertRaisesRegex(ValueError, "exactly one entry"):
+            self.workflow.export_queue(
+                dataset, {"case-1": self.response, "case-2": "extra"},
+                case_ids=("case-1",),
+            )
+        with self.assertRaisesRegex(ValueError, "at least one case"):
+            self.workflow.export_queue(dataset, {}, case_ids=())
     def test_import_validates_role_and_persists_role_provenance(self):
         imported = self.workflow.import_reviews(
             self.queue, self.submission(), required_role="independent_reviewer"
