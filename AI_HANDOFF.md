@@ -179,6 +179,14 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - Verifies deterministic ordering, aggregate digests, total sizes, duplicate basename rejection, and exact file-set matching.
 - Tests cover tampering, missing shards/auxiliary files, duplicate basenames, and legacy v1 manifests.
 
+#### Phase 2.20 — Local runtime manifest generation CLI (implementation in progress)
+- Add a standard-library-only CLI and example private input JSON.
+- Resolve runtime version from the exact binary with --version; optionally resolve full runtime revision from a local Git checkout.
+- Hash and verify every model shard, auxiliary inference artifact, and runtime binary; write output atomically only after read-back verification.
+- Reject unknown config keys, invalid revisions, missing files, and accidental output overwrite; do not persist local absolute paths or private input JSON.
+- Add subprocess tests for multi-file generation, version detection, Git revision resolution, path privacy, and safe output handling.
+- Branch: phase-2.20-runtime-manifest-cli; PR pending.
+
 ### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
 - Full/large TruthfulQA evaluation and additional broad factuality datasets after license and methodology review.
@@ -308,7 +316,7 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated after Phase 2.19 merge and post-merge main CI.
+Snapshot updated after Phase 2.19 merge and post-merge main CI; Phase 2.20 local manifest CLI is in progress.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
@@ -322,7 +330,7 @@ Snapshot updated after Phase 2.19 merge and post-merge main CI.
 - Outstanding prerequisites: preserve the acquired dataset artifact in the approved evaluation workspace before its 30-day expiry; create and locally verify a schema-v2 manifest covering every model shard, auxiliary inference artifact, and llama.cpp binary; establish a trusted reviewer registry plus authenticated independent reviewers; predeclare quality criteria.
 - No full factuality benchmark, model comparison, or long stress/performance campaign has been run. Routine CI skipped long benchmark steps as required.
 - No factuality improvement claim is supported yet; fixture tests validate the gate mechanics only.
-- **Next operational action:** provide a no-dependency local CLI wrapper for schema-v2 manifest generation. Then generate and verify the sidecar on the machine that owns the model shards, auxiliary files, and llama.cpp binary. Bind its digest into the predeclared evaluation plan and reproducible run; then capture baseline/augmented outputs, export review queues, collect authenticated independent human assessments, and execute the quality gate. Only after the quality gate passes should the deferred final stress/performance campaign run with explicit final-validation authorization.
+- **Next operational action:** complete Phase 2.20 CLI CI and merge. Then use the CLI on the machine that owns the model shards, auxiliary files, and llama.cpp binary; upload only the verified sidecar, never the private input JSON. Bind its digest into the predeclared evaluation plan and reproducible run; then capture baseline/augmented outputs, export review queues, collect authenticated independent human assessments, and execute the quality gate. Only after the quality gate passes should the deferred final stress/performance campaign run with explicit final-validation authorization.
 
 
 ## 12. Session-independent, scheduled autonomous agent operation
