@@ -325,22 +325,29 @@ If a decision is reversible, in-scope, and consistent with established contracts
 
 ## 10. Current handoff snapshot
 
-Snapshot updated after Phase 2.20 merge and post-merge main CI.
+Snapshot refreshed after Phase 2.21 and the Multi-Agent documentation merge.
 
 - Repository: no1xo/selfmemo
 - Default branch: main
+- Current main HEAD: `d680b2f5084f700ffa173aaf5d7a23e8778e177d`.
 - Phase 2.12: merged via PR #91; merge commit `76771b03dc52448d2ed92df97125c0fc4f7df099`; post-merge CI Run #1043 passed.
 - Phase 2.13: merged via PR #92; merge commit `fa9d014c552b2b44c4bdb12e19138778ab6aa367`; PR CI Run #1050 and post-merge main CI Run #1051 passed.
 - Phase 2.14: merged via PR #93; merge commit `6c0e9aa96bec872ddb445efaae6559a44f24dbab`; PR CI Run #1054 and post-merge main CI Run #1055 passed.
 - Phase 2.15: merged via PR #94; merge commit `6daabc2c2457c5e240bb9cadc7db0d5d679e51fe`; PR CI Run #1059 and post-merge main CI Run #1060 passed.
 - Final validation runbook: merged via PR #95; merge commit `cb071531b0ab62f3b2fd914f1f12755a5b241b7e`; PR CI Run #1061 and post-merge main CI Run #1062 passed.
-- Implementation roadmap: Phase 2.20 is merged. PR #106 CI Run #1097 and post-merge main CI Run #1098 passed. TruthfulQA run #4 artifact was downloaded and its archive digest, manifest hashes, license, and 790-row CSV verified. `TruthfulQALoader.load_artifact()` verifies the full acquisition package. `ModelRuntimeManifest` schema v2 hashes every model shard, auxiliary inference artifact, and runtime binary; the digest is bound into plan, run, and gate artifacts. The local CLI now creates and verifies that sidecar without third-party dependencies. Final empirical validation still requires the actual local schema-v2 sidecar, authenticated independent reviewers, and predeclared criteria.
+- Phase 2.16: TruthfulQA acquisition workflow merged via PR #97; CI and post-merge main checks passed. Acquisition run #4 artifact contains 790 rows and was independently verified; see `docs/truthfulqa-acquisition.md` for its immutable source revision and digests.
+- Phase 2.17: merged via PR #99; PR CI Run #1071 and post-merge main CI Run #1072 passed. The loader verifies the complete acquisition package.
+- Phase 2.18: merged via PR #101; PR CI Run #1087 and post-merge main CI Run #1090 passed. Schema-v1 single-file manifests remain readable while schema-v2 model/runtime provenance is supported.
+- Phase 2.19: merged via PR #104; PR CI Run #1093 and post-merge main CI Run #1094 passed. Schema-v2 manifests hash every model shard, auxiliary inference artifact, and runtime binary.
+- Phase 2.20: merged via PR #106; PR CI Run #1097 and post-merge main CI Run #1098 passed. The standard-library-only local CLI generates and verifies schema-v2 manifests without persisting private input JSON or absolute local paths.
+- Phase 2.21: merged via PR #108 as `b9c7d3b81e811ad6fcd975b484b539948823d405`. GitHub-hosted CPU-only Qwen3-0.6B/llama.cpp smoke performed real chat-completions inference and verified a schema-v2 runtime manifest. Workflow Run #50793145009 and post-merge main CI Run #1104 (`50794831377`) passed. Evidence artifact ID `17433064633`, digest `sha256:ffa1b96e8ea12fe384f00c80a1a84604739d8b2a0a6fe80b357078cf364469c7`, expires `2027-01-20T11:48:30Z`. It excludes model weights and private input JSON and proves runtime wiring only, not factuality improvement.
+- Handoff/runbook update PR #109 merged as `c1ab1e4a289a827b36ca4cc0d2edad80bd03490b`; PR CI Run #1106 passed. Its post-merge main CI was superseded by later main CI validation.
+- Multi-Agent engineering contract merged via PR #110 as `d680b2f5084f700ffa173aaf5d7a23e8778e177d`. Repository `AGENTS.md` and `docs/multi-agent/` role/protocol documents are now present. Post-merge main CI Run #1108 (`50798593901`) completed successfully: all unit and integration jobs passed; extended benchmark jobs were skipped as designed. These Markdown contracts do not launch agent processes; no AI-agent runtime or scheduler has been installed.
 - Runbook: `docs/final-validation-runbook.md`.
-- Outstanding prerequisites: preserve the acquired dataset artifact in the approved evaluation workspace before its 30-day expiry; run the local CLI and provide only the verified schema-v2 sidecar (never the private input JSON); establish a trusted reviewer registry plus authenticated independent reviewers; predeclare quality criteria.
-- No full factuality benchmark, model comparison, or long stress/performance campaign has been run. Routine CI skipped long benchmark steps as required.
-- No factuality improvement claim is supported yet; fixture tests validate the gate mechanics only.
-- **Next operational action:** use `docs/runtime-manifest-cli.md` and `docs/runtime-manifest-input.example.json` to create the sidecar on the machine that owns the model shards, auxiliary files, and llama.cpp binary. Upload only the verified `runtime-manifest.json`, never the private input JSON. Then bind its digest into the predeclared evaluation plan and reproducible run; capture baseline/augmented outputs, export review queues, collect authenticated independent human assessments, and execute the quality gate. Only after the quality gate passes should the deferred final stress/performance campaign run with explicit final-validation authorization.
-
+- Outstanding prerequisites for empirical factuality validation: preserve the verified TruthfulQA and Qwen runtime evidence artifacts before their 30-day expiry; create the local schema-v2 sidecar on the machine owning the actual model shards, auxiliary files, and llama.cpp binary; establish a trusted reviewer registry and authenticated independent human reviewers; predeclare quality criteria and sample size.
+- No full factuality benchmark, model comparison, or long stress/performance campaign has been run. Routine CI continues to skip long benchmark steps.
+- No factuality improvement claim is supported yet; current fixture tests validate evaluation and quality-gate mechanics only.
+- **Next operational action:** use `docs/runtime-manifest-cli.md` and `docs/runtime-manifest-input.example.json` to create the sidecar on the model-owning machine. Upload only the verified `runtime-manifest.json`, never the private input JSON. Then bind its digest into the predeclared evaluation plan and reproducible run; capture baseline/augmented outputs, export review queues, collect authenticated independent human assessments, and execute the quality gate. Only after the quality gate passes should the deferred final stress/performance campaign run with explicit final-validation authorization.
 
 ## 12. Session-independent, scheduled autonomous agent operation
 
