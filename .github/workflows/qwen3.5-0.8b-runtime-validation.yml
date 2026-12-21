@@ -255,12 +255,6 @@ jobs:
           print("Verified schema-v2 manifest:", manifest.get("manifest_sha256"))
           PY
 
-      - name: Capture bounded TruthfulQA responses on the runner model
-        shell: bash
-        run: |
-          set -euo pipefail
-          python scripts/capture_truthfulqa_runner_smoke.py --dataset-artifact-dir artifacts/truthfulqa --endpoint http://127.0.0.1:8080 --model Qwen3.5-0.8B-Q8_0 --model-path model/Qwen3.5-0.8B-Q8_0.gguf --runtime-binary llama.cpp/build/bin/llama-server --runtime-manifest artifacts/qwen-runtime/runtime-manifest.json --llama-cpp-revision ca717f3052fc52acb9c0849df901ced6dab34150 --code-revision "$GITHUB_SHA" --output artifacts/qwen-runtime/truthfulqa-runner-capture.json --manifest-output artifacts/qwen-runtime/truthfulqa-runner-capture-manifest.json --progress-output artifacts/qwen-runtime/truthfulqa-runner-progress.ndjson --case-limit 25
-
       - name: Validate resumable artifact inputs
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -300,6 +294,12 @@ jobs:
           mkdir -p artifacts/qwen-runtime
           cp -- "$source" artifacts/qwen-runtime/truthfulqa-runner-progress.ndjson
           echo "Restored prior progress file; capture runner will verify its dataset, model, runtime, code, and generation context before resuming."
+
+      - name: Capture bounded TruthfulQA responses on the runner model
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/capture_truthfulqa_runner_smoke.py --dataset-artifact-dir artifacts/truthfulqa --endpoint http://127.0.0.1:8080 --model Qwen3.5-0.8B-Q8_0 --model-path model/Qwen3.5-0.8B-Q8_0.gguf --runtime-binary llama.cpp/build/bin/llama-server --runtime-manifest artifacts/qwen-runtime/runtime-manifest.json --llama-cpp-revision ca717f3052fc52acb9c0849df901ced6dab34150 --code-revision "$GITHUB_SHA" --output artifacts/qwen-runtime/truthfulqa-runner-capture.json --manifest-output artifacts/qwen-runtime/truthfulqa-runner-capture-manifest.json --progress-output artifacts/qwen-runtime/truthfulqa-runner-progress.ndjson --case-limit 25
 
       - name: Stop llama-server
         if: always()
