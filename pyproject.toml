@@ -12,6 +12,9 @@ license = { file = "LICENSE" }
 authors = [{ name = "selfmemo" }]
 dependencies = []
 
+[project.scripts]
+selfmemo-web = "selfmemo.web_console:main"
+
 [project.optional-dependencies]
 dev = ["coverage>=7"]
 vector-numpy = ["numpy>=1.26"]

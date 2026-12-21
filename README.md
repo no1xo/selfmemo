@@ -1221,3 +1221,25 @@ results_by_query = rag.search_hybrid_batch(
 ```
 
 The outer result list follows query order; each inner list contains that query's fused ranking. Existing vector stores without batch support retain the compatible single-query fallback.
+
+
+## Local browser test console
+
+Install the package, then start the dependency-free test console:
+
+```bash
+python -m pip install .
+selfmemo-web --host 127.0.0.1 --port 8765 --data-dir ./.selfmemo-console
+```
+
+Open `http://127.0.0.1:8765`. The console is a technical test surface, not a customer-facing product. It calls the real Python APIs for persistent learning, memory lifecycle, evidence/claims, confidence/abstention, lexical RAG, and provider-neutral learning-augmented generation. Data is written to separate local SQLite databases under the selected data directory.
+
+Security and test boundaries:
+- The server accepts loopback bind addresses only, checks loopback clients and same-origin writes, has no CORS allowance, limits JSON request bodies, and exposes an explicit operation allowlist rather than arbitrary Python or filesystem execution.
+- The built-in stores are opened locally. No telemetry, model download, or cloud service is started.
+- Local generation requires an already-running llama.cpp OpenAI-compatible server on loopback. The console does not launch a model or accept remote inference endpoints.
+- Semantic/vector retrieval and optional SQL/vector adapters require explicit provider construction and are marked unavailable until configured.
+- Assessor names and correctness labels are caller-supplied values. The console does not authenticate reviewers or turn synthetic/manual inputs into independent truth labels.
+- The existing capture/review/replay factuality runner remains the evaluation workflow; Stages 4 and 5 are not replaced by this UI.
+
+The UI intentionally uses plain HTML/JavaScript and the Python standard library. No frontend build chain or additional runtime dependency is required.

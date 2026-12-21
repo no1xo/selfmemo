@@ -580,3 +580,14 @@ This section supersedes the prior current-state snapshot. Earlier sections remai
 - Changed paths: `src/selfmemo/learning_context.py`, `tests/test_learning_context.py`, and this handoff checkpoint.
 - The provider-neutral persistence/generation vertical slice, offline quickstart, replay path, and local factuality runner CLI already have focused end-to-end or command-dispatch coverage. No further software work should be invented merely to keep development active.
 - Next actionable acceptance work requires the exact local model/runtime and independently authenticated human reviewers; Stages 4 and 5 remain owner-controlled. Do not reopen the closed Qwen capture/resume workstream.
+
+
+## Owner-authorized local test console — initial implementation
+
+- The project owner explicitly authorized a simple browser UI whose sole purpose is to exercise Selfmemo application capabilities; it is not a customer-facing product or a new project objective.
+- Initial implementation is isolated in `src/selfmemo/web_console.py`, with a `selfmemo-web` entry point and focused tests. It uses only the Python standard library and existing Selfmemo APIs.
+- The initial vertical slice exposes persistent learning and rule lifecycle, context assembly, memory lifecycle, evidence/claim verification and assessment, confidence/calibration/abstention, lexical RAG, and loopback-only llama.cpp generation. All exposed operations route to actual package APIs.
+- Local SQLite stores are separate and durable under a caller-selected data directory. The HTTP server binds only to loopback, checks loopback clients and same-origin writes, has no CORS allowance, limits request bodies, and uses an explicit operation allowlist.
+- Semantic/vector retrieval, optional SQL/vector adapters, multimodal pipelines, training artifacts, and the full evaluation/review CLI workflow are not represented as working UI operations until their real configuration and safe operator contracts are integrated. The UI must label prerequisites rather than simulate success.
+- Assessor labels and names remain caller-supplied metadata; the console does not authenticate reviewers or create independent truth labels. It does not replace the factuality runner or owner-controlled Stages 4 and 5.
+- Continue only within this explicitly approved test-console scope. Preserve provider neutrality, provenance, evidence integrity, abstention, local-first behavior, and the existing Stage 3 closure. No new factuality claims.
