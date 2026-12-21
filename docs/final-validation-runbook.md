@@ -27,7 +27,8 @@ Use an immutable upstream commit SHA, not a moving branch name such as
 - Pin the model file SHA-256, llama.cpp commit/build, quantization, context
   length, GPU offload, thread count, and server options.
 - Record operating system, CPU/GPU model, RAM/VRAM, and relevant runtime
-  versions.
+  versions in a versioned sidecar JSON. Hash that sidecar and retain it with the
+  evaluation plan, run report, review queues, and gate artifact.
 - Use a deterministic generation configuration where supported (for example,
   temperature zero and a fixed seed). Record that seed reproducibility does
   not guarantee bitwise-identical GPU inference across different hardware or
@@ -64,8 +65,11 @@ policy. The project owner/review protocol must justify:
   observation count.
 
 Create `FactualityEvaluationPlan` with the exact code revision and generation
-configuration. Preserve the plan artifact and SHA-256. The plan hash must be
-passed to the reproducible run; the quality gate rejects an unbound run.
+configuration. Persist the plan as JSON (for example, serialize
+`dataclasses.asdict(plan)`) alongside a runtime sidecar containing the model
+artifact SHA-256, llama.cpp build revision, hardware, and server options. Preserve
+the plan SHA-256. The plan hash must be passed to the reproducible run; the
+quality gate rejects an unbound run.
 
 ## 3. Capture exact baseline and augmented outputs
 
