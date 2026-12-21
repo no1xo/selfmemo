@@ -26,6 +26,21 @@ def _text(value: object, name: str) -> str:
     return value.strip()
 
 
+def _valid_source_uri(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        parsed = urlsplit(value)
+        return (
+            parsed.scheme in {"https", "http"}
+            and bool(parsed.hostname)
+            and parsed.username is None
+            and parsed.password is None
+        )
+    except ValueError:
+        return False
+
+
 def _file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -58,7 +73,10 @@ def capture_host_metadata() -> dict[str, object]:
 
 
 def _reject_secret_fields(value: object, path: str = "server_options") -> None:
-    forbidden_fragments = ("password", "token", "secret", "credential", "authorization", "api_key", "apikey", "private_key", "access_key")
+    forbidden_fragments = (
+        "password", "token", "secret", "credential", "authorization",
+        "api_key", "apikey", "private_key", "access_key",
+    )
     if isinstance(value, Mapping):
         for key, child in value.items():
             normalized = re.sub(r"[^a-z0-9]+", "_", key.lower()) if isinstance(key, str) else ""
@@ -66,7 +84,13 @@ def _reject_secret_fields(value: object, path: str = "server_options") -> None:
                 raise ValueError(f"{path} contains a secret-bearing field")
             _reject_secret_fields(child, f"{path}.{key}")
     elif isinstance(value, str):
-        if Path(value).is_absolute() or value.startswith("\\\\") or re.match(r"^[A-Za-z]:[\\/]", value):
+        normalized_path = value.replace("\\", "/")
+        if (
+            Path(value).is_absolute()
+            or value.startswith("\\\\")
+            or re.match(r"^[A-Za-z]:[\\/]", value)
+            or normalized_path.startswith("~/")
+        ):
             raise ValueError(f"{path} contains an absolute local path")
     elif isinstance(value, (list, tuple)):
         for index, child in enumerate(value):
@@ -108,18 +132,17 @@ class ModelRuntimeManifest:
             raise ValueError("runtime_binary_path must identify a non-empty runtime file")
 
         model_uri = _text(model_source_uri, "model_source_uri")
-        parsed_uri = urlsplit(model_uri)
-        if parsed_uri.scheme not in {"https", "http"} or not parsed_uri.hostname or parsed_uri.username or parsed_uri.password:
+        if not _valid_source_uri(model_uri):
             raise ValueError("model_source_uri must be an HTTP(S) URL without embedded credentials")
         model_revision = _text(model_source_revision, "model_source_revision")
         if re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", model_revision) is None:
-            raise ValueError("model_source_revision must be a 7-64 character hexadecimal revision")
+            raise ValueError("model_source_revision must be a full 40- or 64-character hexadecimal revision")
         license_name = _text(model_license, "model_license")
         runtime_id = _text(runtime_name, "runtime_name")
         runtime_ver = _text(runtime_version, "runtime_version")
         runtime_rev = _text(runtime_revision, "runtime_revision")
         if re.fullmatch(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})", runtime_rev) is None:
-            raise ValueError("runtime_revision must be a 7-64 character hexadecimal revision")
+            raise ValueError("runtime_revision must be a full 40- or 64-character hexadecimal revision")
         if hardware is not None and not isinstance(hardware, Mapping):
             raise TypeError("hardware must be a mapping")
         if server_options is not None and not isinstance(server_options, Mapping):
@@ -184,6 +207,7 @@ class ModelRuntimeManifest:
         return result
 
     def verify(self) -> bool:
+        """Verify schema, metadata safety, and canonical manifest digest."""
         if not isinstance(self.manifest_sha256, str) or re.fullmatch(r"[0-9a-f]{64}", self.manifest_sha256) is None:
             return False
         try:
@@ -206,9 +230,10 @@ class ModelRuntimeManifest:
                     return False
                 if not isinstance(filename, str) or not filename or Path(filename).name != filename or "/" in filename or "\\" in filename:
                     return False
-            for field in ("source_uri", "license"):
-                if not isinstance(model.get(field), str) or not model[field].strip():
-                    return False
+            if not _valid_source_uri(model.get("source_uri")):
+                return False
+            if not isinstance(model.get("license"), str) or not model["license"].strip():
+                return False
             for field in ("name", "version"):
                 if not isinstance(runtime.get(field), str) or not runtime[field].strip():
                     return False
