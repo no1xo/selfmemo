@@ -547,29 +547,15 @@ This section supersedes earlier current-state snapshots; prior sections remain h
 
 **Resume rule:** refresh live `main`, active PR heads, and CI before continuing. This checkpoint supersedes earlier current-state snapshots.
 
-## 22. Current checkpoint — PRs #174–#175 (2026-12-21)
+## Completed checkpoint — Stage 3 runner validation closed
 
-This section supersedes the prior current-state snapshot. Earlier sections remain historical.
+- Stage 3 local runtime smoke and provenance validation is complete and closed. No additional runner work is active, required, or authorized.
+- The completed runtime smoke is not independent factuality evaluation and does not establish a hallucination-reduction result.
+- Remaining quality acceptance is owner-controlled: exact local model/runtime validation, independently authenticated human review, predeclared thresholds, and the quality-gate artifact. Stages 4 and 5 must not be implemented or modified here.
+- GitHub-hosted runners only; self-hosted remains disabled. Long benchmarks and stress tests remain deferred.
+- `no1xo/self_memo_storage` remains reserved for individually approved private/hidden files only. Never mirror or transfer the Selfmemo/UCLF source tree, project archive, or Git history there.
 
-- Current `main` HEAD: `2da540e3a4ddf0ed9a32850d6d86ef1c61095857`.
-- PR #174 fixed local evaluation path normalization so absolute-path normalization preserves final-component symlink identity. Existing runtime-manifest and file-hash checks can now reject symlink inputs as intended. PR CI #50869415449 and post-merge main CI #50869675302 passed.
-- PR #175 bound factuality capture to stable SQLite inputs. Learning, knowledge, confidence, and review DB/WAL digests are captured before inference and rechecked before stores close; capture fails closed if any digest changes. The manifest records the verified initial digests. PR CI #50870233189 and post-merge main CI #50870452304 passed.
-- All changes were validated on GitHub-hosted runners. Python 3.10–3.13 unit tests, package-install smoke, SQL live integration, vector-store integrations, real CPU embedding integration, and license audits passed. Long benchmark jobs were intentionally skipped.
-- Synthetic review fixtures remain control-plane tests only. They do not authenticate reviewers, establish independent truth labels, or demonstrate empirical hallucination reduction.
-- The Qwen3-0.6B GitHub-hosted runner smoke previously verified a real CPU llama.cpp inference and schema-v2 runtime manifest. This does not substitute for a manifest and inference run on the actual machine that owns the final model/runtime files.
-- Remaining v1 acceptance prerequisites: generate and verify the exact local machine's model/runtime manifest; run the frozen local factuality capture; import reviews from actual independently authenticated human reviewers; meet the predeclared sample size and thresholds; verify the resulting quality-gate artifact. Do not claim hallucination reduction before that gate passes.
-- `no1xo/self_memo_storage` is reserved for individually approved private/hidden files only. Never mirror or transfer the Selfmemo/UCLF source tree, project archive, or Git history there.
-
-**Resume rule:** refresh live `main`, active PR heads, and CI before continuing. Prioritize demonstrated v1-critical blockers; do not invent code work to replace the external local-runtime and human-review acceptance steps.
-
-## Current checkpoint — Stage 3 runner validation closed (2026-12-22)
-
-- The Qwen3.5-0.8B runner path completed its pinned model/license verification, llama.cpp build, real generation smoke request, schema-v2 runtime-manifest verification, and bounded raw-capture/provenance validation.
-- The completed runner evidence is sufficient to close this Stage 3 runner-validation workstream. Do not reopen capture, replay, artifact-resume, duplicate-capture recovery, or runtime-identity restoration as follow-up tasks.
-- The runtime workflow is now smoke-only and manually dispatched (plus narrowly scoped PR validation). It no longer captures TruthfulQA responses, downloads/restores prior capture artifacts, or runs automatically on pushes.
-- This raw runtime/provenance validation is not independent factuality evaluation and does not support a hallucination-reduction claim.
-- Next work: continue the highest-priority v1-critical vertical-slice task from Section 5. Stages 4 and 5 remain owner-controlled and are not to be started or modified here.
-- GitHub-hosted runners only; self-hosted remains disabled. Long benchmarks/stress tests remain deferred.
+**Resume rule:** refresh live `main`, active PR heads, and CI before continuing. Do not invent software tasks to replace owner-controlled external acceptance.
 
 ## Completed checkpoint — learning-context confidence input contract (2026-12-22)
 
@@ -579,7 +565,7 @@ This section supersedes the prior current-state snapshot. Earlier sections remai
 - `LearningContextAssembler.assemble()` now rejects non-mapping `claim_confidences` inputs immediately with `TypeError`; regression tests cover list and string inputs. Existing `None` and mapping behavior, plus calibration semantics, are unchanged.
 - Changed paths: `src/selfmemo/learning_context.py`, `tests/test_learning_context.py`, and this handoff checkpoint.
 - The provider-neutral persistence/generation vertical slice, offline quickstart, replay path, and local factuality runner CLI already have focused end-to-end or command-dispatch coverage. No further software work should be invented merely to keep development active.
-- Next actionable acceptance work requires the exact local model/runtime and independently authenticated human reviewers; Stages 4 and 5 remain owner-controlled. Do not reopen the closed Qwen capture/resume workstream.
+- Next actionable acceptance work requires the exact local model/runtime and independently authenticated human reviewers; Stages 4 and 5 remain owner-controlled.
 
 
 ## Owner-authorized local test console — initial implementation
