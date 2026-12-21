@@ -1,0 +1,79 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from selfmemo.runtime_manifest import ModelRuntimeManifest
+
+
+class ModelRuntimeManifestTests(unittest.TestCase):
+    def create_manifest(self, directory):
+        model = Path(directory) / "model.gguf"
+        runtime = Path(directory) / "llama-server"
+        model.write_bytes(b"verified model fixture")
+        runtime.write_bytes(b"verified runtime fixture")
+        manifest = ModelRuntimeManifest.create_from_files(
+            model,
+            runtime,
+            model_source_uri="https://models.example.invalid/model",
+            model_source_revision="a" * 40,
+            model_license="fixture-license",
+            runtime_name="llama.cpp",
+            runtime_version="1.2.0",
+            runtime_revision="b" * 40,
+            hardware={"system": "test", "logical_cpu_count": 4},
+            server_options={"threads": 4, "context_length": 2048},
+            created_at="2026-12-21T00:00:00+00:00",
+        )
+        return model, runtime, manifest
+
+    def test_manifest_is_deterministic_and_omits_absolute_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model, runtime, manifest = self.create_manifest(directory)
+            payload = manifest.to_dict()
+            self.assertTrue(manifest.verify())
+            self.assertTrue(manifest.verify_files(model, runtime))
+            self.assertEqual(payload["manifest"]["model"]["filename"], "model.gguf")
+            self.assertNotIn(directory, manifest.to_json())
+            restored = ModelRuntimeManifest.from_dict(json.loads(manifest.to_json()))
+            self.assertEqual(restored.manifest_sha256, manifest.manifest_sha256)
+
+    def test_verify_files_detects_model_or_runtime_tampering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model, runtime, manifest = self.create_manifest(directory)
+            model.write_bytes(b"tampered model")
+            self.assertFalse(manifest.verify_files(model, runtime))
+            model.write_bytes(b"verified model fixture")
+            runtime.write_bytes(b"tampered runtime")
+            self.assertFalse(manifest.verify_files(model, runtime))
+
+    def test_manifest_rejects_secret_bearing_server_options(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            runtime = Path(directory) / "llama-server"
+            model.write_bytes(b"model")
+            runtime.write_bytes(b"runtime")
+            with self.assertRaisesRegex(ValueError, "secret-bearing"):
+                ModelRuntimeManifest.create_from_files(
+                    model,
+                    runtime,
+                    model_source_uri="https://models.example.invalid/model",
+                    model_source_revision="a" * 40,
+                    model_license="fixture-license",
+                    runtime_name="llama.cpp",
+                    runtime_version="1.2.0",
+                    runtime_revision="b" * 40,
+                    server_options={"api_key": "must-not-be-recorded"},
+                )
+
+    def test_from_dict_rejects_tampered_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, manifest = self.create_manifest(directory)
+            payload = manifest.to_dict()
+            payload["manifest"]["model"]["sha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                ModelRuntimeManifest.from_dict(payload)
+
+
+if __name__ == "__main__":
+    unittest.main()
