@@ -209,9 +209,13 @@ class ReviewedAssessmentWorkflow:
     def coverage(self, queue_content: str) -> ReviewQueueSummary:
         """Return reviewed/pending counts without treating pending items as labels."""
         queue = self._load_queue(queue_content)
-        reviewed = sum(
-            self.store.get_by_digest(case_id, str(task["response_sha256"])) is not None
-            for case_id, task in queue.items()
-        )
+        reviewed = 0
+        for case_id, task in queue.items():
+            record = self.store.get_by_digest(case_id, str(task["response_sha256"]))
+            if (
+                record is not None
+                and self.reviewer_roles.get(record.assessed_by) == record.assessor_role
+            ):
+                reviewed += 1
         total = len(queue)
         return ReviewQueueSummary(total, reviewed, total - reviewed)
