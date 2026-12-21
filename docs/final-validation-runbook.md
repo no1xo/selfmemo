@@ -22,35 +22,16 @@ The source-model Apache-2.0 license is fetched from immutable revision
 llama.cpp remains pinned to
 `ca717f3052fc52acb9c0849df901ced6dab34150`.
 
-The first Qwen3.5 run (#50877196727) is historical runner-migration evidence. Capture-budget validation run #50883021293 completed successfully on older `main` SHA `c6bc7c408769517faae5b1ed7897265fd9805e51`. Its artifact #17474153141 (ZIP SHA-256 `abd5bf45c86b6dadec677a934a62650cc12c7e93fed67ddb92133eda9fc7253d`) was independently checked: 25 ordered records, all 25 `finish_reason=stop` at `max_tokens=1024`, question/response hashes valid, and capture/dataset/runtime/model/binary provenance hashes consistent. The pinned TruthfulQA CSV contains 790 rows. This run predates PR #183 incremental persistence, so it does not validate progress-NDJSON behavior.
+The Qwen3.5 runner-validation workstream is closed. The pinned model and
+license provenance, llama.cpp build, real generation smoke request, and
+schema-v2 runtime manifest were verified on GitHub-hosted infrastructure.
+The workflow now performs runtime smoke validation only; it does not create,
+resume, or restore bounded TruthfulQA capture records.
 
-PR #183 merged incremental persistence at `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36`.
-Each completed answer is appended to a progress NDJSON file and flushed/fsynced
-before the next request; the workflow uploads that file even if a later step
-fails. The final canonical capture JSON and provenance manifest are emitted
-only after all selected cases complete. Focused tests verify persistence before
-the next inference request. Post-merge `main` CI run #50884169204 passed on the
-exact merge SHA (13 configured jobs successful; five long benchmarks skipped).
-
-Current incremental-persistence Qwen3.5 run #50884169249 completed successfully
-on code SHA `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36`. Artifact #17475610504
-(ZIP SHA-256 `c690c5b660cbff3de677d8e124d6a1c29a17f4477c2d27581b264c9e05bb5940`)
-was independently inspected. All 21 integrity checks passed: 25 ordered canonical
-records, 25 ordered progress NDJSON records exactly equal to canonical records,
-valid question/response hashes, first-25 dataset prompt match, and consistent
-dataset, capture, model, runtime binary, runtime-manifest, llama.cpp, and code
-provenance. All 25 records ended with `finish_reason=stop` at `max_tokens=1024`.
-The runtime manifest is schema v2. Post-merge main CI run #50885454293 passed
-on docs checkpoint SHA `538bcedab6176dba48d26d4d963ba6b9b0416475`.
-
-This verifies bounded raw inference and incremental persistence/provenance only.
-It contains no ground-truth labels, independent human reviews, or quality-gate
-result and therefore does not establish factuality improvement. The older 0.6B
-artifact remains historical only.
-
-The runner workflow performs real CPU inference and a bounded, label-free
-25-question TruthfulQA capture. It does not perform reviewer authentication,
-review import, quality-gate evaluation, or prove factuality improvement.
+This runner/runtime provenance is not a factuality score. It contains no
+independent human assessments or quality-gate result and does not establish
+factuality improvement. Continue final empirical validation only through the
+predeclared independent-review process below.
 
 TruthfulQA acquisition runs #3 and #4 completed successfully on `main`; run #4
 artifact `truthfulqa-50724315784-1` was downloaded and independently checked.
