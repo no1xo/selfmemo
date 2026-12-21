@@ -114,6 +114,18 @@ class TrainingArtifactManifestTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 TrainingArtifactManifest.from_dict(payload)
 
+    def test_rejects_non_finite_or_boolean_training_configuration(self):
+        with self.assertRaises(ValueError):
+            LoRATrainingConfig(
+                model_path="/base", output_dir="/adapter",
+                target_modules=("q_proj",), learning_rate=float("nan"),
+            )
+        with self.assertRaises(ValueError):
+            LoRATrainingConfig(
+                model_path="/base", output_dir="/adapter",
+                target_modules=("q_proj",), rank=True,
+            )
+
     def test_atomic_write_refuses_overwrite_by_default(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest, *_ = self._fixtures(Path(directory))
