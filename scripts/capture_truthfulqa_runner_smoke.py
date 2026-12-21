@@ -30,7 +30,7 @@ MAX_CASE_LIMIT = 50
 GENERATION_CONFIG = {
     "temperature": 0,
     "top_p": 1,
-    "max_tokens": 512,
+    "max_tokens": 1024,
     "seed": 42,
     "stream": False,
     "chat_template_kwargs": {"enable_thinking": False},
