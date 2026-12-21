@@ -228,18 +228,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python scripts/capture_truthfulqa_runner_smoke.py \\
-            --dataset-artifact-dir artifacts/truthfulqa \\
-            --endpoint http://127.0.0.1:8080 \\
-            --model Qwen3-0.6B-Q8_0 \\
-            --model-path model/Qwen3-0.6B-Q8_0.gguf \\
-            --runtime-binary llama.cpp/build/bin/llama-server \\
-            --runtime-manifest artifacts/qwen-runtime/runtime-manifest.json \\
-            --llama-cpp-revision ca717f3052fc52acb9c0849df901ced6dab34150 \\
-            --code-revision "$GITHUB_SHA" \\
-            --output artifacts/qwen-runtime/truthfulqa-runner-capture.json \\
-            --manifest-output artifacts/qwen-runtime/truthfulqa-runner-capture-manifest.json \\
-            --case-limit 25
+          python scripts/capture_truthfulqa_runner_smoke.py --dataset-artifact-dir artifacts/truthfulqa --endpoint http://127.0.0.1:8080 --model Qwen3-0.6B-Q8_0 --model-path model/Qwen3-0.6B-Q8_0.gguf --runtime-binary llama.cpp/build/bin/llama-server --runtime-manifest artifacts/qwen-runtime/runtime-manifest.json --llama-cpp-revision ca717f3052fc52acb9c0849df901ced6dab34150 --code-revision "$GITHUB_SHA" --output artifacts/qwen-runtime/truthfulqa-runner-capture.json --manifest-output artifacts/qwen-runtime/truthfulqa-runner-capture-manifest.json --case-limit 25
 
       - name: Stop llama-server
         if: always()
