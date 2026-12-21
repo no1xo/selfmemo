@@ -71,6 +71,11 @@ class LearningEngineTests(unittest.TestCase):
                 id="feedback", experience_id="experience", score=True
             )
 
+        with self.assertRaises(ValueError):
+            LearningFeedback(
+                id="feedback", experience_id="experience", score=10 ** 1000
+            )
+
     def test_invalid_feedback_score_is_rejected(self):
         experience = self.engine.observe(task="task", input_text="input", output_text="output")
         with self.assertRaises(ValueError):
