@@ -51,9 +51,14 @@ class EvidenceSource:
         for name in ("id", "source_uri", "source_type", "excerpt"):
             _required(getattr(self, name), name)
         if self.checksum_sha256 is not None:
+            if not isinstance(self.checksum_sha256, str):
+                raise TypeError("checksum_sha256 must be a string")
             digest = self.checksum_sha256.lower()
             if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
                 raise ValueError("checksum_sha256 must be a 64-character hexadecimal SHA-256 digest")
+            expected = hashlib.sha256(self.excerpt.encode("utf-8")).hexdigest()
+            if digest != expected:
+                raise ValueError("checksum_sha256 must match the SHA-256 digest of excerpt")
             object.__setattr__(self, "checksum_sha256", digest)
         object.__setattr__(self, "retrieved_at", _timestamp(self.retrieved_at))
         object.__setattr__(self, "metadata", dict(self.metadata))

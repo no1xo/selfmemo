@@ -79,6 +79,39 @@ class EvidenceKnowledgeTests(unittest.TestCase):
         expected = hashlib.sha256(b"The protocol requires signed requests.").hexdigest()
         self.assertEqual(self.evidence.checksum_sha256, expected)
 
+    def test_explicit_evidence_checksum_must_match_captured_excerpt(self):
+        with self.assertRaisesRegex(ValueError, "must match"):
+            EvidenceSource(
+                id="forged-evidence",
+                source_uri="https://example.org/spec",
+                source_type="documentation",
+                excerpt="The protocol requires signed requests.",
+                checksum_sha256="0" * 64,
+            )
+
+    def test_evidence_checksum_rejects_non_string_values(self):
+        with self.assertRaisesRegex(TypeError, "must be a string"):
+            EvidenceSource(
+                id="invalid-evidence",
+                source_uri="https://example.org/spec",
+                source_type="documentation",
+                excerpt="The protocol requires signed requests.",
+                checksum_sha256=123,
+            )
+
+    def test_explicit_uppercase_evidence_checksum_is_normalized(self):
+        import hashlib
+        digest = hashlib.sha256(b"Captured excerpt").hexdigest()
+        item = EvidenceSource(
+            id="uppercase-evidence",
+            source_uri="https://example.org/spec",
+            source_type="documentation",
+            excerpt="Captured excerpt",
+            checksum_sha256=digest.upper(),
+        )
+        self.assertEqual(item.checksum_sha256, digest)
+
+
     def test_assessment_requires_actor_and_rationale(self):
         self.store.add_claim(self.claim())
         with self.assertRaises(ValueError):
