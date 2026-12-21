@@ -143,8 +143,15 @@ class ReplayGenerationProvider:
                 usage=result.baseline_usage,
             )))
             if result.abstained:
-                if result.augmented_response is not None:
-                    raise ValueError(f"abstained case {case.id!r} must not contain an augmented response")
+                if any(value is not None for value in (
+                    result.augmented_response,
+                    result.augmented_provider,
+                    result.augmented_model,
+                    result.augmented_usage,
+                )):
+                    raise ValueError(
+                        f"abstained case {case.id!r} must not contain augmented response metadata"
+                    )
                 continue
             if not isinstance(result.augmented_response, str):
                 raise ValueError(f"augmented response for {case.id!r} is missing")
