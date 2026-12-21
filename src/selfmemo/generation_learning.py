@@ -490,7 +490,8 @@ class FactualityEvaluator:
                 if feedback_recorder is not None:
                     predicted_confidence = (
                         confidence_extractor(augmented.response)
-                        if confidence_extractor is not None else None
+                        if confidence_extractor is not None and (case.expected_claims or case.acceptable_answers)
+                        else None
                     )
                     feedback_result = feedback_recorder.record(
                         case=case,
