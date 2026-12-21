@@ -274,8 +274,21 @@ class AbstentionPolicy:
             return self.decide(
                 confidence, evidence_verified=False, contradiction_free=False, scope=scope
             )
-        contradictions = knowledge_store.find_contradictions(claim_id)
+        # A verified status is not sufficient: the referenced evidence may
+        # have been altered since assessment. Recompute its integrity and
+        # contradiction state at the factuality decision boundary.
+        verification = knowledge_store.verify_claim(claim_id)
+        if verification.status == "conflicted":
+            return self.decide(
+                confidence, evidence_verified=True,
+                contradiction_free=False, scope=scope,
+            )
+        if verification.status != "evidence_intact_not_truth":
+            return self.decide(
+                confidence, evidence_verified=False,
+                contradiction_free=True, scope=scope,
+            )
         return self.decide(
             confidence, evidence_verified=True,
-            contradiction_free=not contradictions, scope=scope,
+            contradiction_free=True, scope=scope,
         )
