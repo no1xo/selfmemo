@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 
 from selfmemo.generation_learning import (
     FactualityCaseResult,
@@ -143,6 +144,14 @@ class ReproducibleFactualityRunTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "case IDs/order"):
             self.create(dataset=wrong_dataset)
+
+    def test_rejects_metrics_that_do_not_match_case_assessments(self):
+        report = replace(
+            self.report,
+            augmented=replace(self.report.augmented, factual_precision=0.5),
+        )
+        with self.assertRaisesRegex(ValueError, "metrics do not match"):
+            self.create(report=report)
 
     def test_rejects_feedback_side_effects_in_evaluation_report(self):
         original = self.report.cases[0]
