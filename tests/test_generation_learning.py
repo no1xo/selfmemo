@@ -294,6 +294,55 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
             {SUPPORTED: ("security-evidence",)},
         )
 
+    def test_evidence_bound_assessor_rejects_tampered_verified_evidence(self):
+        knowledge = SQLiteKnowledgeStore()
+        try:
+            knowledge.add_evidence(EvidenceSource.from_content(
+                source_uri="https://example.org/security",
+                source_type="official-documentation",
+                content=SUPPORTED,
+                evidence_id="tampered-security-evidence",
+            ))
+            knowledge.add_claim(KnowledgeClaim(
+                id="tampered-security-claim",
+                statement=SUPPORTED,
+                proposition_key="service requires signed requests",
+                polarity=True,
+                evidence_ids=("tampered-security-evidence",),
+            ))
+            knowledge.assess_claim(
+                "tampered-security-claim",
+                status="verified",
+                assessed_by="synthetic-test-reviewer",
+                rationale="Synthetic test fixture; not an independent truth assessment.",
+            )
+            with knowledge._connection:
+                knowledge._connection.execute(
+                    "UPDATE evidence_sources SET excerpt=? WHERE id=?",
+                    ("Altered persisted evidence.", "tampered-security-evidence"),
+                )
+
+            class Assessor:
+                def assess(self, case, response_text):
+                    return FactualityAssessment(
+                        asserted_claims=(SUPPORTED,),
+                        supported_claims=(SUPPORTED,),
+                        unsupported_claims=(),
+                        unverifiable_claims=(),
+                    )
+
+            result = EvidenceBoundFactualityAssessor(
+                Assessor(), knowledge
+            ).assess(
+                FactualityCase("tampered-evidence", "service signed requests"),
+                SUPPORTED,
+            )
+            self.assertEqual(result.supported_claims, ())
+            self.assertEqual(result.unverifiable_claims, (SUPPORTED,))
+            self.assertEqual(result.evidence_ids_by_claim, {})
+        finally:
+            knowledge.close()
+
     def test_evidence_bound_assessor_rejects_conflicted_verified_claim(self):
         self.knowledge.add_claim(KnowledgeClaim(
             id="signed-request-opposite",

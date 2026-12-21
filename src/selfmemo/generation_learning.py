@@ -349,8 +349,8 @@ class EvidenceBoundFactualityAssessor:
             raise TypeError("assessor must implement assess(case, response_text)")
         if not callable(getattr(knowledge_store, "search_claims", None)):
             raise TypeError("knowledge_store must implement search_claims(...)")
-        if not callable(getattr(knowledge_store, "find_contradictions", None)):
-            raise TypeError("knowledge_store must implement find_contradictions(...)")
+        if not callable(getattr(knowledge_store, "verify_claim", None)):
+            raise TypeError("knowledge_store must implement verify_claim(...)")
         self.assessor = assessor
         self.knowledge_store = knowledge_store
 
@@ -375,7 +375,8 @@ class EvidenceBoundFactualityAssessor:
                 claim for claim in exact
                 if claim.status == "verified"
                 and bool(claim.evidence_ids)
-                and not self.knowledge_store.find_contradictions(claim.id)
+                and self.knowledge_store.verify_claim(claim.id).status
+                == "evidence_intact_not_truth"
             ]
             if not verified:
                 unverifiable.append(statement)
