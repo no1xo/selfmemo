@@ -546,3 +546,19 @@ This section supersedes earlier current-state snapshots; prior sections remain h
 - Preserve all constraints: GitHub-hosted runners only; self-hosted runner disabled; exact tested PR head and required checks before merge; verify post-merge main CI; synthetic labels never serve as ground truth; no paid, irreversible, or scope-expanding operation without approval.
 
 **Resume rule:** refresh live `main`, active PR heads, and CI before continuing. This checkpoint supersedes earlier current-state snapshots.
+
+## 22. Current checkpoint — PRs #174–#175 (2026-12-21)
+
+This section supersedes the prior current-state snapshot. Earlier sections remain historical.
+
+- Current `main` HEAD: `2da540e3a4ddf0ed9a32850d6d86ef1c61095857`.
+- PR #174 fixed local evaluation path normalization so absolute-path normalization preserves final-component symlink identity. Existing runtime-manifest and file-hash checks can now reject symlink inputs as intended. PR CI #50869415449 and post-merge main CI #50869675302 passed.
+- PR #175 bound factuality capture to stable SQLite inputs. Learning, knowledge, confidence, and review DB/WAL digests are captured before inference and rechecked before stores close; capture fails closed if any digest changes. The manifest records the verified initial digests. PR CI #50870233189 and post-merge main CI #50870452304 passed.
+- All changes were validated on GitHub-hosted runners. Python 3.10–3.13 unit tests, package-install smoke, SQL live integration, vector-store integrations, real CPU embedding integration, and license audits passed. Long benchmark jobs were intentionally skipped.
+- Synthetic review fixtures remain control-plane tests only. They do not authenticate reviewers, establish independent truth labels, or demonstrate empirical hallucination reduction.
+- The Qwen3-0.6B GitHub-hosted runner smoke previously verified a real CPU llama.cpp inference and schema-v2 runtime manifest. This does not substitute for a manifest and inference run on the actual machine that owns the final model/runtime files.
+- Remaining v1 acceptance prerequisites: generate and verify the exact local machine's model/runtime manifest; run the frozen local factuality capture; import reviews from actual independently authenticated human reviewers; meet the predeclared sample size and thresholds; verify the resulting quality-gate artifact. Do not claim hallucination reduction before that gate passes.
+- `no1xo/self_memo_storage` is reserved for individually approved private/hidden files only. Never mirror or transfer the Selfmemo/UCLF source tree, project archive, or Git history there.
+
+**Resume rule:** refresh live `main`, active PR heads, and CI before continuing. Prioritize demonstrated v1-critical blockers; do not invent code work to replace the external local-runtime and human-review acceptance steps.
+
