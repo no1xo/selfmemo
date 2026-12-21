@@ -2243,29 +2243,47 @@ class DBAPIStorageProvider:
                 "VALUES (%s, '', CURRENT_TIMESTAMP(6), 0)"
             )
             expiry = "DATE_ADD(CURRENT_TIMESTAMP(6), INTERVAL %s SECOND)"
-        with self._transaction() as connection:
-            self._execute(connection, insert, (lease_name,))
-            rows, _ = self._execute(connection,
-                "SELECT owner_id, fencing_token, "
-                "CASE WHEN lease_until <= " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)") + " THEN 1 ELSE 0 END AS expired "
-                "FROM selfmemo_coordination_leases WHERE lease_name=%s FOR UPDATE",
-                (lease_name,))
-            if not rows:
-                raise RuntimeError("coordination lease row disappeared during acquisition")
-            row = rows[0]
-            current_owner = str(row["owner_id"])
-            token = int(row["fencing_token"])
-            expired = bool(row["expired"])
-            if not expired and current_owner != owner_id:
-                return None
-            if expired:
-                token += 1
-            sql = (
-                "UPDATE selfmemo_coordination_leases SET owner_id=%s, lease_until=" + expiry
-                + ", fencing_token=%s WHERE lease_name=%s"
-            )
-            self._execute(connection, sql, (owner_id, float(ttl_seconds), token, lease_name))
-            return {"lease_name": lease_name, "owner_id": owner_id, "fencing_token": token}
+        def acquire_once() -> dict[str, object] | None:
+            with self._transaction() as connection:
+                self._execute(connection, insert, (lease_name,))
+                rows, _ = self._execute(connection,
+                    "SELECT owner_id, fencing_token, "
+                    "CASE WHEN lease_until <= " + ("clock_timestamp()" if self.dialect == "postgresql" else "CURRENT_TIMESTAMP(6)") + " THEN 1 ELSE 0 END AS expired "
+                    "FROM selfmemo_coordination_leases WHERE lease_name=%s FOR UPDATE",
+                    (lease_name,))
+                if not rows:
+                    raise RuntimeError("coordination lease row disappeared during acquisition")
+                row = rows[0]
+                current_owner = str(row["owner_id"])
+                token = int(row["fencing_token"])
+                expired = bool(row["expired"])
+                if not expired and current_owner != owner_id:
+                    return None
+                if expired:
+                    token += 1
+                sql = (
+                    "UPDATE selfmemo_coordination_leases SET owner_id=%s, lease_until=" + expiry
+                    + ", fencing_token=%s WHERE lease_name=%s"
+                )
+                self._execute(connection, sql, (owner_id, float(ttl_seconds), token, lease_name))
+                return {"lease_name": lease_name, "owner_id": owner_id, "fencing_token": token}
+
+        # InnoDB may choose one concurrent INSERT IGNORE + SELECT FOR UPDATE
+        # contender as a deadlock victim. That transaction is rolled back, so
+        # retrying the complete, idempotent acquisition is safe.
+        for attempt in range(3):
+            try:
+                return acquire_once()
+            except Exception as exc:
+                args = getattr(exc, "args", ())
+                is_innodb_deadlock = (
+                    self.dialect in {"mysql", "mariadb"}
+                    and bool(args)
+                    and args[0] == 1213
+                )
+                if not is_innodb_deadlock or attempt == 2:
+                    raise
+        raise RuntimeError("unreachable coordination lease acquisition retry state")
 
     def renew_coordination_lease(
         self, lease_name: str, owner_id: str, fencing_token: int, *, ttl_seconds: float,

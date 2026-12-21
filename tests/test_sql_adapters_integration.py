@@ -286,6 +286,29 @@ class LiveSQLAdapterIntegrationTests(unittest.TestCase):
             self.assertFalse(expired_owner.release(expired_lease))
             self.assertTrue(replacement_owner.renew(replacement_lease, ttl_seconds=20))
             self.assertTrue(replacement_owner.release(replacement_lease))
+
+            # Two workers racing for the expired row must produce exactly one
+            # successor and one monotonic fencing-token increment.
+            contenders = (
+                SQLLeaseCoordinator(store, owner_id="worker-race-a"),
+                SQLLeaseCoordinator(peer, owner_id="worker-race-b"),
+            )
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                raced_leases = list(executor.map(
+                    lambda coordinator: coordinator.acquire(lease_name, ttl_seconds=20),
+                    contenders,
+                ))
+            raced_winners = [
+                (coordinator, raced_lease)
+                for coordinator, raced_lease in zip(contenders, raced_leases)
+                if raced_lease is not None
+            ]
+            self.assertEqual(len(raced_winners), 1)
+            race_winner, race_lease = raced_winners[0]
+            self.assertEqual(
+                race_lease.fencing_token, replacement_lease.fencing_token + 1
+            )
+            self.assertTrue(race_winner.release(race_lease))
         finally:
             peer.close()
             store.close()
