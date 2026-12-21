@@ -1722,6 +1722,8 @@ class DBAPIStorageProvider:
         if not isinstance(payload, dict):
             raise TypeError("payload must be a dictionary")
         if operation == "delete":
+            if payload:
+                raise ValueError("delete payload must be empty")
             return document_id, operation, None, []
         raw_doc = payload.get("document")
         raw_chunks = payload.get("chunks")
