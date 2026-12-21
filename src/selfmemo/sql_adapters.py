@@ -763,6 +763,11 @@ class DBAPIStorageProvider:
             if bool(rows[0]["documents_complete"]):
                 raise RuntimeError("document baseline staging is already complete")
             current_cursor = rows[0]["document_cursor"]
+            page_ids = [item.id.encode("utf-8") for item in page]
+            if any(left >= right for left, right in zip(page_ids, page_ids[1:])):
+                raise ValueError("document page IDs must be strictly increasing in database bytewise order")
+            if page_ids and current_cursor is not None and page_ids[0] <= current_cursor.encode("utf-8"):
+                raise ValueError("document page must start after the durable keyset cursor")
             if page and current_cursor is not None:
                 advances, _ = self._execute(connection,
                     f"SELECT CASE WHEN {self._keyset_parameter()}>{self._keyset_parameter()} "
@@ -818,6 +823,11 @@ class DBAPIStorageProvider:
             if bool(rows[0]["chunks_complete"]):
                 raise RuntimeError("chunk baseline staging is already complete")
             current_cursor = rows[0]["chunk_cursor"]
+            page_ids = [item.id.encode("utf-8") for item in page]
+            if any(left >= right for left, right in zip(page_ids, page_ids[1:])):
+                raise ValueError("chunk page IDs must be strictly increasing in database bytewise order")
+            if page_ids and current_cursor is not None and page_ids[0] <= current_cursor.encode("utf-8"):
+                raise ValueError("chunk page must start after the durable keyset cursor")
             if page and current_cursor is not None:
                 advances, _ = self._execute(connection,
                     f"SELECT CASE WHEN {self._keyset_parameter()}>{self._keyset_parameter()} "
