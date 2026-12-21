@@ -921,6 +921,23 @@ class DBAPIStorageProvider:
                 return False
             if sequence != cursor + 1:
                 raise ValueError("journal event sequence is not contiguous with the bootstrap checkpoint")
+            journal_rows, _ = self._execute(connection,
+                "SELECT document_id, operation, payload_json FROM selfmemo_replication_journal "
+                "WHERE sequence_value=%s", (sequence,))
+            if not journal_rows:
+                raise ValueError("journal event does not exist at the requested sequence")
+            journal = journal_rows[0]
+            persisted_payload = json.loads(journal["payload_json"])
+            if journal["document_id"] != document_id or journal["operation"] != operation:
+                raise ValueError("journal event identity does not match the persisted record")
+            if operation == "upsert":
+                if payload.get("document") != persisted_payload.get("document"):
+                    raise ValueError("journal event document does not match the persisted record")
+                # Chunk rows are read from the immutable journal table below;
+                # never trust caller-supplied chunk payloads for staging.
+                payload = persisted_payload
+            elif payload:
+                raise ValueError("journal delete payload does not match the persisted record")
             if operation == "delete":
                 self._execute(connection,
                     "DELETE FROM selfmemo_replication_bootstrap_chunks WHERE run_id=%s AND document_id=%s",
