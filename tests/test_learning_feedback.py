@@ -136,6 +136,16 @@ class AssessmentFeedbackRecorderTests(unittest.TestCase):
         self.assertEqual(result.feedback.score, 0.0)
         self.assertFalse(result.confidence_observation.correct)
 
+    def test_confidence_prediction_requires_expected_claim_labels(self):
+        case = FactualityCase("no-gold", "open-ended prompt")
+        assessment = FactualityAssessment((), (), (), ())
+        with self.assertRaises(ValueError):
+            self.recorder.record(
+                case=case, response=self.response, assessment=assessment,
+                assessed_by="reviewer", rationale="No expected claim labels.",
+                mode="baseline", predicted_confidence=0.9,
+            )
+
     def test_confidence_prediction_requires_a_confidence_store(self):
         recorder = AssessmentFeedbackRecorder(self.learning)
         assessment = FactualityAssessment((), (), (), ())
