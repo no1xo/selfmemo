@@ -83,3 +83,149 @@ class FakeDocumentProcessor:
             ),
         )
         return ProcessingResult("succeeded", (artifact,))
+
+
+class ReplayGenerationProvider:
+    """Replay captured factuality responses in strict prompt/call order.
+
+    Build from a capture report, persist with to_json(), then reload with
+    from_json() after independent reviews have been collected. The caller must
+    call assert_consumed() after evaluation to detect missing replay calls.
+    """
+
+    SCHEMA_VERSION = 1
+
+    def __init__(self, entries) -> None:
+        normalized = []
+        for index, entry in enumerate(entries):
+            if not isinstance(entry, (tuple, list)) or len(entry) != 2:
+                raise TypeError(f"replay entry {index} must be (prompt, response)")
+            prompt, response = entry
+            if not isinstance(prompt, str) or not prompt.strip():
+                raise ValueError(f"replay prompt {index} must be non-empty")
+            if not isinstance(response, GenerationResponse):
+                raise TypeError(f"replay response {index} must be a GenerationResponse")
+            normalized.append((prompt, response))
+        self._entries = tuple(normalized)
+        self._index = 0
+
+    @classmethod
+    def from_report(cls, dataset, report):
+        """Create the exact interleaved baseline/augmented call sequence."""
+        from .generation_learning import FactualityDataset, FactualityEvaluationReport
+
+        if not isinstance(dataset, FactualityDataset):
+            raise TypeError("dataset must be a FactualityDataset")
+        if not isinstance(report, FactualityEvaluationReport):
+            raise TypeError("report must be a FactualityEvaluationReport")
+        if report.dataset_name != dataset.name:
+            raise ValueError("report dataset name does not match the supplied dataset")
+        if [item.id for item in dataset.cases] != [item.case_id for item in report.cases]:
+            raise ValueError("report case IDs/order do not match the supplied dataset")
+
+        entries = []
+        for case, result in zip(dataset.cases, report.cases):
+            if not isinstance(result.baseline_response, str):
+                raise ValueError(f"baseline response for {case.id!r} is missing")
+            entries.append((case.prompt, GenerationResponse(
+                text=result.baseline_response,
+                provider=result.baseline_provider,
+                model=result.baseline_model,
+                usage=result.baseline_usage,
+            )))
+            if result.abstained:
+                if result.augmented_response is not None:
+                    raise ValueError(f"abstained case {case.id!r} must not contain an augmented response")
+                continue
+            if not isinstance(result.augmented_response, str):
+                raise ValueError(f"augmented response for {case.id!r} is missing")
+            if not result.augmented_provider or not result.augmented_model:
+                raise ValueError(f"augmented provider/model for {case.id!r} is missing")
+            entries.append((case.prompt, GenerationResponse(
+                text=result.augmented_response,
+                provider=result.augmented_provider,
+                model=result.augmented_model,
+                usage=result.augmented_usage or {},
+            )))
+        return cls(entries)
+
+    @classmethod
+    def from_json(cls, content: str):
+        """Load a replay sequence from its versioned, self-contained JSON form."""
+        import json
+
+        if not isinstance(content, str):
+            raise TypeError("replay content must be a string")
+        try:
+            payload = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise ValueError("replay content is not valid JSON") from exc
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != {"schema_version", "responses"}
+            or type(payload.get("schema_version")) is not int
+            or payload["schema_version"] != cls.SCHEMA_VERSION
+            or not isinstance(payload.get("responses"), list)
+        ):
+            raise ValueError("unsupported replay response schema")
+        entries = []
+        for index, item in enumerate(payload["responses"]):
+            if not isinstance(item, dict) or set(item) != {"prompt", "response"}:
+                raise ValueError(f"replay response {index} has an invalid envelope")
+            response = item["response"]
+            if not isinstance(response, dict) or set(response) != {
+                "text", "provider", "model", "usage"
+            }:
+                raise ValueError(f"replay response {index} has an invalid response")
+            entries.append((item["prompt"], GenerationResponse(
+                text=response["text"],
+                provider=response["provider"],
+                model=response["model"],
+                usage=response["usage"],
+            )))
+        return cls(entries)
+
+    def to_json(self, *, indent: int = 2) -> str:
+        import json
+
+        if isinstance(indent, bool) or not isinstance(indent, int) or indent < 0:
+            raise ValueError("indent must be a non-negative integer")
+        return json.dumps({
+            "schema_version": self.SCHEMA_VERSION,
+            "responses": [
+                {
+                    "prompt": prompt,
+                    "response": {
+                        "text": response.text,
+                        "provider": response.provider,
+                        "model": response.model,
+                        "usage": dict(response.usage),
+                    },
+                }
+                for prompt, response in self._entries
+            ],
+        }, ensure_ascii=False, sort_keys=True, indent=indent, allow_nan=False)
+
+    @property
+    def remaining(self) -> int:
+        return len(self._entries) - self._index
+
+    def generate(self, request: GenerationRequest) -> GenerationResponse:
+        if not isinstance(request, GenerationRequest):
+            raise TypeError("request must be a GenerationRequest")
+        if self._index >= len(self._entries):
+            raise RuntimeError("replay response sequence is exhausted")
+        expected_prompt, response = self._entries[self._index]
+        if request.prompt != expected_prompt:
+            raise ValueError(
+                f"replay prompt mismatch at call {self._index}: "
+                "request does not match the captured sequence"
+            )
+        self._index += 1
+        return response
+
+    def assert_consumed(self) -> None:
+        if self.remaining:
+            raise RuntimeError(
+                f"replay left {self.remaining} captured response(s) unused"
+            )
