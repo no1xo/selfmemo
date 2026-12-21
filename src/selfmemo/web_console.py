@@ -9,7 +9,6 @@ import argparse
 from dataclasses import asdict, is_dataclass
 import ipaddress
 import json
-import os
 from pathlib import Path
 import traceback
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -351,11 +350,13 @@ class ConsoleState:
                 raise ValueError("generation endpoint must be an unauthenticated loopback http URL")
             host = parsed.hostname.casefold()
             try:
-                loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
+                loopback = ipaddress.ip_address(host).is_loopback
+                port = parsed.port
             except ValueError:
                 loopback = False
-            if not loopback:
-                raise ValueError("generation endpoint must resolve syntactically to localhost or a loopback IP")
+                port = None
+            if not loopback or (port is not None and not 1 <= port <= 65535) or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+                raise ValueError("generation endpoint must be a loopback IP URL without path, query, or fragment")
             provider = LlamaCppGenerationProvider(base_url, model=a.get("model", "local-model"))
             config = GenerationConfig(
                 temperature=a.get("temperature", 0.2), top_p=a.get("top_p", 1.0),
@@ -588,7 +589,8 @@ def main(argv: list[str] | None = None) -> int:
     state = ConsoleState(options.data_dir)
     server = _Server((options.host, options.port), state)
     try:
-        print(f"Selfmemo test console: http://{options.host}:{options.port}")
+        display_host = f"[{options.host}]" if ":" in options.host else options.host
+        print(f"Selfmemo test console: http://{display_host}:{options.port}")
         print(f"SQLite data directory: {state.data_dir}")
         server.serve_forever()
     except KeyboardInterrupt:

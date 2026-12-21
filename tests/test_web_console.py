@@ -113,3 +113,18 @@ def test_learning_augmented_generation_abstains_before_network_call(tmp_path: Pa
     assert result.response is None
     assert "no_admissible_verified_claims" in result.abstention_reasons
     state.close()
+
+
+def test_generation_endpoint_rejects_hostnames_and_non_loopback_urls(tmp_path: Path) -> None:
+    state = ConsoleState(tmp_path)
+    with pytest.raises(ValueError, match="loopback IP URL"):
+        state.dispatch("generation.llama_cpp", {
+            "base_url": "http://localhost:8080",
+            "prompt": "No request should be sent.",
+        })
+    with pytest.raises(ValueError, match="loopback IP URL"):
+        state.dispatch("generation.llama_cpp", {
+            "base_url": "http://192.0.2.10:8080",
+            "prompt": "No request should be sent.",
+        })
+    state.close()
