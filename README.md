@@ -12,6 +12,16 @@ python examples/quickstart.py --database ./selfmemo-learning.db
 
 This records explicit corrective feedback, closes the SQLite store, reopens it, and retrieves the durable guidance. It requires no model download, API key, network access, or optional backend. See [the quickstart guide](docs/quickstart.md) for the provider-neutral generation path and the evidence/calibration requirements.
 
+## Local factuality evaluation
+
+The two-stage local runner freezes baseline/augmented outputs, exports blind
+review queues, then replays the exact responses against imported independent
+reviews and the predeclared quality gate. It uses a loopback llama.cpp server
+and verifies model/runtime and context-store artifacts. See the
+[operator guide](docs/local-factuality-evaluation.md) and
+[example config](docs/local-factuality-evaluation.example.json). Capture-only
+outputs are not factuality scores; reviewer authentication remains out of band.
+
 ## Phase 2.0 — Model-independent learning core
 
 The learning core records model interactions as provider-neutral experiences,
