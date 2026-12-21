@@ -168,5 +168,39 @@ class ConfidenceCalibrationTests(unittest.TestCase):
         knowledge.close()
 
 
+    def test_policy_rejects_verified_claim_when_persisted_evidence_is_tampered(self):
+        knowledge = SQLiteKnowledgeStore()
+        knowledge.add_evidence(EvidenceSource.from_content(
+            source_uri="https://example.org/source",
+            source_type="specification",
+            content="The service requires signed requests.",
+            evidence_id="tampered-ev",
+        ))
+        claim = KnowledgeClaim(
+            id="tampered-claim",
+            statement="The service requires signed requests.",
+            proposition_key="service requires signed requests",
+            polarity=True,
+            evidence_ids=("tampered-ev",),
+        )
+        knowledge.add_claim(claim)
+        knowledge.assess_claim(
+            claim.id, status="verified", assessed_by="reviewer",
+            rationale="source supports claim",
+        )
+        with knowledge._connection:
+            knowledge._connection.execute(
+                "UPDATE evidence_sources SET excerpt=? WHERE id=?",
+                ("Altered persisted evidence.", "tampered-ev"),
+            )
+
+        decision = AbstentionPolicy(self.calibrator).decide_claim(
+            knowledge, claim.id, 0.95
+        )
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reason, "evidence_integrity_failure")
+        knowledge.close()
+
+
 if __name__ == "__main__":
     unittest.main()
