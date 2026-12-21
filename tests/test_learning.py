@@ -76,6 +76,36 @@ class LearningEngineTests(unittest.TestCase):
         self.assertEqual(feedback_count, 0)
         self.assertEqual(self.engine.recall("transactional feedback"), [])
 
+    def test_feedback_transaction_rolls_back_on_base_exception(self):
+        experience = self.engine.observe(
+            task="interrupt-safe feedback", input_text="input", output_text="output"
+        )
+
+        class InjectedAbort(BaseException):
+            pass
+
+        def abort_rule_insert(_rule):
+            raise InjectedAbort("simulated cancellation")
+
+        original_insert_rule = self.store._insert_rule
+        self.store._insert_rule = abort_rule_insert
+        try:
+            with self.assertRaisesRegex(InjectedAbort, "simulated cancellation"):
+                self.engine.feedback(
+                    experience.id, score=-1.0,
+                    correction="This rule must not be partially persisted.",
+                    feedback_id="base-exception-feedback",
+                )
+        finally:
+            self.store._insert_rule = original_insert_rule
+
+        self.assertFalse(self.store._connection.in_transaction)
+        count = self.store._connection.execute(
+            "SELECT COUNT(*) FROM learning_feedback WHERE id=?",
+            ("base-exception-feedback",),
+        ).fetchone()[0]
+        self.assertEqual(count, 0)
+
     def test_experience_and_learned_rule_survive_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "learning.db"

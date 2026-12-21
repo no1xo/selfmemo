@@ -105,7 +105,7 @@ class SQLiteLearningStore:
         try:
             yield
             self._connection.commit()
-        except Exception:
+        except BaseException:
             self._connection.rollback()
             raise
 
