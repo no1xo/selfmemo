@@ -158,7 +158,19 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
                 TokenBudget(10000),
                 allow_guidance_only=True,
             )
-            provider = ContextAwareProvider()
+            class GuidanceProvider:
+                def __init__(self):
+                    self.requests = []
+
+                def generate(self, request):
+                    self.requests.append(request)
+                    return GenerationResponse(
+                        text="I will include malformed-input and boundary tests.",
+                        provider="fixture",
+                        model="guidance-only",
+                    )
+
+            provider = GuidanceProvider()
             result = LearningAugmentedGenerator().generate(
                 provider, "write reliable Python tests", packet
             )
