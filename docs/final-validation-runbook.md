@@ -65,7 +65,12 @@ runtime_manifest = ModelRuntimeManifest.create_from_files(
     runtime_version="<full llama-server --version output>",
     runtime_revision="<llama.cpp commit SHA>",
     hardware={**capture_host_metadata(), "gpu_model": "<GPU model or CPU-only>"},
-    server_options={"threads": 4, "context_length": 2048, "gpu_layers": 0},
+    server_options={
+        "threads": 4,
+        "context_length": 2048,
+        "gpu_layers": 0,
+        "lookup_cache_static": "ngram-lookup-cache.gguf",
+    },
 )
 assert runtime_manifest.verify_files(
     ["/path/to/model-00001-of-00002.gguf", "/path/to/model-00002-of-00002.gguf"],
@@ -80,8 +85,10 @@ inference (for example, lookup caches, draft-model files, adapters, or external
 weight shards). A single-file model is passed as one path; split models are
 passed as a sequence. The auxiliary file list must include all inference-affecting
 files not already listed as model weights. File records are sorted by basename;
-duplicate basenames are rejected. The loader remains backward-compatible with
-single-file schema v1 manifests.
+duplicate basenames are rejected. Auxiliary file bytes are pinned; if an
+auxiliary artifact has an independent upstream source or generation procedure,
+record that source/revision/license separately. The loader remains
+backward-compatible with single-file schema v1 manifests.
 
 The sidecar records only file basenames, sizes, and SHA-256 values—not absolute
 local paths. `capture_host_metadata()` records OS, CPU, Python, and RAM; add GPU
