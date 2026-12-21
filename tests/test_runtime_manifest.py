@@ -77,7 +77,11 @@ class ModelRuntimeManifestTests(unittest.TestCase):
             self.assertEqual(len(manifest.to_dict()["manifest"]["auxiliary_artifacts"]), 1)
             self.assertTrue(manifest.verify_files([shard_one, shard_two], runtime, auxiliary_paths=[lookup_cache]))
             self.assertFalse(manifest.verify_files([shard_one, shard_two], runtime))
+            self.assertFalse(manifest.verify_files([shard_one], runtime, auxiliary_paths=[lookup_cache]))
 
+            shard_two.write_bytes(b"tampered model shard")
+            self.assertFalse(manifest.verify_files([shard_one, shard_two], runtime, auxiliary_paths=[lookup_cache]))
+            shard_two.write_bytes(b"model shard two")
             lookup_cache.write_bytes(b"tampered lookup cache")
             self.assertFalse(manifest.verify_files([shard_one, shard_two], runtime, auxiliary_paths=[lookup_cache]))
 
@@ -310,6 +314,37 @@ class ModelRuntimeManifestTests(unittest.TestCase):
             payload["integrity"]["manifest_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 ModelRuntimeManifest.from_dict(payload)
+
+    def test_from_dict_rejects_extra_file_record_fields_even_with_recomputed_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, manifest = self.create_manifest(directory)
+            payload = manifest.to_dict()
+            payload["manifest"]["model"]["files"][0]["absolute_path"] = "/private/model.gguf"
+            canonical = json.dumps(
+                payload["manifest"], ensure_ascii=False, sort_keys=True,
+                separators=(",", ":"), allow_nan=False,
+            )
+            payload["integrity"]["manifest_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                ModelRuntimeManifest.from_dict(payload)
+
+    def test_from_dict_rejects_query_and_fragment_source_uris_with_valid_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, _, manifest = self.create_manifest(directory)
+            for uri in (
+                "https://models.example.invalid/model?token=secret",
+                "https://models.example.invalid/model#private",
+            ):
+                with self.subTest(uri=uri):
+                    payload = manifest.to_dict()
+                    payload["manifest"]["model"]["source_uri"] = uri
+                    canonical = json.dumps(
+                        payload["manifest"], ensure_ascii=False, sort_keys=True,
+                        separators=(",", ":"), allow_nan=False,
+                    )
+                    payload["integrity"]["manifest_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+                    with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                        ModelRuntimeManifest.from_dict(payload)
 
     def test_from_dict_rejects_tampered_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
