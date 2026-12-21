@@ -270,11 +270,23 @@ class AbstentionPolicy:
         claim = knowledge_store.get_claim(claim_id)
         if claim is None:
             return AbstentionDecision(False, "unknown_claim", None, None, 0)
-        if claim.status != "verified":
+
+        # A verified status is not sufficient: persisted evidence may have been
+        # altered after assessment. Recompute every referenced digest on the
+        # decision path and fail closed before the claim can enter context.
+        verification = knowledge_store.verify_claim(claim_id)
+        if verification.status == "evidence_integrity_failure":
+            estimate = self.calibrator.calibrate(confidence, scope=scope)
+            return AbstentionDecision(
+                False, "evidence_integrity_failure",
+                estimate.calibrated_confidence, estimate.lower_bound,
+                estimate.observation_count,
+            )
+        if claim.status != "verified" or verification.status == "unverified":
             return self.decide(
                 confidence, evidence_verified=False, contradiction_free=False, scope=scope
             )
-        contradictions = knowledge_store.find_contradictions(claim_id)
+        contradictions = verification.contradiction_ids
         return self.decide(
             confidence, evidence_verified=True,
             contradiction_free=not contradictions, scope=scope,

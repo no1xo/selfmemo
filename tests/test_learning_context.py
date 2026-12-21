@@ -256,5 +256,31 @@ class LearningContextAssemblerTests(unittest.TestCase):
             self.assembler.assemble("python dictionaries", TokenBudget(100), max_claims=1.5)
 
 
+    def test_tampered_verified_evidence_is_excluded_from_context(self):
+        self.add_claim(
+            "tampered-claim",
+            "Python dictionaries preserve insertion order.",
+            "python dictionaries preserve insertion order",
+        )
+        self.calibrate_reliable_bucket()
+        with self.knowledge._connection:
+            self.knowledge._connection.execute(
+                "UPDATE evidence_sources SET excerpt=? WHERE id=?",
+                ("Altered persisted documentation.", "python-evidence"),
+            )
+
+        packet = self.assembler.assemble(
+            "python dictionaries insertion order",
+            TokenBudget(10000),
+            claim_confidences={"tampered-claim": 0.95},
+        )
+        self.assertEqual(packet.claims, ())
+        self.assertEqual(
+            packet.excluded_claims[0].reason, "evidence_integrity_failure"
+        )
+        self.assertTrue(packet.abstention_required)
+        self.assertNotIn("Python dictionaries preserve insertion order.", packet.text)
+
+
 if __name__ == "__main__":
     unittest.main()
