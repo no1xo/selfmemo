@@ -8,6 +8,7 @@ from selfmemo import (
     ConfidenceObservation,
     ClaimCorrection,
     EvidenceSource,
+    EvidenceBoundFactualityAssessor,
     FactualityAssessment,
     FactualityCase,
     FactualityDataset,
@@ -209,6 +210,79 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
             FactualityAssessment(
                 asserted_claims=("claim",), supported_claims=(),
                 unsupported_claims=(), unverifiable_claims=(),
+            )
+
+    def test_evidence_bound_assessor_keeps_only_verified_exact_claims(self):
+        class OverconfidentAssessor:
+            def assess(self, case, response_text):
+                claims = (SUPPORTED, UNSUPPORTED, "The service supports legacy tokens.")
+                return FactualityAssessment(
+                    asserted_claims=claims,
+                    supported_claims=claims,
+                    unsupported_claims=(),
+                    unverifiable_claims=(),
+                )
+
+        case = FactualityCase("evidence-bound", "service signed requests")
+        assessment = EvidenceBoundFactualityAssessor(
+            OverconfidentAssessor(), self.knowledge
+        ).assess(case, SUPPORTED + " " + UNSUPPORTED)
+        self.assertEqual(assessment.supported_claims, (SUPPORTED,))
+        self.assertEqual(
+            set(assessment.unverifiable_claims),
+            {UNSUPPORTED, "The service supports legacy tokens."},
+        )
+        self.assertEqual(
+            assessment.evidence_ids_by_claim,
+            {SUPPORTED: ("security-evidence",)},
+        )
+
+    def test_evidence_bound_assessor_rejects_conflicted_verified_claim(self):
+        self.knowledge.add_claim(KnowledgeClaim(
+            id="signed-request-opposite",
+            statement=UNSUPPORTED,
+            proposition_key="service requires signed requests",
+            polarity=False,
+            evidence_ids=("security-evidence",),
+        ))
+        self.knowledge.assess_claim(
+            "signed-request-opposite", status="verified",
+            assessed_by="independent-reviewer",
+            rationale="Conflicting assertion fixture.",
+        )
+
+        class Assessor:
+            def assess(self, case, response_text):
+                return FactualityAssessment(
+                    asserted_claims=(SUPPORTED,),
+                    supported_claims=(SUPPORTED,),
+                    unsupported_claims=(),
+                    unverifiable_claims=(),
+                )
+
+        result = EvidenceBoundFactualityAssessor(
+            Assessor(), self.knowledge
+        ).assess(FactualityCase("conflict", "service signed requests"), SUPPORTED)
+        self.assertEqual(result.supported_claims, ())
+        self.assertEqual(result.unverifiable_claims, (SUPPORTED,))
+        self.assertEqual(result.evidence_ids_by_claim, {})
+
+    def test_assessment_evidence_references_are_bound_to_supported_claims(self):
+        with self.assertRaises(ValueError):
+            FactualityAssessment(
+                asserted_claims=(SUPPORTED,),
+                supported_claims=(SUPPORTED,),
+                unsupported_claims=(),
+                unverifiable_claims=(),
+                evidence_ids_by_claim={UNSUPPORTED: ("security-evidence",)},
+            )
+        with self.assertRaises(ValueError):
+            FactualityAssessment(
+                asserted_claims=(SUPPORTED,),
+                supported_claims=(SUPPORTED,),
+                unsupported_claims=(),
+                unverifiable_claims=(),
+                evidence_ids_by_claim={SUPPORTED: ()},
             )
 
     def test_case_claim_labels_must_be_disjoint(self):
