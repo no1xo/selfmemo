@@ -220,14 +220,40 @@ out-of-band.
 
 ## 6. Rebuild the scored report from the immutable ledger
 
-Use `ReviewedFactualityAssessor` with a replay provider that returns the exact
-captured baseline and augmented responses in the original call order. This
-avoids regenerating outputs after reviewers have seen them.
+Use `ReviewedFactualityAssessor` with `ReplayGenerationProvider` to return
+the exact captured baseline and augmented responses in the original call
+order. This avoids regenerating outputs after reviewers have seen them. The
+provider preserves the prompt/response/provider/model/usage sequence and can be
+saved before review and reloaded afterward:
 
-The replay provider must fail if the request sequence/prompt differs from the
-capture run or if responses are exhausted/left unused. Reuse the same frozen
-context builder so abstention decisions match the capture run. Run
-`FactualityEvaluator.evaluate` with feedback recording disabled.
+```python
+from pathlib import Path
+from selfmemo import FactualityEvaluator, ReplayGenerationProvider
+
+# Immediately after the capture pass:
+capture = ReplayGenerationProvider.from_report(dataset, capture_report)
+Path("captured-responses.json").write_text(
+    capture.to_json(), encoding="utf-8"
+)
+
+# After importing independent human reviews:
+replay = ReplayGenerationProvider.from_json(
+    Path("captured-responses.json").read_text(encoding="utf-8")
+)
+scored_report = FactualityEvaluator().evaluate(
+    dataset,
+    replay,
+    frozen_context_builder,
+    ReviewedFactualityAssessor(review_workflow),
+    # Keep feedback recording disabled during the measured run.
+)
+replay.assert_consumed()
+```
+
+The replay provider fails on prompt/order mismatch, exhausted responses, or
+unused captured outputs. An abstained augmented case has no replay response;
+the same frozen context builder must reproduce its abstention. Preserve the
+capture JSON bytes with the plan and report artifacts.
 
 Then create `ReproducibleFactualityRun` using:
 
