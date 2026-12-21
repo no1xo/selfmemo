@@ -151,6 +151,10 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             self.assertEqual(config["model_paths"], [(root / "model.gguf").resolve()])
             self.assertEqual(config["generation_config_object"].max_tokens, 64)
             self.assertEqual(config["criteria_object"].maximum_abstention_rate, 0.5)
+            payload["token_budget"] = None
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "token_budget"):
+                runner.load_config(path)
     def test_config_rejects_non_loopback_before_any_model_call(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
