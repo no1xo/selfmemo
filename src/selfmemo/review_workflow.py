@@ -21,6 +21,20 @@ def _digest(response: str) -> str:
         raise TypeError("response must be a string")
     return hashlib.sha256(response.encode("utf-8")).hexdigest()
 
+def _task_digest(task: Mapping[str, object]) -> str:
+    bound_fields = {
+        "case_id": task["case_id"],
+        "prompt": task["prompt"],
+        "response_sha256": task["response_sha256"],
+        "source_references": task["source_references"],
+        "category": task["category"],
+    }
+    canonical = json.dumps(
+        bound_fields, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
 
 @dataclass(frozen=True, slots=True)
 class ReviewQueueSummary:
@@ -77,14 +91,16 @@ class ReviewedAssessmentWorkflow:
             response = responses[case.id]
             if not isinstance(response, str):
                 raise TypeError(f"response for case {case.id!r} must be a string")
-            tasks.append({
+            task = {
                 "case_id": case.id,
                 "prompt": case.prompt,
                 "response": response,
                 "response_sha256": _digest(response),
                 "source_references": list(case.source_references),
                 "category": case.category,
-            })
+            }
+            task["task_sha256"] = _task_digest(task)
+            tasks.append(task)
         payload = {
             "schema_version": self.SCHEMA_VERSION,
             "dataset": {
@@ -130,6 +146,12 @@ class ReviewedAssessmentWorkflow:
                 not isinstance(item, str) or not item.strip() for item in references
             ):
                 raise ValueError(f"source references for {case_id!r} are invalid")
+            category = task.get("category")
+            if category is not None and (not isinstance(category, str) or not category.strip()):
+                raise ValueError(f"category for {case_id!r} is invalid")
+            task_digest = task.get("task_sha256")
+            if not isinstance(task_digest, str) or task_digest != _task_digest(task):
+                raise ValueError(f"review queue task hash mismatch for {case_id!r}")
             if case_id in indexed:
                 raise ValueError(f"duplicate review queue case {case_id!r}")
             indexed[case_id] = task
@@ -176,6 +198,8 @@ class ReviewedAssessmentWorkflow:
             task = queue.get(case_id)
             if task is None or task["response_sha256"] != digest:
                 raise ValueError(f"review {index} does not match an exported case/response")
+            if review.get("task_sha256") != task["task_sha256"]:
+                raise ValueError(f"review {index} does not match the exported review task")
             reviewer_id = _required(review.get("assessed_by"), "assessed_by")
             role = _required(review.get("assessor_role"), "assessor_role")
             registered_role = self.reviewer_roles.get(reviewer_id)
