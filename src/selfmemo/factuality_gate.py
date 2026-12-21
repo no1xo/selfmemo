@@ -101,8 +101,18 @@ class FactualityEvaluationPlan:
     ) -> "FactualityEvaluationPlan":
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
-        if not isinstance(criteria, FactualityGateCriteria):
-            raise TypeError("criteria must be FactualityGateCriteria")
+        if not isinstance(plan, FactualityEvaluationPlan) or not plan.verify():
+            raise ValueError("a valid predeclared factuality evaluation plan is required")
+        criteria = plan.criteria
+        if plan.dataset_fingerprint_sha256 != dataset_fingerprint(dataset):
+            raise ValueError("evaluation plan does not bind the supplied dataset")
+        if reproducible_run.manifest.get("evaluation_plan_sha256") != plan.plan_sha256:
+            raise ValueError("reproducible run does not bind the predeclared evaluation plan")
+        if reproducible_run.manifest.get("code_revision") != plan.code_revision:
+            raise ValueError("evaluation plan code revision does not match reproducible run")
+        generation = reproducible_run.manifest.get("generation")
+        if not isinstance(generation, Mapping) or generation.get("config") != dict(plan.generation_config):
+            raise ValueError("evaluation plan generation settings do not match reproducible run")
         if not isinstance(code_revision, str) or not re.fullmatch(r"[0-9a-fA-F]{7,64}", code_revision):
             raise ValueError("code_revision must be a 7-64 character hexadecimal Git revision")
         if not isinstance(generation_config, Mapping):
@@ -162,6 +172,7 @@ class FactualityGateCheck:
 class FactualityGateArtifact:
     dataset_fingerprint_sha256: str
     evaluation_run_sha256: str
+    evaluation_plan_sha256: str
     criteria: Mapping[str, object]
     metrics: Mapping[str, object]
     paired: Mapping[str, object]
@@ -177,6 +188,7 @@ class FactualityGateArtifact:
             "schema_version": 1,
             "dataset_fingerprint_sha256": self.dataset_fingerprint_sha256,
             "evaluation_run_sha256": self.evaluation_run_sha256,
+            "evaluation_plan_sha256": self.evaluation_plan_sha256,
             "criteria": dict(self.criteria),
             "metrics": dict(self.metrics),
             "paired": dict(self.paired),
@@ -258,10 +270,10 @@ class FactualityQualityGate:
         dataset: FactualityDataset,
         report: FactualityEvaluationReport,
         reproducible_run: ReproducibleFactualityRun,
+        plan: FactualityEvaluationPlan,
         *,
         baseline_review_queue: str,
         augmented_review_queue: str | None,
-        criteria: FactualityGateCriteria,
         confidence_store: SQLiteConfidenceStore | None = None,
         confidence_scope: str | None = None,
     ) -> FactualityGateArtifact:
@@ -507,6 +519,7 @@ class FactualityQualityGate:
             "schema_version": 1,
             "dataset_fingerprint_sha256": fingerprint,
             "evaluation_run_sha256": reproducible_run.run_sha256,
+            "evaluation_plan_sha256": plan.plan_sha256,
             "criteria": asdict(criteria),
             "metrics": metrics,
             "paired": paired,
@@ -519,6 +532,7 @@ class FactualityQualityGate:
         return FactualityGateArtifact(
             dataset_fingerprint_sha256=fingerprint,
             evaluation_run_sha256=reproducible_run.run_sha256,
+            evaluation_plan_sha256=plan.plan_sha256,
             criteria=asdict(criteria),
             metrics=metrics,
             paired=paired,
