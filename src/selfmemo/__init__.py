@@ -13,6 +13,7 @@ from .generation_learning import (ClaimCorrection, EvidenceBoundFactualityAssess
 from .learning_feedback import AssessmentFeedbackRecorder, AssessmentFeedbackResult
 from .reviewed_assessment import ReviewedAssessmentRecord, ReviewedFactualityAssessor, SQLiteReviewedAssessmentStore
 from .review_workflow import ReviewQueueSummary, ReviewedAssessmentWorkflow
+from .reproducible_evaluation import ReproducibleFactualityRun, dataset_fingerprint
 from .truthfulqa import TruthfulQALoader
 from .knowledge import ClaimAssessment, EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
 from .confidence import (
@@ -61,7 +62,7 @@ __all__ = [
     "ClaimCorrection", "EvidenceBoundFactualityAssessor", "FactualityAssessment", "FactualityAssessor", "FactualityCase", "FactualityDataset",
     "FactualityEvaluationReport", "FactualityEvaluator", "FactualityMetrics",
     "LearningAugmentedGenerator", "LearningGenerationResult", "LiteralPhraseAssessor",
-    "AssessmentFeedbackRecorder", "AssessmentFeedbackResult", "ReviewedAssessmentRecord", "ReviewedFactualityAssessor", "SQLiteReviewedAssessmentStore", "ReviewQueueSummary", "ReviewedAssessmentWorkflow", "TruthfulQALoader", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
+    "AssessmentFeedbackRecorder", "AssessmentFeedbackResult", "ReviewedAssessmentRecord", "ReviewedFactualityAssessor", "SQLiteReviewedAssessmentStore", "ReviewQueueSummary", "ReviewedAssessmentWorkflow", "ReproducibleFactualityRun", "dataset_fingerprint", "TruthfulQALoader", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
     "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "LlamaCppGenerationProvider",
     "MemoryEngine", "MemoryRecall", "MemoryRecord", "MultimodalProvider", "MultimodalProviderAdapter",
     "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRProviderAdapter", "OCRRequest",
