@@ -47,13 +47,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/qwen-runtime model
-          HF_MODEL_REPOSITORY_REVISION="1c0b529"
+          HF_MODEL_REVISION="1c0b5292de5ccd62235595d1557c0d70d46c3d9d"
           HF_LICENSE_REPOSITORY_REVISION="25d339e76df95349f4d1c0e1d71b72fdfd21019d"
-          git init "$RUNNER_TEMP/qwen35-gguf-source"
-          git -C "$RUNNER_TEMP/qwen35-gguf-source" remote add origin https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF
-          git -C "$RUNNER_TEMP/qwen35-gguf-source" fetch --depth 1 origin "$HF_MODEL_REPOSITORY_REVISION"
-          HF_MODEL_REVISION="$(git -C "$RUNNER_TEMP/qwen35-gguf-source" rev-parse FETCH_HEAD)"
-          test "${HF_MODEL_REVISION:0:7}" = "$HF_MODEL_REPOSITORY_REVISION"
           export HF_MODEL_REVISION HF_LICENSE_REPOSITORY_REVISION
           python - <<'PY'
           import hashlib
