@@ -160,7 +160,7 @@ class ModelRuntimeManifest:
     def from_dict(cls, payload: Mapping[str, object]) -> "ModelRuntimeManifest":
         if not isinstance(payload, Mapping):
             raise TypeError("payload must be a mapping")
-        if payload.get("schema") != "selfmemo.model-runtime-manifest" or payload.get("schema_version") != 1:
+        if payload.get("schema") != "selfmemo.model-runtime-manifest" or isinstance(payload.get("schema_version"), bool) or payload.get("schema_version") != 1:
             raise ValueError("unsupported model runtime manifest schema")
         manifest = payload.get("manifest")
         integrity = payload.get("integrity")
@@ -180,7 +180,7 @@ class ModelRuntimeManifest:
         try:
             model = self.manifest.get("model")
             runtime = self.manifest.get("runtime")
-            if self.manifest.get("schema") != "selfmemo.model-runtime-manifest" or self.manifest.get("schema_version") != 1:
+            if self.manifest.get("schema") != "selfmemo.model-runtime-manifest" or isinstance(self.manifest.get("schema_version"), bool) or self.manifest.get("schema_version") != 1:
                 return False
             if not isinstance(model, Mapping) or not isinstance(runtime, Mapping):
                 return False
@@ -195,7 +195,7 @@ class ModelRuntimeManifest:
                     return False
                 if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
                     return False
-                if not isinstance(filename, str) or not filename or Path(filename).name != filename:
+                if not isinstance(filename, str) or not filename or Path(filename).name != filename or "/" in filename or "\\" in filename:
                     return False
             for field in ("source_uri", "license"):
                 if not isinstance(model.get(field), str) or not model[field].strip():
@@ -209,6 +209,7 @@ class ModelRuntimeManifest:
                 return False
             if not isinstance(self.manifest.get("hardware"), Mapping) or not isinstance(self.manifest.get("server_options"), Mapping):
                 return False
+            _reject_secret_fields(self.manifest.get("server_options"))
             if not isinstance(self.manifest.get("created_at"), str):
                 return False
             return hashlib.sha256(_canonical(dict(self.manifest)).encode("utf-8")).hexdigest() == self.manifest_sha256
