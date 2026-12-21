@@ -176,7 +176,7 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - Hash every model shard and every inference-affecting auxiliary file (lookup caches, draft weights, adapters, or other runtime-loaded assets) in addition to the runtime binary.
 - Verify deterministic ordering, aggregate digests, total sizes, duplicate basename rejection, and exact file-set matching.
 - Test tampering, missing shards/auxiliary files, duplicate basenames, and legacy v1 manifests.
-- Branch: phase-2.19-multifile-runtime-artifacts; PR pending.
+- Branch: phase-2.19-multifile-runtime-artifacts-pr; PR #104 is the active implementation/validation PR.
 
 ### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
