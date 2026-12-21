@@ -200,6 +200,11 @@ def load_config(path: Path) -> dict[str, object]:
             raise ValueError(f"claim confidence for {claim_id!r} must be between 0 and 1")
     try:
         resolved["generation_config_object"] = GenerationConfig(**dict(payload["generation_config"]))
+    if resolved["generation_config_object"].extra:
+        raise ValueError(
+            "generation_config.extra is not yet supported because the evaluation report "
+            "does not serialize provider-specific extension fields"
+        )
         criteria = FactualityGateCriteria(**dict(payload["criteria"]))
     except (TypeError, ValueError) as exc:
         raise ValueError(f"invalid generation_config or criteria: {exc}") from exc
@@ -210,8 +215,9 @@ def load_config(path: Path) -> dict[str, object]:
         )
     if not isinstance(payload["llama_cpp_model"], str) or not payload["llama_cpp_model"].strip():
         raise ValueError("llama_cpp_model must be a non-empty string")
-    if not isinstance(payload["confidence_scope"] if "confidence_scope" in payload else "global", str):
-        raise ValueError("confidence_scope must be a string")
+    scope = payload.get("confidence_scope", "global")
+    if not isinstance(scope, str) or not scope.strip():
+        raise ValueError("confidence_scope must be a non-empty string")
     for key, minimum in (
         ("minimum_calibration_observations", 1),
         ("token_budget", 1),
@@ -281,7 +287,6 @@ def _generation_config_dict(config: Mapping[str, object]) -> dict[str, object]:
         "max_tokens": generation.max_tokens,
         "stop": list(generation.stop),
         "seed": generation.seed,
-        "extra": dict(generation.extra),
     }
 
 
@@ -518,6 +523,8 @@ def _score(
     runtime = _load_runtime(config)
     plan = _load_plan(config["output_dir"] / "evaluation_plan.json", dataset, config, runtime)
     capture_manifest = _verify_capture(config, dataset, runtime)
+    if capture_manifest.get("evaluation_plan_sha256") != plan.plan_sha256:
+        raise ValueError("capture manifest does not bind the loaded evaluation plan")
     output = config["output_dir"]
     baseline_queue = (output / "baseline_review_queue.json").read_text(encoding="utf-8")
     augmented_queue_path = output / "augmented_review_queue.json"
