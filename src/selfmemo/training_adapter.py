@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import sys
+import math
+from numbers import Real
 from typing import Any
 
 from .training_data import ReviewedTrainingDataset
@@ -43,10 +45,18 @@ class LoRATrainingConfig:
             raise ValueError("target_modules must contain non-empty strings")
         if len(set(self.target_modules)) != len(self.target_modules):
             raise ValueError("target_modules must not contain duplicates")
+        for name in ("max_seq_length", "rank", "alpha", "batch_size", "gradient_accumulation_steps"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"{name} must be an integer")
         if self.max_seq_length < 2:
             raise ValueError("max_seq_length must be at least 2")
         if self.rank < 1 or self.alpha < 1:
             raise ValueError("rank and alpha must be positive")
+        for name in ("dropout", "epochs", "learning_rate"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number")
         if not 0.0 <= self.dropout < 1.0:
             raise ValueError("dropout must be in [0, 1)")
         if self.batch_size < 1 or self.gradient_accumulation_steps < 1:
