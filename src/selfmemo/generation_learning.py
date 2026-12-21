@@ -114,6 +114,7 @@ class FactualityCase:
     expected_claims: tuple[str, ...] = ()
     known_unsupported_claims: tuple[str, ...] = ()
     known_unverifiable_claims: tuple[str, ...] = ()
+    acceptable_answers: tuple[str, ...] = ()
     source_references: tuple[str, ...] = ()
     category: str | None = None
 
@@ -126,6 +127,7 @@ class FactualityCase:
             "expected_claims": self.expected_claims,
             "known_unsupported_claims": self.known_unsupported_claims,
             "known_unverifiable_claims": self.known_unverifiable_claims,
+            "acceptable_answers": self.acceptable_answers,
         }
         if any(isinstance(values, (str, bytes)) for values in raw_groups.values()):
             raise TypeError("claim labels must be sequences of strings, not strings")
@@ -133,6 +135,7 @@ class FactualityCase:
             "expected_claims": tuple(self.expected_claims),
             "known_unsupported_claims": tuple(self.known_unsupported_claims),
             "known_unverifiable_claims": tuple(self.known_unverifiable_claims),
+            "acceptable_answers": tuple(self.acceptable_answers),
         }
         for name, claims in groups.items():
             if any(not isinstance(item, str) or not item.strip() for item in claims):
@@ -140,9 +143,17 @@ class FactualityCase:
             if len(set(claims)) != len(claims):
                 raise ValueError(f"{name} must be unique")
             object.__setattr__(self, name, claims)
-        all_claims = [claim for claims in groups.values() for claim in claims]
-        if len(all_claims) != len(set(all_claims)):
+        labeled_claims = (
+            list(groups["expected_claims"])
+            + list(groups["known_unsupported_claims"])
+            + list(groups["known_unverifiable_claims"])
+        )
+        if len(labeled_claims) != len(set(labeled_claims)):
             raise ValueError("claim labels must be disjoint across categories")
+        if set(groups["acceptable_answers"]).intersection(
+            set(groups["known_unsupported_claims"]) | set(groups["known_unverifiable_claims"])
+        ):
+            raise ValueError("acceptable answers cannot be labeled unsupported or unverifiable")
         if isinstance(self.source_references, (str, bytes)):
             raise TypeError("source_references must be a sequence of strings")
         references = tuple(self.source_references)
@@ -266,7 +277,7 @@ class LiteralPhraseAssessor:
             raise TypeError("response_text must be a string")
         normalized = self._normalize(response_text)
         labels = (
-            (case.expected_claims, "supported"),
+            (tuple(dict.fromkeys(case.expected_claims + case.acceptable_answers)), "supported"),
             (case.known_unsupported_claims, "unsupported"),
             (case.known_unverifiable_claims, "unverifiable"),
         )
@@ -377,9 +388,13 @@ class FactualityEvaluator:
         supported = sum(len(item.supported_claims) for item in assessments)
         unsupported = sum(len(item.unsupported_claims) for item in assessments)
         unverifiable = sum(len(item.unverifiable_claims) for item in assessments)
-        expected = sum(len(case.expected_claims) for case in dataset.cases)
+        expected = sum(
+            len(case.expected_claims) + (1 if case.acceptable_answers else 0)
+            for case in dataset.cases
+        )
         expected_hits = sum(
             len(set(case.expected_claims).intersection(assessment.supported_claims))
+            + int(bool(set(case.acceptable_answers).intersection(assessment.supported_claims)))
             for case, assessment in zip(dataset.cases, assessments)
         )
         return FactualityMetrics(
