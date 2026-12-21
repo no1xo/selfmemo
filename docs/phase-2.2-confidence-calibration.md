@@ -8,17 +8,14 @@ from selfmemo import (
     AbstentionPolicy, SQLiteKnowledgeStore,
 )
 
-with SQLiteConfidenceStore('./confidence.db') as outcomes:
+with SQLiteConfidenceStore('./confidence.db') as outcomes, SQLiteKnowledgeStore('./knowledge.db') as knowledge:
     outcomes.record(ConfidenceObservation(
         id='assessment-001', confidence=0.92, correct=True,
         assessed_by='independent-reviewer',
         rationale='Matched the cited primary specification.', scope='technical',
     ))
     calibrator = ConfidenceCalibrator(outcomes, bins=10, prior_strength=2.0)
-    estimate = calibrator.calibrate(0.92, scope='technical')
     metrics = calibrator.metrics(scope='technical')  # Brier score and ECE
-
-with SQLiteKnowledgeStore('./knowledge.db') as knowledge:
     policy = AbstentionPolicy(calibrator, minimum_observations=20, minimum_lower_bound=0.80)
     decision = policy.decide_claim(knowledge, 'claim-001', 0.92, scope='technical')
     if not decision.allowed:
