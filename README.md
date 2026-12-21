@@ -43,7 +43,7 @@ and closed-loop evaluation before enabling broader autonomous adaptation.
 ## Phase 2.1 — Evidence-grounded knowledge and contradiction safety
 
 The knowledge ledger stores source references and excerpts separately from
-claims. Evidence records can include a SHA-256 digest of the captured excerpt.
+claims. Evidence records can include a SHA-256 digest of the captured excerpt; when supplied, the digest is verified against the exact UTF-8 excerpt bytes at construction.
 Every claim must reference one or more existing evidence records and begins as
 `unverified`; model output is never promoted automatically.
 
