@@ -102,6 +102,7 @@ class TruthfulQARunnerCaptureTests(unittest.TestCase):
             "code_revision": "c" * 40,
             "output_path": root / "capture.json",
             "manifest_path": root / "capture-manifest.json",
+            "progress_path": root / "capture-progress.ndjson",
             "case_limit": 2,
             "opener": opener,
         }
@@ -115,6 +116,10 @@ class TruthfulQARunnerCaptureTests(unittest.TestCase):
         def opener(request, timeout):
             self.assertEqual(timeout, 120)
             payload = json.loads(request.data.decode("utf-8"))
+            if len(seen_requests) == 1:
+                progress = (root / "capture-progress.ndjson").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(progress), 1)
+                self.assertEqual(json.loads(progress[0])["ordinal"], 1)
             seen_requests.append(payload)
             return FakeResponse({
                 "model": "fixture-model",
@@ -150,6 +155,8 @@ class TruthfulQARunnerCaptureTests(unittest.TestCase):
                 hashlib.sha256(args["output_path"].read_bytes()).hexdigest(),
             )
             self.assertTrue(args["manifest_path"].is_file())
+            progress_records = [json.loads(line) for line in args["progress_path"].read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([record["ordinal"] for record in progress_records], [1, 2])
 
     def test_rejects_non_loopback_before_any_model_request(self):
         opener = Mock()

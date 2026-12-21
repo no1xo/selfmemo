@@ -137,6 +137,7 @@ def capture(
     code_revision: str,
     output_path: Path,
     manifest_path: Path,
+    progress_path: Path | None = None,
     case_limit: int = 25,
     opener=None,
 ) -> dict[str, object]:
@@ -147,8 +148,10 @@ def capture(
         raise ValueError(f"case_limit must be between 1 and {MAX_CASE_LIMIT}")
     if FULL_SHA.fullmatch(code_revision) is None or FULL_SHA.fullmatch(llama_cpp_revision) is None:
         raise ValueError("code_revision and llama_cpp_revision must be full 40-character Git SHAs")
-    if output_path.resolve() == manifest_path.resolve():
-        raise ValueError("capture and manifest outputs must use distinct paths")
+    progress_path = progress_path or output_path.with_suffix(output_path.suffix + ".progress.ndjson")
+    output_paths = {path.resolve() for path in (output_path, manifest_path, progress_path)}
+    if len(output_paths) != 3:
+        raise ValueError("capture, manifest, and progress outputs must use distinct paths")
 
     loader = TruthfulQALoader()
     dataset = loader.load_artifact(dataset_artifact_dir)
@@ -175,10 +178,11 @@ def capture(
 
     records = []
     selected_cases = dataset.cases[:case_limit]
+    write_once(progress_path, b'')
     for index, case in enumerate(selected_cases, start=1):
         completion = _request_completion(endpoint, model, case.prompt, opener=opener)
         response = completion.pop("response")
-        records.append({
+        record = {
             "ordinal": index,
             "case_id": case.id,
             "question": case.prompt,
@@ -186,7 +190,14 @@ def capture(
             "response": response,
             "response_sha256": sha256_bytes(response.encode("utf-8")),
             **completion,
-        })
+        }
+        progress_line = (json.dumps(record, ensure_ascii=False, sort_keys=True) + chr(10)).encode("utf-8")
+        with progress_path.open("ab") as progress_stream:
+            progress_stream.write(progress_line)
+            progress_stream.flush()
+            os.fsync(progress_stream.fileno())
+        records.append(record)
+        print(f"TruthfulQA capture progress: {index}/{len(selected_cases)}", file=sys.stderr, flush=True)
 
     capture_payload = {
         "schema": "selfmemo.truthfulqa-runner-capture",
@@ -261,6 +272,7 @@ def main() -> int:
     parser.add_argument("--code-revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--manifest-output", type=Path, required=True)
+    parser.add_argument("--progress-output", type=Path)
     parser.add_argument("--case-limit", type=int, default=25)
     args = parser.parse_args()
     print(json.dumps(capture(
@@ -274,6 +286,7 @@ def main() -> int:
         code_revision=args.code_revision,
         output_path=args.output,
         manifest_path=args.manifest_output,
+        progress_path=args.progress_output,
         case_limit=args.case_limit,
     ), indent=2, sort_keys=True))
     return 0
