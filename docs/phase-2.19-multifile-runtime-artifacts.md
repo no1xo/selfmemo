@@ -1,5 +1,7 @@
 # Phase 2.19 — Multi-file model and auxiliary artifact provenance
 
+**Status:** merged via PR #104 (`24f2041a0c803ded17dfc61ecd94d3e988e13ad2`). PR CI Run #1093 and post-merge main CI Run #1094 passed.
+
 ## Purpose
 
 A model name or one GGUF file hash does not identify a complete inference
