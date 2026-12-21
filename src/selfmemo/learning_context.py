@@ -118,8 +118,8 @@ class LearningContextAssembler:
                 reason = "claim_rejected"
             elif claim.status != "verified":
                 reason = "claim_unverified"
-            elif self.knowledge_store.find_contradictions(claim.id):
-                reason = "claim_conflicted"
+            # The policy owns the single authoritative evidence-integrity and
+            # contradiction check; do not short-circuit it with a stale status-only check.
             elif claim_confidences is None or claim.id not in claim_confidences:
                 reason = "claim_confidence_missing"
             elif self.abstention_policy is None:
