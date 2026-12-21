@@ -13,6 +13,7 @@ learning-augmented response after independent assessment.
 - An explicit `ClaimCorrection` creates reusable learned guidance.
 - A score without an explicit correction does not create a rule.
 - Feedback record IDs are included in each evaluation case result.
+- All feedback is persisted after the complete evaluation pass, so a correction from an early case cannot leak into later cases in the same benchmark run.
 - If the generation adapter abstains before calling the provider, no fake
   generation experience or confidence observation is recorded.
 
