@@ -205,7 +205,7 @@ class PairedEvaluationArtifact:
         return {
             "schema": "selfmemo.paired-evaluation-artifact",
             "schema_version": 1,
-            "manifest": dict(self.manifest),
+            "manifest": json.loads(_canonical(self.manifest)),
             "integrity": {"manifest_sha256": self.manifest_sha256},
         }
 
