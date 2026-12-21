@@ -53,8 +53,9 @@ class RuntimeResponseContractTests(unittest.TestCase):
             {"metadata": [("request_id", "x")]},
         ):
             with self.subTest(kwargs=kwargs):
+                arguments = {"text": "answer", "provider": "provider", "model": "model", **kwargs}
                 with self.assertRaises(TypeError):
-                    GenerationResponse("answer", "provider", "model", **kwargs)
+                    GenerationResponse(**arguments)
 
         with self.assertRaises(ValueError):
             GenerationResponse("answer", "provider", "model", usage={"": 1})
@@ -77,8 +78,9 @@ class RuntimeResponseContractTests(unittest.TestCase):
             {"retryable": 1},
         ):
             with self.subTest(kwargs=kwargs):
+                arguments = {"provider": "provider", **kwargs}
                 with self.assertRaises(TypeError):
-                    GenerationError("failed", provider="provider", **kwargs)
+                    GenerationError("failed", **arguments)
 
     def test_multimodal_request_validates_sequences_and_mappings(self):
         media = MediaReference("media-1", "file:///media", "image/png")
