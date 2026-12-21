@@ -139,7 +139,6 @@ class LearningProviderVerticalSliceTests(unittest.TestCase):
                 if prefix in message["content"]
             )
             context = json.loads(context_message.split(prefix, 1)[1])
-            context = json.loads(context_message[len(prefix):])
             guidance = next(
                 item for item in context["records"]
                 if item["source"] == "learned_guidance"
