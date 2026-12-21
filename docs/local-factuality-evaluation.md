@@ -19,14 +19,17 @@ or promote model artifacts.
   independence must be established outside this library.
 - A fresh review database path for this run.
 
-Start with
-[local-factuality-evaluation.example.json](local-factuality-evaluation.example.json).
-Resolve its paths relative to the config file, replace the full Git SHA, point
-to the actual model/runtime files and populated stores, and choose thresholds
-before generating any output. The example thresholds are placeholders, not
-recommended acceptance values. The configured claim-confidence map must use
-claim IDs in the verified knowledge store; calibration observations must exist
-in the configured scope.
+Copy
+[local-factuality-evaluation.example.json](local-factuality-evaluation.example.json)
+to a private config file outside the source checkout. Resolve paths relative
+to that copied config, replace the full Git SHA with the clean checkout HEAD,
+point to the actual model/runtime files and populated stores, and choose
+thresholds before generating any output. Keep tracked source files clean; the
+runner verifies the configured revision against Git and refuses modified
+tracked files. The example thresholds are placeholders, not recommended
+acceptance values. The configured claim-confidence map must use claim IDs in
+the verified knowledge store; calibration observations must exist in the
+configured scope.
 
 The runner rejects non-loopback model endpoints, mismatched runtime files,
 changed learning/knowledge/calibration stores between phases, unknown config
@@ -41,7 +44,7 @@ Run from a source checkout whose HEAD equals the configured code revision:
 
 ```bash
 python scripts/run_local_factuality_evaluation.py capture \
-  --config docs/local-factuality-evaluation.example.json
+  --config /path/to/private-run-config.json
 ```
 
 The capture phase creates:
@@ -79,7 +82,7 @@ submission bytes. The reviewer IDs and roles must match the trusted
 
 ```bash
 python scripts/run_local_factuality_evaluation.py score \
-  --config docs/local-factuality-evaluation.example.json \
+  --config /path/to/private-run-config.json \
   --baseline-reviews /path/to/baseline-reviews.json \
   --augmented-reviews /path/to/augmented-reviews.json
 ```
