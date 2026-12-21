@@ -7,7 +7,7 @@ import json
 import re
 from typing import Mapping
 
-from .generation_learning import FactualityDataset, FactualityEvaluationReport
+from .generation_learning import FactualityDataset, FactualityEvaluationReport, FactualityEvaluator
 
 
 def _required_text(value: object, name: str) -> str:
@@ -96,6 +96,23 @@ class ReproducibleFactualityRun:
             raise ValueError("report case IDs/order do not match the supplied dataset")
         if report.baseline.case_count != len(dataset.cases) or report.augmented.case_count != len(dataset.cases):
             raise ValueError("report metric denominators do not match the supplied dataset")
+        expected_baseline = FactualityEvaluator._metrics(
+            dataset, [item.baseline_assessment for item in report.cases], 0
+        )
+        expected_augmented = FactualityEvaluator._metrics(
+            dataset,
+            [item.augmented_assessment for item in report.cases],
+            sum(1 for item in report.cases if item.abstained),
+        )
+        if report.baseline != expected_baseline or report.augmented != expected_augmented:
+            raise ValueError("report metrics do not match its case assessments and dataset labels")
+        if any(
+            not isinstance(item.baseline_response, str)
+            or (item.abstained and item.augmented_response is not None)
+            or (not item.abstained and not isinstance(item.augmented_response, str))
+            for item in report.cases
+        ):
+            raise ValueError("report response/abstention state is inconsistent")
         if any(item.feedback_experience_id or item.feedback_id for item in report.cases):
             raise ValueError("reproducible evaluation must not persist feedback during the run")
 
