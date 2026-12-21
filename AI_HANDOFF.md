@@ -406,3 +406,20 @@ Do not busy-poll pending CI. Record the run and yield/resume when the result is 
 - Exact next action: verify PR #150 post-merge main CI, then continue with one bounded, dependency-ready v1-critical gap from current source/tests.
 
 **Resume rule:** refresh live main, relevant PR heads, and CI before continuing. Never trust a stale checkpoint over GitHub state.
+
+
+## 15. Current checkpoint — PRs #151–#152 (2026-12-21)
+
+This section supersedes the older status snapshots in Sections 10 and 14. Historical entries are retained as history.
+
+- Current `main` HEAD: `03399d4395cbd8d7ed1d33ae42576cb4c72196df`.
+- PR #151 (docs checkpoint) is merged at `47f115e527a98a617d708f1246993e3936538742`; PR CI #50850827950 and post-merge main CI #50851038108 passed (13 configured checks; 5 long benchmark jobs skipped).
+- PR #152 (`fix: validate context candidate and policy inputs`) is merged at `03399d4395cbd8d7ed1d33ae42576cb4c72196df`.
+  - Exact PR head `c2c7e67b2c4666ab47afac19eb20fc80ee5eea78`; PR CI run #50851929613 completed successfully on that exact SHA.
+  - Candidate validation now rejects non-string supplied timestamps and non-mapping metadata/provenance; policy validation rejects boolean/non-numeric weights and half-life, non-mapping priorities, empty priority keys, and boolean/non-numeric/non-finite priority values.
+  - Focused regressions added in `tests/test_context.py`.
+- Post-merge main CI run #50853112640 was created for exact main SHA `03399d4395cbd8d7ed1d33ae42576cb4c72196df`; its last verified state at this checkpoint is **queued**. It must be checked before dependent integration is merged. Do not describe post-merge CI as passed until its conclusion is successful.
+- Next action: verify run #50853112640; then inspect only the install → persistent learning/retrieval → provider-neutral generation → factuality safeguard path for the next demonstrated v1-critical gap.
+- Preserve all established constraints: GitHub-hosted runners only; self-hosted runner remains disabled; focused tests per change; long benchmarks/stress/soak and human/model final validation remain deferred.
+
+**Resume rule:** refresh live `main`, active PR head, and run #50853112640 before continuing. This checkpoint supersedes older main-SHA statements above.
