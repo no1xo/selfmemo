@@ -1,5 +1,7 @@
 # Phase 2.18 — Content-addressed model/runtime provenance
 
+**Status:** merged via PR #101 (`b63230f2fdeaa6aa16a84543c350f26c85b372ac`). PR CI Run #1087 and post-merge main CI Run #1090 passed.
+
 ## Purpose
 
 Provider/model labels alone do not identify the exact model weights or the
