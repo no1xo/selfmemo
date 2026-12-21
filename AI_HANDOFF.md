@@ -599,3 +599,20 @@ This section supersedes earlier runner-model references for current validation; 
 - GitHub-hosted runners only; self-hosted remains disabled. Keep long benchmarks/stress tests deferred. Preserve exact tested-head merge and post-merge main CI verification.
 
 **Resume rule:** refresh live `main`, branch/PR `fix/qwen35-capture-length-truncation`, focused tests, and workflow #50880482739 artifact findings. Continue stage 3 only; do not modify stages 4 or 5.
+
+
+## 26. Current checkpoint — incremental Qwen3.5 capture and PR #183 (2026-12-21)
+
+This section supersedes earlier current-state snapshots; prior sections remain historical.
+
+- Current `main` HEAD: `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36` (PR #183 merge commit).
+- PR #183, `feat: persist TruthfulQA responses incrementally`, merged at this SHA. Its exact tested head was `4d98a1ae4f7f2dd1f142602c0c81b65832fb9858`; PR CI run #50883898285 passed (13 successful jobs; five long benchmarks skipped under policy).
+- The capture runner now appends each completed answer to a separate NDJSON progress file, flushes and fsyncs it before starting the next inference request, and emits per-answer progress. The final canonical capture JSON and provenance manifest are still created only after all selected cases complete. The workflow uploads the progress file under `if: always()`, so partial raw outputs survive a later capture failure. A focused regression verifies that response 1 is already persisted before request 2 begins.
+- Post-merge `main` CI run #50884169204 completed successfully on the exact current SHA `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36`. All configured non-benchmark checks passed; five long benchmark jobs were skipped under project policy.
+- Qwen3.5 run #50883021293 targets older SHA `c6bc7c408769517faae5b1ed7897265fd9805e51` (before PR #183). Its dataset/model/license checks, pinned llama.cpp CPU build, real inference smoke, and schema-v2 runtime manifest passed; its bounded 25-response capture step was still in progress at the latest inspection. It uses the pre-incremental capture implementation. Do not assume failure or cancel without evidence; inspect its final status/artifact when it completes.
+- Qwen3.5 run #50884169249 targets current `main` SHA `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36` and was pending at the latest inspection. It is the run that will validate incremental per-response persistence. Track it to completion and inspect the uploaded artifact, including the progress NDJSON and all 25 finish reasons.
+- Main test CI is green; do not claim the current Qwen3.5 capture is complete until run #50884169249 completes and its evidence artifact passes independent provenance/hash/record checks.
+- Stage 3 only: pinned dataset verification, actual runner inference, raw capture, and capture integrity. Stage 4 authenticated independent human review and stage 5 final factuality quality gate remain user-owned and untouched. No hallucination-reduction claim is supported by runner capture alone.
+- GitHub-hosted runners only; self-hosted remains disabled. Long benchmarks/stress tests remain deferred. Preserve exact tested-head merge and post-merge main CI verification.
+
+**Resume rule:** refresh live `main`, open PRs relevant to the active task, run #50883021293, run #50884169249, and post-merge CI before further work. Continue stage 3 only; do not modify stages 4 or 5.
