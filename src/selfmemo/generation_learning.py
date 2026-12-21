@@ -205,13 +205,21 @@ class ClaimCorrection:
     correction: str
     assessed_by: str
     rationale: str
+    evidence_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("claim", "correction", "assessed_by", "rationale"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
-
+        if isinstance(self.evidence_ids, (str, bytes)):
+            raise TypeError("correction evidence_ids must be a sequence, not a string")
+        evidence_ids = tuple(self.evidence_ids)
+        if any(not isinstance(item, str) or not item.strip() for item in evidence_ids):
+            raise ValueError("correction evidence_ids must contain non-empty strings")
+        if len(evidence_ids) != len(set(evidence_ids)):
+            raise ValueError("correction evidence_ids must be unique")
+        object.__setattr__(self, "evidence_ids", evidence_ids)
 
 @dataclass(frozen=True, slots=True)
 class FactualityAssessment:
