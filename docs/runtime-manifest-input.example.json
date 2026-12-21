@@ -1,0 +1,27 @@
+{
+  "model_paths": [
+    "/path/to/model-00001-of-00002.gguf",
+    "/path/to/model-00002-of-00002.gguf"
+  ],
+  "auxiliary_paths": [
+    "/path/to/ngram-lookup-cache.gguf"
+  ],
+  "runtime_binary_path": "/path/to/llama-server",
+  "runtime_source_path": "/path/to/llama.cpp",
+  "model_source_uri": "https://huggingface.co/OWNER/REPOSITORY",
+  "model_source_revision": "REPLACE_WITH_FULL_40_OR_64_CHARACTER_COMMIT_SHA",
+  "model_license": "REPLACE_WITH_EXACT_MODEL_LICENSE",
+  "runtime_name": "llama.cpp",
+  "runtime_version": null,
+  "runtime_revision": null,
+  "hardware": {
+    "gpu_model": "CPU-only",
+    "vram_bytes": 0
+  },
+  "server_options": {
+    "threads": 4,
+    "context_length": 2048,
+    "gpu_layers": 0,
+    "lookup_cache_static": "ngram-lookup-cache.gguf"
+  }
+}
