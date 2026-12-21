@@ -392,15 +392,14 @@ Do not busy-poll pending CI. Record the run and yield/resume when the result is 
 
 ## 14. Current checkpoint (2026-12-21)
 
-- Main HEAD: `c0035cdea9c81569c7011df1b01a3d061173bed5` (PR #138 merge commit).
-- PR #136, `fix: prevent baseline evaluations from entering learning feedback`, is merged. It prevents baseline/control responses from being recorded as learning feedback.
-- PR #137, `fix: preflight feedback callbacks before persistence`, is merged. Confidence extractors and scope resolvers are evaluated before the first persistence write. This is callback preflight, not a transaction spanning independent stores.
-- PR #138, `fix: validate confidence values before feedback persistence`, is merged. Tested head: `6d1d34802aca9e0b40192bcaafb9657dd4e969da`; it rejects boolean, non-numeric, non-finite, and out-of-range confidence values before feedback writes.
-- Post-merge main CI Run #50842284964 completed with 13 configured checks successful, 5 long benchmark jobs skipped, and no failures or pending jobs.
-- The latest provider vertical slice verifies persisted correction retrieval after SQLite reopen, context assembly, provider adapter request formation, and factual abstention before provider invocation. It uses a local protocol fixture, not a real inference model.
-- v1 next priority: continue closing demonstrated gaps in the stable install → persistent learning/retrieval → provider-neutral generation → factuality safeguards path. Reuse the existing local factuality capture/replay/review pipeline; do not add another orchestration layer.
+- Main HEAD: `c8a97c5ba970fc3c265736bb71d4bbf8acfd14b9`.
+- PR #139 (`docs: refresh autonomous development handoff`) merged at `34d10d6aa95b1d30d83eca104a18673811c196b4`; its PR and post-merge main CI passed.
+- PR #140 (`fix: atomically persist corrective feedback and learned rules`) merged at `a17ee1977ca90df4e426cc3d998332402a3e7c1c`. Corrective feedback and its derived rule now persist in one SQLite transaction; a rule-insert failure rolls back the feedback row. PR CI run #50844139742 passed; post-merge main CI run #50844433762 passed (13 configured checks, 5 long benchmarks skipped).
+- PR #141 (`fix: roll back learning transactions on cancellation`) merged at `c8a97c5ba970fc3c265736bb71d4bbf8acfd14b9`. The learning-store transaction now rolls back for all exceptional exits, including `BaseException`; regression coverage injects a cancellation-like failure after feedback insertion and verifies no partial row and no open transaction. PR CI run #50844589012 passed; post-merge main CI run #50845202312 passed (13 configured checks, 5 long benchmarks skipped).
+- The provider vertical slice verifies persisted correction retrieval after SQLite reopen, context assembly, provider adapter request formation, and factual abstention before provider invocation. It uses a local protocol fixture, not real model inference.
+- v1 next priority: close only demonstrated gaps in the install → persistent learning/retrieval → provider-neutral generation → factuality safeguards path. Reuse the existing local factuality capture/replay/review pipeline; do not add another orchestration layer.
 - Final-validation-only work: actual local model/runtime inference, independently authenticated human review, predeclared empirical factuality gate, large-scale benchmarks, stress and soak tests.
 - CI policy remains risk-based and mandatory at PR integration: GitHub-hosted runners only; self-hosted runner stays disabled; merge only exact tested PR heads after required checks pass; verify post-merge main CI. Long benchmarks remain deferred.
-- Exact next action: select one dependency-ready v1-critical implementation gap from current source/tests, create a bounded PR with a regression test, and keep the next checkpoint current.
+- Exact next action: continue with one bounded, dependency-ready v1-critical gap from current source/tests; add focused regression coverage, then verify exact PR-head CI and post-merge main CI.
 
 **Resume rule:** refresh live main, relevant PR heads, and CI before continuing. Never trust a stale checkpoint over GitHub state.
