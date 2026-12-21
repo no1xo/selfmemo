@@ -459,3 +459,26 @@ This section supersedes the older status snapshots in Sections 10, 14, 15, and 1
 - Preserve all existing constraints: GitHub-hosted runners only; self-hosted runner remains disabled; focused tests per change; long benchmarks/stress/soak and human/model final validation remain deferred.
 
 **Resume rule:** refresh live `main`, active PR heads, and run #50854503120 before continuing. This checkpoint supersedes older main-SHA statements above.
+
+
+## 18. Current checkpoint — PR #158 and v1 review-simulation validation (2026-12-21)
+
+This section supersedes prior status snapshots for current repository state.
+
+- Current `main` HEAD: `a73ad485ba46c3353afeeb3d718347c5e8ea6100`.
+- PR #158 (`fix: validate runtime response and multimodal contracts`) merged at `a73ad485ba46c3353afeeb3d718347c5e8ea6100`.
+  - Exact PR head: `44962447a90036a5c18cc7a969823e2965c9463c`.
+  - PR CI run #50855326424 passed on that exact head.
+  - Post-merge main CI run #50856143861 passed for the exact merge commit.
+  - Runtime response/error and multimodal request/response boundary validation plus defensive mapping/sequence copies are covered by focused tests in `tests/test_runtime.py`.
+- Independent-review workflow simulation already has lightweight synthetic fixture coverage:
+  - `tests/test_review_workflow.py`: blind queue determinism/no gold-label leakage, exact response/task hash binding, unauthorized reviewer/role rejection, partial coverage, atomic import, immutable conflicting reviews.
+  - `tests/test_full_factuality_replay_review_gate.py`: capture-only label-free output, synthetic review fixture import, exact replay, and gate integration.
+  - `tests/test_factuality_gate.py`: predeclared gate success/failure, missing/unauthorized review rejection, abstention coverage, calibration evidence requirements, and artifact tamper detection.
+  - These fixtures validate contracts and control flow only. They are not authenticated human reviews, truth labels, or evidence of hallucination reduction.
+- The local operator path is documented in `docs/local-factuality-evaluation.md`; it uses capture → blind external review → exact-response replay/score. Reviewer authentication and independence remain out-of-band. Capture-only outputs must not be reported as factuality scores.
+- The offline install/persistence quickstart exists in `README.md`, `docs/quickstart.md`, and `examples/quickstart.py`; it demonstrates SQLite persistence across reopen. Provider-backed generation is documented separately and factual tasks default to abstention absent admissible evidence/calibration.
+- Next v1-critical action: close any demonstrated gap in the install → persistent learning/retrieval → provider-neutral generation → factuality safeguard path. Prefer a bounded simulated runner integration test only if inspection confirms the capture/score CLI path is not already exercised end-to-end; do not add duplicate abstractions or treat fixtures as human evaluation.
+- Preserve constraints: GitHub-hosted runners only; self-hosted runner remains disabled; exact tested PR head and required checks before merge; verify post-merge main CI; synthetic review fixtures are workflow tests only; real local model/runtime inference and authenticated human review remain final validation.
+
+**Resume rule:** refresh live `main`, active PRs, and CI before continuing. This checkpoint supersedes older current-state snapshots; older entries remain historical.
