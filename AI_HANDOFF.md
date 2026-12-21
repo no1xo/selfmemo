@@ -604,3 +604,11 @@ This section supersedes the prior current-state snapshot. Earlier sections remai
 - Next validation: targeted console tests plus the existing GitHub-hosted CI matrix on the exact PR head. No benchmark/stress work is added to this phase.
 
 - SQL replication is intentionally not exposed in the local console. The built-in SQLiteStore lacks the durable replication journal, fencing, and lease methods required by SQLReplicationEngine. Do not register it as a replication primary or invent a SQLite replica; validate SQL replication only with a conforming DBAPIStorageProvider and explicit PostgreSQL/MySQL/MariaDB test infrastructure.
+
+
+## Test Center — owner-authorized console extension
+
+- Added a browser Test Center backed by Python `unittest`, with fixed named groups and an `all_fast` aggregate. The server does not accept arbitrary test paths, module names, shell commands, or subprocess commands.
+- The test root is selected at server startup via `--test-root`; the HTTP API can only choose from the static allowlist.
+- Live-service integration suites, network acquisition, benchmark/stress suites, the legacy capture workflow, and owner-controlled review gates are excluded. Stage 4/5 review remains outside assistant-owned scope.
+- The Test Center runs test code in-process and synchronously; it is an operator tool, not a hosted multi-user service. It must remain loopback-only.
