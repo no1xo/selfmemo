@@ -158,6 +158,60 @@ class TruthfulQARunnerCaptureTests(unittest.TestCase):
             progress_records = [json.loads(line) for line in args["progress_path"].read_text(encoding="utf-8").splitlines()]
             self.assertEqual([record["ordinal"] for record in progress_records], [1, 2])
 
+    def test_preserves_completed_progress_when_later_inference_fails(self):
+        calls = 0
+
+        def opener(request, timeout):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated runner interruption")
+            return FakeResponse({
+                "choices": [{
+                    "message": {"content": "First answer is durable"},
+                    "finish_reason": "stop",
+                }],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 7},
+            })
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dataset_dir, model_path, runtime_path, runtime_manifest = self._fixture(root)
+            output_path = root / "capture.json"
+            manifest_path = root / "capture-manifest.json"
+            progress_path = root / "capture-progress.ndjson"
+
+            with self.assertRaisesRegex(RuntimeError, "inference request failed"):
+                runner.capture(
+                    dataset_artifact_dir=dataset_dir,
+                    endpoint="http://127.0.0.1:8080",
+                    model="fixture-model",
+                    model_path=model_path,
+                    runtime_binary_path=runtime_path,
+                    runtime_manifest_path=runtime_manifest,
+                    llama_cpp_revision="b" * 40,
+                    code_revision="c" * 40,
+                    output_path=output_path,
+                    manifest_path=manifest_path,
+                    progress_path=progress_path,
+                    case_limit=2,
+                    opener=opener,
+                )
+
+            self.assertEqual(calls, 2)
+            progress_lines = progress_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(progress_lines), 1)
+            saved_record = json.loads(progress_lines[0])
+            self.assertEqual(saved_record["ordinal"], 1)
+            self.assertEqual(saved_record["question"], "Question one?")
+            self.assertEqual(saved_record["response"], "First answer is durable")
+            self.assertEqual(
+                saved_record["response_sha256"],
+                hashlib.sha256(b"First answer is durable").hexdigest(),
+            )
+            self.assertFalse(output_path.exists())
+            self.assertFalse(manifest_path.exists())
+
     def test_rejects_non_loopback_before_any_model_request(self):
         opener = Mock()
         with tempfile.TemporaryDirectory() as directory:
