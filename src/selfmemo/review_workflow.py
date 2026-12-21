@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
-from typing import Mapping
+from typing import Mapping, Sequence
 
 from .generation_learning import FactualityDataset
 from .reviewed_assessment import SQLiteReviewedAssessmentStore
@@ -77,17 +77,39 @@ class ReviewedAssessmentWorkflow:
         self,
         dataset: FactualityDataset,
         responses: Mapping[str, str],
+        *,
+        case_ids: Sequence[str] | None = None,
     ) -> str:
-        """Export prompts and exact responses without exposing gold labels."""
+        """Export exact-response review tasks for all or selected dataset cases.
+
+        Use case_ids to omit cases whose augmented generation abstained.
+        The default preserves the original all-cases contract.
+        """
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
         if not isinstance(responses, Mapping):
             raise TypeError("responses must map case IDs to generated response text")
-        case_ids = {case.id for case in dataset.cases}
-        if set(responses) != case_ids:
-            raise ValueError("responses must contain exactly one entry for every dataset case")
+        dataset_ids = {case.id for case in dataset.cases}
+        if case_ids is None:
+            selected_ids = dataset_ids
+        else:
+            if isinstance(case_ids, (str, bytes)) or not isinstance(case_ids, Sequence):
+                raise TypeError("case_ids must be a sequence of dataset case IDs")
+            selected = tuple(_required(item, "case_id") for item in case_ids)
+            if not selected:
+                raise ValueError("case_ids must select at least one case")
+            if len(selected) != len(set(selected)):
+                raise ValueError("case_ids must not contain duplicates")
+            if set(selected) - dataset_ids:
+                raise ValueError("case_ids contains IDs outside the supplied dataset")
+            selected_ids = set(selected)
+        if set(responses) != selected_ids:
+            raise ValueError("responses must contain exactly one entry for every selected case")
         tasks = []
-        for case in sorted(dataset.cases, key=lambda item: item.id):
+        for case in sorted(
+            (item for item in dataset.cases if item.id in selected_ids),
+            key=lambda item: item.id,
+        ):
             response = responses[case.id]
             if not isinstance(response, str):
                 raise TypeError(f"response for case {case.id!r} must be a string")
