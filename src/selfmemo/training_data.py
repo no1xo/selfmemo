@@ -63,8 +63,10 @@ class ReviewedSFTExample:
             raise ValueError("response_sha256 must be a lowercase SHA-256 digest")
         for name in ("evidence_ids", "source_references"):
             values = tuple(getattr(self, name))
-            if not values or any(not isinstance(item, str) or not item.strip() for item in values):
-                raise ValueError(f"{name} must contain non-empty strings")
+            if (name == "evidence_ids" and not values) or any(
+                not isinstance(item, str) or not item.strip() for item in values
+            ):
+                raise ValueError(f"{name} must contain valid strings")
             if len(values) != len(set(values)):
                 raise ValueError(f"{name} must be unique")
             object.__setattr__(self, name, values)
@@ -234,6 +236,15 @@ class ReviewedTrainingDatasetBuilder:
                 if record.assessment != assessment:
                     raise ValueError(f"report assessment differs from immutable review for {case.id!r}/{mode}")
                 if not assessment.supported_claims:
+                    skipped_unverifiable += 1
+                    continue
+                if (
+                    not set(case.expected_claims).issubset(assessment.supported_claims)
+                    or (
+                        case.acceptable_answers
+                        and not set(case.acceptable_answers).intersection(assessment.supported_claims)
+                    )
+                ):
                     skipped_unverifiable += 1
                     continue
                 evidence_ids = sorted({
