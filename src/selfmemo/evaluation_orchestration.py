@@ -15,6 +15,9 @@ from .generation_learning import FactualityDataset, FactualityEvaluationReport
 from .holdout_evaluation import HoldoutEvaluationManifest
 from .paired_evaluation import PairedEvaluationArtifact, PairedReviewManifest
 from .reproducible_evaluation import ReproducibleFactualityRun, dataset_fingerprint
+from .runtime_manifest import ModelRuntimeManifest
+from .training_artifact_manifest import TrainingArtifactManifest
+from .training_data import ReviewedTrainingDataset
 
 
 def _canonical(value: object) -> str:
@@ -51,6 +54,10 @@ class FactualityEvaluationBundle:
         augmented_review_queue: str | None,
         paired_artifact: PairedEvaluationArtifact | None = None,
         paired_review_manifest: PairedReviewManifest | None = None,
+        training_dataset: ReviewedTrainingDataset | None = None,
+        holdout_manifest: HoldoutEvaluationManifest | None = None,
+        training_artifact: TrainingArtifactManifest | None = None,
+        evaluation_runtime: ModelRuntimeManifest | None = None,
     ) -> "FactualityEvaluationBundle":
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
@@ -88,6 +95,25 @@ class FactualityEvaluationBundle:
                 raise ValueError("paired evaluation artifact is invalid")
             if not isinstance(paired_review_manifest, PairedReviewManifest):
                 raise TypeError("paired_review_manifest must be a PairedReviewManifest")
+            if not isinstance(training_dataset, ReviewedTrainingDataset):
+                raise TypeError("training_dataset is required with paired artifacts")
+            if not isinstance(holdout_manifest, HoldoutEvaluationManifest):
+                raise TypeError("holdout_manifest is required with paired artifacts")
+            if not isinstance(training_artifact, TrainingArtifactManifest):
+                raise TypeError("training_artifact is required with paired artifacts")
+            if not isinstance(evaluation_runtime, ModelRuntimeManifest):
+                raise TypeError("evaluation_runtime is required with paired artifacts")
+            expected_baseline = {
+                item.case_id: item.baseline_response for item in report.cases
+            }
+            expected_augmented = {
+                item.case_id: item.augmented_response for item in report.cases
+            }
+            if not paired_artifact.verify_inputs(
+                training_dataset, dataset, holdout_manifest, training_artifact,
+                evaluation_runtime, expected_baseline, expected_augmented,
+            ):
+                raise ValueError("paired artifact inputs do not match supplied training and runtime manifests")
             if not paired_review_manifest.verify_artifact(paired_artifact):
                 raise ValueError("paired review manifest does not cover the paired artifact")
             manifest = paired_artifact.manifest
@@ -197,6 +223,8 @@ class FactualityEvaluationBundle:
                 and self.gate_artifact.passed == self.manifest.get("factuality_gate_passed")
                 and self.gate_artifact.evaluation_run_sha256 == self.manifest.get("evaluation_run_sha256")
                 and self.gate_artifact.evaluation_plan_sha256 == self.manifest.get("evaluation_plan_sha256")
+                and self.gate_artifact.dataset_fingerprint_sha256 == self.manifest.get("dataset_fingerprint_sha256")
+                and self.gate_artifact.runtime_manifest_sha256 == self.manifest.get("runtime_manifest_sha256")
                 and _digest(self.manifest) == self.bundle_sha256
             )
         except (TypeError, ValueError, OverflowError):
