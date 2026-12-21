@@ -225,7 +225,7 @@ class LearningEngine:
             rule = LearnedRule(
                 id=str(uuid4()), task=experience.task, guidance=correction,
                 source_experience_id=experience.id, source_feedback_id=item.id,
-                confidence=max(0.0, min(1.0, (score + 1.0) / 2.0)),
+                confidence=0.5,
                 created_at=item.created_at,
             )
             self.store.record_rule(rule)
