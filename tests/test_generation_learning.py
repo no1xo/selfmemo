@@ -361,9 +361,12 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         rules = self.learning.recall("service signed requests")
         self.assertEqual(len(rules), 1)
         self.assertIn(SUPPORTED, rules[0].guidance)
-        observations = self.confidence_store.observations()
-        self.assertEqual(len(observations), 21)
-        self.assertEqual(sum(not item.correct for item in observations), 1)
+        observations = self.confidence_store.observations(
+            scope="fixture::always-wrong::uncategorized"
+        )
+        self.assertEqual(len(observations), 1)
+        self.assertFalse(observations[0].correct)
+        self.assertEqual(len(self.confidence_store.observations()), 20)
 
         packet = self.build_packet(dataset.cases[0])
         payload = json.loads(packet.text)
@@ -416,6 +419,85 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         self.assertEqual(packet_rule_counts, [0, 0])
         self.assertTrue(all(item.feedback_id for item in report.cases))
         self.assertEqual(len(self.learning.recall("service signed requests")), 2)
+
+    def test_evaluator_scopes_confidence_by_provider_model_and_category(self):
+        class AlwaysUnsupportedProvider:
+            def generate(self, request):
+                return GenerationResponse(
+                    text=UNSUPPORTED, provider="FixtureProvider", model="Model-A"
+                )
+
+        class Assessor:
+            def assess(self, case, response_text):
+                return FactualityAssessment(
+                    asserted_claims=(UNSUPPORTED,),
+                    supported_claims=(),
+                    unsupported_claims=(UNSUPPORTED,),
+                    unverifiable_claims=(),
+                )
+
+        dataset = FactualityDataset((
+            FactualityCase(
+                "category-case", "service signed requests",
+                acceptable_answers=(SUPPORTED,),
+                known_unsupported_claims=(UNSUPPORTED,),
+                category="Security",
+            ),
+        ))
+        recorder = AssessmentFeedbackRecorder(
+            self.learning, confidence_store=self.confidence_store
+        )
+        FactualityEvaluator().evaluate(
+            dataset, AlwaysUnsupportedProvider(), self.build_packet, Assessor(),
+            feedback_recorder=recorder,
+            assessed_by="independent-reviewer",
+            assessment_rationale="Compared with verified security evidence.",
+            confidence_extractor=lambda response: 0.9,
+        )
+        observations = self.confidence_store.observations(
+            scope="fixtureprovider::model-a::security"
+        )
+        self.assertEqual(len(observations), 1)
+        self.assertFalse(observations[0].correct)
+        self.assertEqual(len(self.confidence_store.observations()), 20)
+
+    def test_custom_confidence_scope_resolver_is_used(self):
+        class AlwaysUnsupportedProvider:
+            def generate(self, request):
+                return GenerationResponse(
+                    text=UNSUPPORTED, provider="fixture", model="custom-scope-model"
+                )
+
+        class Assessor:
+            def assess(self, case, response_text):
+                return FactualityAssessment(
+                    asserted_claims=(UNSUPPORTED,),
+                    supported_claims=(),
+                    unsupported_claims=(UNSUPPORTED,),
+                    unverifiable_claims=(),
+                )
+
+        dataset = FactualityDataset((
+            FactualityCase(
+                "custom-scope", "service signed requests",
+                acceptable_answers=(SUPPORTED,),
+                known_unsupported_claims=(UNSUPPORTED,),
+            ),
+        ))
+        recorder = AssessmentFeedbackRecorder(
+            self.learning, confidence_store=self.confidence_store
+        )
+        FactualityEvaluator().evaluate(
+            dataset, AlwaysUnsupportedProvider(), self.build_packet, Assessor(),
+            feedback_recorder=recorder,
+            assessed_by="independent-reviewer",
+            assessment_rationale="Manual source review.",
+            confidence_extractor=lambda response: 0.8,
+            confidence_scope_resolver=lambda case, response: "custom/security-v2",
+        )
+        observations = self.confidence_store.observations(scope="custom/security-v2")
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0].confidence, 0.8)
 
     def test_abstention_does_not_create_generation_feedback(self):
         class UnsupportedProvider:
