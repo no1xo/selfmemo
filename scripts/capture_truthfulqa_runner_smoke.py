@@ -13,9 +13,13 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPOSITORY_ROOT / "src"))
 
 from selfmemo import TruthfulQALoader
 from selfmemo.reproducible_evaluation import dataset_fingerprint
