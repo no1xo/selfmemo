@@ -264,8 +264,8 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         self.assertEqual(len(rules), 1)
         self.assertIn(SUPPORTED, rules[0].guidance)
         observations = self.confidence_store.observations()
-        self.assertEqual(len(observations), 1)
-        self.assertFalse(observations[0].correct)
+        self.assertEqual(len(observations), 21)
+        self.assertEqual(sum(not item.correct for item in observations), 1)
 
         packet = self.build_packet(dataset.cases[0])
         payload = json.loads(packet.text)
@@ -353,7 +353,9 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         self.assertIsNone(report.cases[0].feedback_experience_id)
         self.assertIsNone(report.cases[0].feedback_id)
         self.assertEqual(self.learning.recall("unrelated topic"), [])
-        self.assertEqual(self.confidence_store.observations(), [])
+        observations = self.confidence_store.observations()
+        self.assertEqual(len(observations), 20)
+        self.assertTrue(all(item.correct for item in observations))
 
     def test_feedback_metadata_requires_a_recorder(self):
         dataset = FactualityDataset((
