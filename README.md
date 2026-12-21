@@ -561,21 +561,25 @@ The optional real-model smoke test runs in a dedicated GitHub Actions job;
 ordinary unit tests use a fake model and do not download model weights.
 
 
-### Open-source license policy
+### Proprietary source-code license
 
-The project prefers permissive, commercially usable open-source licenses:
-MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, and other explicitly
-reviewed permissive licenses. Model weights and datasets are audited
-separately from the library that loads them. Non-commercial, field-of-use,
-source-available, or unclear model/data terms are not accepted as defaults.
-Each optional integration must document its direct dependency and model
-licenses; transitive runtime dependencies are checked in CI.
+The selfmemo source code is proprietary and all rights are reserved.
+Public repository visibility permits inspection only; it does not grant
+permission to use, copy, modify, redistribute, sublicense, or create
+derivative works. Any permitted use requires a separate written agreement
+from the copyright holder.
 
-The default FastEmbed model is
-`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`, listed by
-FastEmbed as Apache-2.0. FastEmbed itself is Apache-2.0. This is a license
-selection policy, not a guarantee of legal suitability in every jurisdiction;
-review upstream license texts and notices for each release and distribution.
+This notice applies to revisions distributed under the current proprietary
+notice. Earlier revisions that were expressly distributed under the MIT
+license remain governed by the MIT terms that accompanied those revisions.
+Third-party dependencies, model weights, and datasets are separately governed
+by their respective upstream licenses; see
+[third-party notices](THIRD_PARTY_NOTICES.md).
+
+The default FastEmbed model and optional integrations retain their own
+upstream license obligations. Auditing a dependency or model license does not
+grant rights to the selfmemo source code.
+
 
 
 ## Phase 1.17 — Optional SQL backend adapters
