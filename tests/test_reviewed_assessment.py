@@ -64,6 +64,23 @@ class ReviewedAssessmentStoreTests(unittest.TestCase):
         finally:
             imported.close()
 
+    def test_jsonl_import_is_atomic_when_a_later_line_is_invalid(self):
+        source = SQLiteReviewedAssessmentStore()
+        try:
+            source.record(
+                case=self.case,
+                response_text=self.response,
+                assessment=self.assessment,
+                assessed_by="reviewer-1",
+                rationale="Independent review.",
+            )
+            valid_line = source.export_jsonl()
+        finally:
+            source.close()
+        with self.assertRaisesRegex(ValueError, "line 2"):
+            self.store.import_jsonl(valid_line + "\\n{not-json}")
+        self.assertEqual(self.store.records(), [])
+
     def test_conflicting_review_cannot_overwrite_existing_record(self):
         self.store.record(
             case=self.case,
