@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+from pathlib import Path
 from dataclasses import replace
 
 from selfmemo.generation_learning import (
@@ -90,7 +92,7 @@ class ReproducibleFactualityRunTests(unittest.TestCase):
             },
         )
 
-    def create(self, report=None, dataset=None):
+    def create(self, report=None, dataset=None, runtime_manifest_sha256=None):
         return ReproducibleFactualityRun.create(
             dataset or self.dataset,
             report or self.report,
@@ -98,6 +100,7 @@ class ReproducibleFactualityRunTests(unittest.TestCase):
             assessor_id="reviewer-17",
             assessment_source="independent-review-ledger",
             assessment_revision="review-batch-3",
+            runtime_manifest_sha256=runtime_manifest_sha256,
         )
 
     def test_manifest_and_run_digest_are_deterministic(self):
@@ -186,6 +189,14 @@ class ReproducibleFactualityRunTests(unittest.TestCase):
         self.assertTrue(run.verify())
         run.report["cases"][0]["baseline_response"] = "tampered"
         self.assertFalse(run.verify())
+
+    def test_run_binds_runtime_manifest_digest(self):
+        digest = "c" * 64
+        run = self.create(runtime_manifest_sha256=digest)
+        self.assertTrue(run.verify())
+        self.assertEqual(run.manifest["runtime_manifest_sha256"], digest)
+        with self.assertRaisesRegex(ValueError, "runtime_manifest_sha256"):
+            self.create(runtime_manifest_sha256="not-a-digest")
 
     def test_output_hashes_bind_exact_responses(self):
         run = self.create()
