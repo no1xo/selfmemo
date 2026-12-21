@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from selfmemo import LearningEngine, SQLiteLearningStore
+from selfmemo import LearningEngine, LearningFeedback, SQLiteLearningStore
 
 
 class LearningEngineTests(unittest.TestCase):
@@ -44,6 +44,37 @@ class LearningEngineTests(unittest.TestCase):
     def test_feedback_requires_existing_experience(self):
         with self.assertRaises(KeyError):
             self.engine.feedback("missing", score=0.5)
+
+    def test_learning_feedback_rejects_non_string_identity_and_text_fields(self):
+        valid = {
+            "id": "feedback",
+            "experience_id": "experience",
+            "score": 0.5,
+        }
+        for field in ("id", "experience_id", "correction", "notes"):
+            with self.subTest(field=field):
+                values = dict(valid)
+                if field in {"id", "experience_id"}:
+                    values[field] = 123
+                else:
+                    values[field] = 123
+                with self.assertRaises(TypeError):
+                    LearningFeedback(**values)
+
+    def test_learning_feedback_rejects_non_numeric_score(self):
+        with self.assertRaises(TypeError):
+            LearningFeedback(
+                id="feedback", experience_id="experience", score="0.5"
+            )
+        with self.assertRaises(TypeError):
+            LearningFeedback(
+                id="feedback", experience_id="experience", score=True
+            )
+
+        with self.assertRaises(ValueError):
+            LearningFeedback(
+                id="feedback", experience_id="experience", score=10 ** 1000
+            )
 
     def test_invalid_feedback_score_is_rejected(self):
         experience = self.engine.observe(task="task", input_text="input", output_text="output")
