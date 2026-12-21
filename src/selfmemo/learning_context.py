@@ -86,6 +86,8 @@ class LearningContextAssembler:
                 raise ValueError(f"{name} must be a non-negative integer")
         if not isinstance(scope, str) or not scope.strip():
             raise ValueError("scope must be a non-empty string")
+        if claim_confidences is not None and not isinstance(claim_confidences, Mapping):
+            raise TypeError("claim_confidences must be a mapping when supplied")
         if not isinstance(allow_guidance_only, bool):
             raise TypeError("allow_guidance_only must be bool")
 

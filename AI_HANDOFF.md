@@ -570,3 +570,11 @@ This section supersedes the prior current-state snapshot. Earlier sections remai
 - This raw runtime/provenance validation is not independent factuality evaluation and does not support a hallucination-reduction claim.
 - Next work: continue the highest-priority v1-critical vertical-slice task from Section 5. Stages 4 and 5 remain owner-controlled and are not to be started or modified here.
 - GitHub-hosted runners only; self-hosted remains disabled. Long benchmarks/stress tests remain deferred.
+
+## Current checkpoint — learning-context confidence input contract (2026-12-22)
+
+- Active task: make `LearningContextAssembler.assemble()` reject a non-mapping `claim_confidences` argument at the public API boundary with an explicit `TypeError`.
+- Added a focused regression covering list and string inputs. Existing `None` and mapping behavior is unchanged; confidence values continue through the existing calibration validation path.
+- Changed paths: `src/selfmemo/learning_context.py`, `tests/test_learning_context.py`.
+- PR CI and post-merge main CI are the integration gates; no local or long-running benchmark suite was run.
+- Continue with the next demonstrated v1-critical gap after exact-head CI and merge. Do not reopen the closed Qwen capture/resume workstream. Stages 4 and 5 remain owner-controlled.
