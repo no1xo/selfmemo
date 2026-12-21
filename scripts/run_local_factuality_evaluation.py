@@ -12,8 +12,8 @@ from contextlib import ExitStack
 from dataclasses import asdict
 import hashlib
 import ipaddress
-import os
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
