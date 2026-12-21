@@ -58,6 +58,7 @@ class ReviewedAssessmentWorkflowTests(unittest.TestCase):
             "reviews": [{
                 "case_id": case_id,
                 "response_sha256": digest or task["response_sha256"],
+                "task_sha256": task["task_sha256"],
                 "assessed_by": reviewer,
                 "assessor_role": role,
                 "rationale": rationale,
@@ -135,6 +136,11 @@ class ReviewedAssessmentWorkflowTests(unittest.TestCase):
             self.workflow.import_reviews(
                 self.queue, json.dumps({"schema_version": 2, "reviews": []})
             )
+        tampered_prompt = self.queue.replace(
+            "Does the service require signed requests?", "Altered review prompt"
+        )
+        with self.assertRaisesRegex(ValueError, "task hash mismatch"):
+            self.workflow.coverage(tampered_prompt)
 
     def test_unregistered_ledger_record_does_not_count_as_workflow_review(self):
         self.store.record(
