@@ -246,6 +246,7 @@ class SQLReplicationEngine:
         ) -> tuple[int, int, int, int, list[SQLReplicationFailure]]:
             replicated = failed = superseded = lease_skipped = 0
             failures: list[SQLReplicationFailure] = []
+            processed_item_ids: set[int] = set()
             try:
                 target = self.registry.require("sql", target_id)
                 if target.descriptor.role != "replica":
@@ -295,6 +296,8 @@ class SQLReplicationEngine:
                         except Exception as exc:
                             failed += 1
                             self._record_failure(item, exc, failures)
+                        finally:
+                            processed_item_ids.add(int(item["id"]))
 
                     def acknowledge_one(item: dict[str, object]) -> None:
                         nonlocal replicated, failed, superseded
@@ -308,6 +311,8 @@ class SQLReplicationEngine:
                         except Exception as exc:
                             failed += 1
                             self._record_failure(item, exc, failures)
+                        finally:
+                            processed_item_ids.add(int(item["id"]))
 
                     # The outer loop preserves order. A bounded batch is one
                     # target-side transaction; failed batches fall back to
@@ -350,6 +355,9 @@ class SQLReplicationEngine:
                                     raise RuntimeError("primary returned an invalid batch acknowledgement count")
                                 replicated += acknowledged
                                 superseded += len(batch) - acknowledged
+                                processed_item_ids.update(
+                                    int(item["id"]) for item in batch
+                                )
                             except Exception:
                                 # The replica batch has committed. Retry only
                                 # primary acknowledgements, never reapply writes.
@@ -372,7 +380,13 @@ class SQLReplicationEngine:
                     except Exception:
                         pass
             except Exception as exc:
+                # A lease/coordination error can occur after earlier items
+                # were already applied and acknowledged. Do not report those
+                # completed rows as failed or attempt to persist retry state
+                # for outbox entries that no longer exist.
                 for item in items:
+                    if int(item["id"]) in processed_item_ids:
+                        continue
                     failed += 1
                     self._record_failure(item, exc, failures)
             return replicated, failed, superseded, lease_skipped, failures
