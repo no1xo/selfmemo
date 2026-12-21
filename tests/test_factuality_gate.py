@@ -188,13 +188,14 @@ class FactualityQualityGateTests(unittest.TestCase):
         values.update(overrides)
         return FactualityGateCriteria(**values)
 
-    def plan_and_run(self, criteria):
+    def plan_and_run(self, criteria, runtime_manifest_sha256=None):
         plan = FactualityEvaluationPlan.create(
             self.dataset,
             criteria,
             code_revision=CODE_REVISION,
             generation_config=GENERATION_CONFIG,
             created_at="2026-12-20T23:00:00+00:00",
+            runtime_manifest_sha256=runtime_manifest_sha256,
         )
         run = ReproducibleFactualityRun.create(
             self.dataset,
@@ -204,6 +205,7 @@ class FactualityQualityGateTests(unittest.TestCase):
             assessment_source="immutable-reviewed-assessment-ledger",
             assessment_revision="fixture-review-batch-1",
             evaluation_plan_sha256=plan.plan_sha256,
+            runtime_manifest_sha256=runtime_manifest_sha256,
         )
         return plan, run
 
@@ -401,6 +403,34 @@ class FactualityQualityGateTests(unittest.TestCase):
             "minimum_calibration_observations",
             [item.name for item in artifact.checks if not item.passed],
         )
+
+    def test_runtime_manifest_is_bound_through_plan_run_and_gate_artifact(self):
+        digest = "d" * 64
+        criteria = self.criteria()
+        plan, run = self.plan_and_run(criteria, runtime_manifest_sha256=digest)
+        artifact = self.gate(criteria, plan=plan, run=run)
+        self.assertTrue(artifact.verify())
+        self.assertEqual(artifact.runtime_manifest_sha256, digest)
+        self.assertEqual(artifact.to_dict()["runtime_manifest_sha256"], digest)
+
+        mismatched = ReproducibleFactualityRun.create(
+            self.dataset, self.report, code_revision=CODE_REVISION,
+            assessor_id="reviewer-pool",
+            assessment_source="immutable-reviewed-assessment-ledger",
+            assessment_revision="fixture-review-batch-1",
+            evaluation_plan_sha256=plan.plan_sha256,
+            runtime_manifest_sha256="e" * 64,
+        )
+        with self.assertRaisesRegex(ValueError, "runtime manifest"):
+            self.gate(criteria, plan=plan, run=mismatched)
+
+    def test_plan_rejects_invalid_runtime_manifest_digest(self):
+        with self.assertRaisesRegex(ValueError, "runtime_manifest_sha256"):
+            FactualityEvaluationPlan.create(
+                self.dataset, self.criteria(), code_revision=CODE_REVISION,
+                generation_config=GENERATION_CONFIG,
+                runtime_manifest_sha256="invalid",
+            )
 
     def test_plan_is_bound_to_dataset_code_settings_and_criteria(self):
         plan = FactualityEvaluationPlan.create(

@@ -78,6 +78,7 @@ class ReproducibleFactualityRun:
         assessment_source: str,
         assessment_revision: str,
         evaluation_plan_sha256: str | None = None,
+        runtime_manifest_sha256: str | None = None,
     ) -> "ReproducibleFactualityRun":
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
@@ -94,6 +95,11 @@ class ReproducibleFactualityRun:
             if not isinstance(evaluation_plan_sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", evaluation_plan_sha256):
                 raise ValueError("evaluation_plan_sha256 must be a 64-character hexadecimal digest")
             plan_digest = evaluation_plan_sha256.lower()
+        runtime_digest = None
+        if runtime_manifest_sha256 is not None:
+            if not isinstance(runtime_manifest_sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", runtime_manifest_sha256):
+                raise ValueError("runtime_manifest_sha256 must be a 64-character hexadecimal digest")
+            runtime_digest = runtime_manifest_sha256.lower()
         if report.dataset_name != dataset.name:
             raise ValueError("report dataset name does not match the supplied dataset")
         expected_ids = [case.id for case in dataset.cases]
@@ -146,6 +152,7 @@ class ReproducibleFactualityRun:
             },
             "code_revision": revision.lower(),
             "evaluation_plan_sha256": plan_digest,
+            "runtime_manifest_sha256": runtime_digest,
             "generation": {
                 "config": dict(report.generation_config or {}),
                 "baseline_provider_models": baseline_models,
@@ -186,6 +193,12 @@ class ReproducibleFactualityRun:
         report_json = _canonical_json(self.report)
         report_digest = _sha256(report_json)
         if report_digest != self.report_sha256:
+            return False
+        runtime_digest = self.manifest.get("runtime_manifest_sha256")
+        if runtime_digest is not None and (
+            not isinstance(runtime_digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", runtime_digest)
+        ):
             return False
         outputs = self.manifest.get("outputs")
         if not isinstance(outputs, Mapping):

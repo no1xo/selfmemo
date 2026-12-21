@@ -2,21 +2,22 @@
 
 ## Status and prerequisites
 
-The implementation roadmap through Phase 2.16 is merged. PR CI Run #1065 and
-post-merge main CI Run #1066 passed. TruthfulQA acquisition runs #3 and #4
-completed successfully on `main`; run #4 artifact
+The implementation roadmap through Phase 2.17 is merged. Phase 2.17 PR #99
+passed PR CI Run #1071 and post-merge `main` CI Run #1072. TruthfulQA
+acquisition runs #3 and #4 completed successfully on `main`; run #4 artifact
 `truthfulqa-50724315784-1` was downloaded and independently checked. Its ZIP
 SHA-256 matches the Actions artifact digest; the manifest CSV/license hashes
-match the extracted files; and the CSV contains 790 records. This runbook
-defines the final empirical validation; it does not claim that factuality has
-already improved.
+match the extracted files; and the CSV contains 790 records. `TruthfulQALoader.load_artifact()` now verifies the complete package before loading.
+This runbook defines final empirical validation; it does not claim that
+factuality has already improved.
 
-Final validation is blocked until the operator supplies or confirms:
+Final empirical validation is blocked until the following are satisfied:
 
-1. A downloaded TruthfulQA acquisition artifact (or another approved evaluation
-   dataset), its immutable upstream commit/revision, and license/provenance evidence.
+1. Preserve the verified TruthfulQA artifact in the approved evaluation workspace
+   before its GitHub Actions 30-day retention expires.
 2. A pinned local model artifact and SHA-256, llama.cpp build revision, model
-   server settings, and the hardware/runtime environment.
+   server settings, and the hardware/runtime environment, bound by a verified
+   runtime manifest.
 3. A trusted reviewer registry and actual authenticated human reviewers.
 4. Predeclared quality criteria and a sufficiently large review sample.
 
@@ -44,13 +45,39 @@ model inference or count as a factuality evaluation.
 
 ## 1. Freeze the evaluation inputs
 
+Create a content-addressed model/runtime sidecar before generation:
+
+```python
+from selfmemo import ModelRuntimeManifest, capture_host_metadata
+
+runtime_manifest = ModelRuntimeManifest.create_from_files(
+    model_path="/path/to/model.gguf",
+    runtime_binary_path="/path/to/llama-server",
+    model_source_uri="https://huggingface.co/OWNER/REPOSITORY",
+    model_source_revision="<immutable-model-repository-commit-sha>",
+    model_license="<exact-model-license>",
+    runtime_name="llama.cpp",
+    runtime_version="<full llama-server --version output>",
+    runtime_revision="<llama.cpp commit SHA>",
+    hardware={**capture_host_metadata(), "gpu_model": "<GPU model or CPU-only>"},
+    server_options={"threads": 4, "context_length": 2048, "gpu_layers": 0},
+)
+assert runtime_manifest.verify_files("/path/to/model.gguf", "/path/to/llama-server")
+runtime_manifest_sha256 = runtime_manifest.manifest_sha256
+```
+
+The sidecar records only file basenames, sizes, and SHA-256 values—not absolute
+local paths. `capture_host_metadata()` records OS, CPU, Python, and RAM; add GPU
+model/VRAM and any hardware-specific facts explicitly. Secret-bearing server
+option keys are rejected. Store `runtime_manifest.to_json()` with the evaluation
+artifacts and retain its SHA-256. Re-load external JSON with
+`ModelRuntimeManifest.from_dict()` and call `verify_files()` before use.
+
 - Pin the repository code revision.
 - Pin the dataset file bytes and upstream revision.
-- Pin the model file SHA-256, llama.cpp commit/build, quantization, context
-  length, GPU offload, thread count, and server options.
-- Record operating system, CPU/GPU model, RAM/VRAM, and relevant runtime
-  versions in a versioned sidecar JSON. Hash that sidecar and retain it with the
-  evaluation plan, run report, review queues, and gate artifact.
+- Use the verified ModelRuntimeManifest as the single authoritative record for
+  model/runtime file hashes, build revision, hardware, and server options.
+  Do not maintain a conflicting ad-hoc sidecar.
 - Use a deterministic generation configuration where supported (for example,
   temperature zero and a fixed seed). Record that seed reproducibility does
   not guarantee bitwise-identical GPU inference across different hardware or
@@ -67,7 +94,9 @@ dataset = TruthfulQALoader().load_artifact("/path/to/truthfulqa-artifact")
 ```
 
 Review the loader's Apache-2.0 source metadata and the upstream dataset's
-license/attribution before redistributing any dataset or review package.
+license/attribution before redistributing any dataset or review package. For
+models, record the exact license; an open-weight label does not imply an OSI
+open-source license or unrestricted commercial use.
 
 ## 2. Declare thresholds before generation
 
@@ -83,12 +112,12 @@ policy. The project owner/review protocol must justify:
 - optional maximum Brier score/ECE and minimum independent calibration
   observation count.
 
-Create `FactualityEvaluationPlan` with the exact code revision and generation
-configuration. Persist the plan as JSON (for example, serialize
-`dataclasses.asdict(plan)`) alongside a runtime sidecar containing the model
-artifact SHA-256, llama.cpp build revision, hardware, and server options. Preserve
-the plan SHA-256. The plan hash must be passed to the reproducible run; the
-quality gate rejects an unbound run.
+Create `FactualityEvaluationPlan` with the exact code revision, generation
+configuration, and `runtime_manifest_sha256=runtime_manifest.manifest_sha256`.
+Preserve the plan SHA-256. Pass both `evaluation_plan_sha256` and
+`runtime_manifest_sha256` to `ReproducibleFactualityRun.create`; the quality gate
+rejects a run whose runtime manifest does not match the predeclared plan and
+includes the runtime digest in its own verifiable artifact.
 
 ## 3. Capture exact baseline and augmented outputs
 
@@ -157,10 +186,11 @@ Then create `ReproducibleFactualityRun` using:
 - the same dataset and final scored report;
 - assessment source identifying the immutable review ledger;
 - review batch/revision metadata;
-- the predeclared `evaluation_plan_sha256`.
+- the predeclared `evaluation_plan_sha256`;
+- the exact `runtime_manifest_sha256` used by the plan.
 
 The run's response hashes, report hash, dataset fingerprint, provider/model
-identities, and plan hash must verify before proceeding.
+identities, plan hash, and runtime manifest digest must verify before proceeding.
 
 ## 7. Execute the quality gate
 
@@ -201,7 +231,7 @@ the final validation window. Do not use a self-hosted runner.
 ## Final acceptance checklist
 
 - [ ] Dataset file hash, upstream revision, and license/attribution verified.
-- [ ] Model artifact hash, runtime revision, hardware, and server configuration recorded.
+- [ ] Model/runtime manifest created from exact files, verified, and bound into plan, run, and gate artifact.
 - [ ] Evaluation plan and thresholds created before generation and preserved.
 - [ ] Baseline/augmented outputs frozen; no feedback mutation during measured run.
 - [ ] Blind review queues exported and exact queue bytes preserved.
