@@ -32,7 +32,7 @@ when no prediction is supplied or when no confidence store is configured.
 
 Confidence labels are answer-level and conservative: an answer is correct
 only when it covers every expected claim and contains no unsupported or
-unverifiable claims. Cases without expected claims cannot be marked correct.
+unverifiable claims. Cases without expected claims do not produce a confidence observation, because no answer-level truth target is available.
 
 ## Provenance and transaction boundary
 
