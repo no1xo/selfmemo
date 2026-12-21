@@ -178,6 +178,9 @@ class PairedEvaluationArtifactTests(unittest.TestCase):
             reviews.manifest["paired_evaluation_manifest_sha256"],
             artifact.manifest_sha256,
         )
+        self.assertTrue(reviews.verify_artifact(artifact))
+        restored = PairedReviewManifest.from_dict(reviews.to_dict())
+        self.assertTrue(restored.verify_artifact(artifact))
 
     def test_review_manifest_rejects_response_substitution_and_role_mismatch(self):
         artifact = self.make_artifact()
