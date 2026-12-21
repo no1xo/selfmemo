@@ -174,7 +174,7 @@ class LocalFactualityRunnerTests(unittest.TestCase):
             self.assertEqual(resolved, link)
             self.assertTrue(resolved.is_symlink())
 
-            with self.assertRaisesRegex(ValueError, "missing or unsafe"):
+            with self.assertRaisesRegex(ValueError, "could not load and verify"):
                 runner._load_runtime({
                     "runtime_manifest_path": resolved,
                     "model_paths": [],
