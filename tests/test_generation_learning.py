@@ -132,6 +132,51 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         self.assertIsNone(result.response)
         self.assertEqual(provider.requests, [])
 
+    def test_guidance_only_generation_requires_explicit_non_factual_opt_in(self):
+        experience = self.learning.observe(
+            task="write reliable Python tests",
+            input_text="Add parser tests",
+            output_text="The first draft omitted malformed input.",
+            provider="provider-a",
+            model="model-a",
+        )
+        self.learning.feedback(
+            experience.id,
+            score=-1.0,
+            correction="Cover malformed input and boundary cases.",
+        )
+        empty_knowledge = SQLiteKnowledgeStore()
+        try:
+            assembler = LearningContextAssembler(self.learning, empty_knowledge)
+            default_packet = assembler.assemble(
+                "write reliable Python tests", TokenBudget(10000)
+            )
+            self.assertTrue(default_packet.abstention_required)
+
+            packet = assembler.assemble(
+                "write reliable Python tests",
+                TokenBudget(10000),
+                allow_guidance_only=True,
+            )
+            provider = ContextAwareProvider()
+            result = LearningAugmentedGenerator().generate(
+                provider, "write reliable Python tests", packet
+            )
+            self.assertFalse(result.abstained)
+            self.assertEqual(len(provider.requests), 1)
+            payload = json.loads(provider.requests[0].context[0])
+            guidance = next(
+                item for item in payload["records"]
+                if item["source"] == "learned_guidance"
+            )
+            self.assertEqual(guidance["metadata"]["verification"], "unverified")
+            self.assertIn(
+                "not factual evidence",
+                provider.requests[0].system_prompt,
+            )
+        finally:
+            empty_knowledge.close()
+
     def test_evaluator_measures_baseline_vs_learning_augmented_factuality(self):
         provider = ContextAwareProvider()
         dataset = FactualityDataset((
