@@ -736,8 +736,12 @@ def _score(
             baseline_review_queue=baseline_queue,
             augmented_review_queue=augmented_queue,
         )
-        if not bundle.verify() or bundle.gate_artifact.gate_sha256 != preview_bundle.gate_artifact.gate_sha256:
-            raise ValueError("persisted review ledger does not reproduce the validated preview gate")
+        if (
+            not bundle.verify()
+            or bundle.gate_artifact.gate_sha256 != preview_bundle.gate_artifact.gate_sha256
+            or bundle.bundle_sha256 != preview_bundle.bundle_sha256
+        ):
+            raise ValueError("persisted review ledger does not reproduce the validated preview bundle")
 
     review_ledger_digest = _sqlite_store_digest(config["review_db"])
     score_artifacts = {
