@@ -309,7 +309,7 @@ Snapshot updated for Phase 2.13 implementation checkpoint; refresh after CI and 
 - Branch: `uclf/phase-2.13-reproducible-evaluation`
 - Implementation includes `src/selfmemo/reproducible_evaluation.py`, public exports, focused tests, and `docs/phase-2.13-reproducible-evaluation.md`.
 - API: `dataset_fingerprint(dataset)` and `ReproducibleFactualityRun.create(...)`.
-- Latest implementation checkpoint before handoff update: `a180d2ae5bb26d6bd41fb0979967defe35223fcf`.
+- Latest implementation commit before this handoff update: `13e6a7ded7952046f90790f3524fbafb1f167bb5`.
 - Focused tests and PR CI: pending.
 - **Next operational action:** run targeted validation via GitHub-hosted PR CI, inspect failures and correct them without weakening invariants, then merge only after all required checks pass; verify post-merge main CI before Phase 2.14.
 
