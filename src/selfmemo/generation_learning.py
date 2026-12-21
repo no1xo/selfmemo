@@ -524,6 +524,7 @@ class FactualityEvaluator:
         assessed_by: str | None = None,
         assessment_rationale: str | None = None,
         confidence_extractor: Callable[[GenerationResponse], float | None] | None = None,
+        confidence_scope_resolver: Callable[[FactualityCase, GenerationResponse], str] | None = None,
     ) -> FactualityEvaluationReport:
         if not isinstance(dataset, FactualityDataset):
             raise TypeError("dataset must be a FactualityDataset")
@@ -543,10 +544,13 @@ class FactualityEvaluator:
             for name, value in (("assessed_by", assessed_by), ("assessment_rationale", assessment_rationale)):
                 if not isinstance(value, str) or not value.strip():
                     raise ValueError(f"{name} is required when feedback_recorder is supplied")
-        elif assessed_by is not None or assessment_rationale is not None or confidence_extractor is not None:
+        elif (assessed_by is not None or assessment_rationale is not None
+              or confidence_extractor is not None or confidence_scope_resolver is not None):
             raise ValueError("feedback metadata requires feedback_recorder")
         if confidence_extractor is not None and not callable(confidence_extractor):
             raise TypeError("confidence_extractor must be callable")
+        if confidence_scope_resolver is not None and not callable(confidence_scope_resolver):
+            raise TypeError("confidence_scope_resolver must be callable")
         generation_config = config or GenerationConfig()
 
         results: list[FactualityCaseResult] = []
@@ -620,6 +624,16 @@ class FactualityEvaluator:
                     if confidence_extractor is not None and (case.expected_claims or case.acceptable_answers)
                     else None
                 )
+                if confidence_scope_resolver is not None:
+                    confidence_scope = confidence_scope_resolver(case, response)
+                else:
+                    category = case.category.casefold().strip().replace(" ", "_") if case.category else "uncategorized"
+                    confidence_scope = (
+                        f"{response.provider.casefold().strip()}::"
+                        f"{response.model.casefold().strip()}::{category}"
+                    )
+                if not isinstance(confidence_scope, str) or not confidence_scope.strip():
+                    raise ValueError("confidence scope resolver must return a non-empty string")
                 feedback_result = feedback_recorder.record(
                     case=case,
                     response=response,
@@ -628,6 +642,7 @@ class FactualityEvaluator:
                     rationale=assessment_rationale,
                     mode="augmented",
                     predicted_confidence=predicted_confidence,
+                    confidence_scope=confidence_scope,
                 )
                 feedback_ids[case.id] = (
                     feedback_result.experience.id, feedback_result.feedback.id
