@@ -1,4 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
 import sqlite3
+import threading
 import tempfile
 import unittest
 from pathlib import Path
@@ -172,6 +174,55 @@ class LearningRuleLifecycleTests(unittest.TestCase):
             )
         self.assertEqual(self.engine.rule_events(rule.id)[0].rationale,
                          "Created from explicit corrective feedback.")
+
+    def test_concurrent_retractions_are_serialized_and_only_one_wins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "concurrent.db"
+            initial = SQLiteLearningStore(database)
+            initial_engine = LearningEngine(initial)
+            experience = initial_engine.observe(
+                task="write concurrent tests", input_text="input", output_text="output",
+                experience_id="exp-concurrent",
+            )
+            initial_engine.feedback(
+                experience.id, score=-1, correction="Use a deterministic barrier.",
+                feedback_id="fb-concurrent",
+            )
+            rule_id = initial_engine.recall("write concurrent tests")[0].id
+            initial.close()
+
+            barrier = threading.Barrier(2)
+
+            def retract(actor):
+                store = SQLiteLearningStore(database)
+                try:
+                    engine = LearningEngine(store)
+                    barrier.wait(timeout=5)
+                    try:
+                        engine.retract_rule(
+                            rule_id, actor=actor, rationale="Concurrent lifecycle transition."
+                        )
+                    except ValueError:
+                        return "rejected"
+                    return "retracted"
+                finally:
+                    store.close()
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                results = list(executor.map(retract, ("reviewer-a", "reviewer-b")))
+
+            self.assertCountEqual(results, ["retracted", "rejected"])
+            reopened = SQLiteLearningStore(database)
+            try:
+                engine = LearningEngine(reopened)
+                self.assertEqual(engine.rule_status(rule_id), "retracted")
+                transitions = [
+                    event for event in engine.rule_events(rule_id)
+                    if event.event_type == "retracted"
+                ]
+                self.assertEqual(len(transitions), 1)
+            finally:
+                reopened.close()
 
     def test_existing_database_rules_migrate_as_active(self):
         with tempfile.TemporaryDirectory() as directory:
