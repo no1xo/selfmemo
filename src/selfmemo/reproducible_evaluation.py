@@ -157,6 +157,39 @@ class ReproducibleFactualityRun:
             report_sha256=report_digest,
         )
 
+    def verify(self) -> bool:
+        """Verify report, response, and manifest digests; return False on tampering."""
+        report_json = _canonical_json(self.report)
+        report_digest = _sha256(report_json)
+        if report_digest != self.report_sha256:
+            return False
+        outputs = self.manifest.get("outputs")
+        if not isinstance(outputs, Mapping):
+            return False
+        if outputs.get("report_sha256") != report_digest:
+            return False
+        case_hashes = outputs.get("case_response_sha256")
+        cases = self.report.get("cases")
+        if not isinstance(case_hashes, list) or not isinstance(cases, list):
+            return False
+        if len(case_hashes) != len(cases):
+            return False
+        for case, hashes in zip(cases, case_hashes):
+            if not isinstance(case, Mapping) or not isinstance(hashes, Mapping):
+                return False
+            if case.get("case_id") != hashes.get("case_id"):
+                return False
+            baseline = case.get("baseline_response")
+            augmented = case.get("augmented_response")
+            if not isinstance(baseline, str) or hashes.get("baseline") != _sha256(baseline):
+                return False
+            expected_augmented = _sha256(augmented) if isinstance(augmented, str) else None
+            if hashes.get("augmented") != expected_augmented:
+                return False
+            if case.get("abstained") != hashes.get("abstained"):
+                return False
+        return _sha256(_canonical_json(self.manifest)) == self.run_sha256
+
     def to_dict(self) -> dict[str, object]:
         return {
             "schema": "selfmemo.factuality-evaluation-run",
