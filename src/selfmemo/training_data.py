@@ -18,6 +18,7 @@ from .generation_learning import (
     FactualityEvaluator,
 )
 from .reviewed_assessment import SQLiteReviewedAssessmentStore
+from .reproducible_evaluation import dataset_fingerprint
 
 
 def _canonical(value: object) -> str:
@@ -118,6 +119,12 @@ class ReviewedPreferencePair:
 class ReviewedTrainingDataset:
     examples: tuple[ReviewedSFTExample, ...]
     preference_pairs: tuple[ReviewedPreferencePair, ...]
+    dataset_name: str
+    dataset_fingerprint_sha256: str
+    dataset_source_uri: str | None
+    dataset_source_license: str | None
+    dataset_source_revision: str | None
+    dataset_source_sha256: str | None
     dataset_sha256: str
     skipped_unverifiable: int
     skipped_incomplete_corrections: int
@@ -137,6 +144,14 @@ class ReviewedTrainingDataset:
         return {
             "schema": "selfmemo.reviewed-training-dataset",
             "schema_version": self.schema_version,
+            "dataset": {
+                "name": self.dataset_name,
+                "fingerprint_sha256": self.dataset_fingerprint_sha256,
+                "source_uri": self.dataset_source_uri,
+                "source_license": self.dataset_source_license,
+                "source_revision": self.dataset_source_revision,
+                "source_sha256": self.dataset_source_sha256,
+            },
             "examples": [asdict(item) for item in self.examples],
             "preference_pairs": [asdict(item) for item in self.preference_pairs],
             "skipped_unverifiable": self.skipped_unverifiable,
@@ -364,6 +379,14 @@ class ReviewedTrainingDatasetBuilder:
         payload = {
             "schema": "selfmemo.reviewed-training-dataset",
             "schema_version": 1,
+            "dataset": {
+                "name": dataset.name,
+                "fingerprint_sha256": dataset_fingerprint(dataset),
+                "source_uri": dataset.source_uri,
+                "source_license": dataset.source_license,
+                "source_revision": dataset.source_revision,
+                "source_sha256": dataset.source_sha256,
+            },
             "examples": [asdict(item) for item in examples],
             "preference_pairs": [asdict(item) for item in pairs],
             "skipped_unverifiable": skipped_unverifiable,
@@ -372,6 +395,12 @@ class ReviewedTrainingDatasetBuilder:
         return ReviewedTrainingDataset(
             examples=tuple(examples),
             preference_pairs=tuple(pairs),
+            dataset_name=dataset.name,
+            dataset_fingerprint_sha256=dataset_fingerprint(dataset),
+            dataset_source_uri=dataset.source_uri,
+            dataset_source_license=dataset.source_license,
+            dataset_source_revision=dataset.source_revision,
+            dataset_source_sha256=dataset.source_sha256,
             dataset_sha256=_digest(_canonical(payload)),
             skipped_unverifiable=skipped_unverifiable,
             skipped_incomplete_corrections=skipped_incomplete,
