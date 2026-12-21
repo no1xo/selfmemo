@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -61,7 +62,7 @@ class LearningEngineTests(unittest.TestCase):
             END
         """)
 
-        with self.assertRaisesRegex(Exception, "injected learned-rule failure"):
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "injected learned-rule failure"):
             self.engine.feedback(
                 experience.id, score=-1.0,
                 correction="A correction must be persisted atomically.",
