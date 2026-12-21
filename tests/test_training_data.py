@@ -5,13 +5,13 @@ from selfmemo import (
     ClaimCorrection,
     FactualityAssessment,
     FactualityCase,
-    FactualityCaseResult,
     FactualityDataset,
     FactualityEvaluationReport,
     FactualityEvaluator,
     ReviewedTrainingDatasetBuilder,
     SQLiteReviewedAssessmentStore,
 )
+from selfmemo.generation_learning import FactualityCaseResult
 
 
 class ReviewedTrainingDatasetBuilderTests(unittest.TestCase):
