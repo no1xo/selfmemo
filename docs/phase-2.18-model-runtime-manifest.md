@@ -20,8 +20,7 @@ file and llama.cpp server binary using streaming SHA-256. The manifest records:
 - caller-supplied GPU/hardware facts and server options;
 - timezone-aware creation timestamp.
 
-Absolute file paths are deliberately excluded. Secret-bearing server option
-keys are rejected. GPU model/VRAM and runtime-specific settings must be
+Absolute file paths are deliberately excluded. Secret-bearing keys in hardware metadata and server options are rejected. Source URIs must be HTTP(S) and cannot embed credentials. GPU model/VRAM and runtime-specific settings must be
 supplied explicitly; portable host capture cannot infer every accelerator
 detail.
 
