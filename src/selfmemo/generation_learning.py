@@ -5,7 +5,6 @@ from dataclasses import asdict, dataclass
 import json
 from typing import Callable, Mapping, Protocol, Sequence
 
-from .context import TokenBudget
 from .learning_context import LearningContextPacket
 from .runtime import (
     GenerationConfig, GenerationProvider, GenerationRequest, GenerationResponse,
@@ -109,18 +108,28 @@ class FactualityCase:
     id: str
     prompt: str
     expected_claims: tuple[str, ...] = ()
+    known_unsupported_claims: tuple[str, ...] = ()
+    known_unverifiable_claims: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("id", "prompt"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
-        claims = tuple(self.expected_claims)
-        if any(not isinstance(item, str) or not item.strip() for item in claims):
-            raise ValueError("expected claims must be non-empty strings")
-        if len(set(claims)) != len(claims):
-            raise ValueError("expected claims must be unique")
-        object.__setattr__(self, "expected_claims", claims)
+        groups = {
+            "expected_claims": tuple(self.expected_claims),
+            "known_unsupported_claims": tuple(self.known_unsupported_claims),
+            "known_unverifiable_claims": tuple(self.known_unverifiable_claims),
+        }
+        for name, claims in groups.items():
+            if any(not isinstance(item, str) or not item.strip() for item in claims):
+                raise ValueError(f"{name} must contain non-empty strings")
+            if len(set(claims)) != len(claims):
+                raise ValueError(f"{name} must be unique")
+            object.__setattr__(self, name, claims)
+        all_claims = [claim for claims in groups.values() for claim in claims]
+        if len(all_claims) != len(set(all_claims)):
+            raise ValueError("claim labels must be disjoint across categories")
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +184,41 @@ class FactualityAssessment:
             raise ValueError("claim assessment categories must be disjoint")
         for name, values in groups.items():
             object.__setattr__(self, name, values)
+
+
+class LiteralPhraseAssessor:
+    """Exact-phrase assessor for controlled fixtures, not open-ended model outputs."""
+
+    @staticmethod
+    def _normalize(value: str) -> str:
+        return " ".join(value.casefold().split())
+
+    def assess(self, case: FactualityCase, response_text: str) -> FactualityAssessment:
+        if not isinstance(response_text, str):
+            raise TypeError("response_text must be a string")
+        normalized = self._normalize(response_text)
+        labels = (
+            (case.expected_claims, "supported"),
+            (case.known_unsupported_claims, "unsupported"),
+            (case.known_unverifiable_claims, "unverifiable"),
+        )
+        asserted: list[str] = []
+        supported: list[str] = []
+        unsupported: list[str] = []
+        unverifiable: list[str] = []
+        targets = {
+            "supported": supported,
+            "unsupported": unsupported,
+            "unverifiable": unverifiable,
+        }
+        for claims, category in labels:
+            for claim in claims:
+                if self._normalize(claim) in normalized:
+                    asserted.append(claim)
+                    targets[category].append(claim)
+        return FactualityAssessment(
+            tuple(asserted), tuple(supported), tuple(unsupported), tuple(unverifiable)
+        )
 
 
 class FactualityAssessor(Protocol):
@@ -320,7 +364,8 @@ class FactualityEvaluator:
                 augmented_text = None
                 augmented_assessment = FactualityAssessment((), (), (), ())
             else:
-                assert augmented.response is not None
+                if augmented.response is None:
+                    raise RuntimeError("non-abstained generation must include a response")
                 augmented_text = augmented.response.text
                 augmented_assessment = assessor.assess(case, augmented_text)
                 if not isinstance(augmented_assessment, FactualityAssessment):
