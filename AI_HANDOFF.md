@@ -616,3 +616,33 @@ This section supersedes earlier current-state snapshots; prior sections remain h
 - GitHub-hosted runners only; self-hosted remains disabled. Long benchmarks/stress tests remain deferred. Preserve exact tested-head merge and post-merge main CI verification.
 
 **Resume rule:** refresh live `main`, open PRs relevant to the active task, run #50883021293, run #50884169249, and post-merge CI before further work. Continue stage 3 only; do not modify stages 4 or 5.
+
+
+## 27. Qwen3.5 capture-budget evidence and PR #184 checkpoint (2026-12-21)
+
+This section supersedes older in-progress status notes above; those notes remain historical.
+
+- PR #184 documentation checkpoint merged successfully as `538bcedab6176dba48d26d4d963ba6b9b0416475`; exact PR head `f4786ca03d58cafda61b197254f5a1ae965e80e9`. PR CI run #50884689203 passed all 13 configured checks; five long benchmark jobs were skipped under policy.
+- Post-merge `main` test CI run #50885454293 targets exact merge SHA `538bcedab6176dba48d26d4d963ba6b9b0416475`; it was still in progress at the latest inspection. Verify completion before claiming post-merge CI success.
+- Qwen3.5 run #50883021293 completed successfully on older SHA `c6bc7c408769517faae5b1ed7897265fd9805e51`. Artifact #17474153141, ZIP digest `sha256:abd5bf45c86b6dadec677a934a62650cc12c7e93fed67ddb92133eda9fc7253d`, was downloaded and independently inspected. It contains 25 unique ordered records (ordinals 1–25); all 25 have `finish_reason=stop` at `max_tokens=1024`; question and response hashes validate; capture file hash, dataset CSV/source-manifest hashes, runtime manifest file and canonical digest, model hash, runtime binary hash, llama.cpp revision, and TruthfulQA license hash all match their manifests. Dataset contains 790 rows. The model license hash matches the pinned source provenance.
+- This #50883021293 run predates PR #183 incremental persistence. It verifies the expanded token budget and raw capture integrity, but not the new per-answer progress NDJSON behavior. Its capture flags are raw inference only: no gold labels, no human review, no quality gate.
+- Current implementation's Qwen3.5 run #50884169249 targets PR #183 merge SHA `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36`; at latest inspection it remained in progress while building the pinned llama.cpp CPU server. Dataset/model verification had passed; real inference, runtime manifest, incremental 25-answer capture, and artifact upload remained pending. Continue tracking this exact run; inspect the uploaded progress NDJSON and canonical artifact before claiming incremental capture validation.
+- Stage 3 only. Stage 4 authenticated independent human review and stage 5 final factuality quality gate remain user-owned and untouched. No factuality or hallucination-reduction claim follows from these raw inference artifacts.
+- GitHub-hosted runners only; self-hosted remains disabled. Long benchmark/stress jobs remain deferred unless explicitly required by existing CI policy.
+
+**Resume rule:** refresh current `main`, post-merge run #50885454293, and Qwen3.5 run #50884169249. Continue stage 3 only; do not modify stages 4 or 5.
+
+
+## 27. Verified incremental Qwen3.5 capture — run #50884169249 (2026-12-21)
+
+This checkpoint supersedes the prior pending status for run #50884169249.
+
+- Run #50884169249 completed successfully on code SHA `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36`; all workflow steps, including bounded TruthfulQA capture and evidence upload, succeeded.
+- Artifact #17475610504, name `qwen3.5-0.8b-runtime-evidence-50884169249-1`, ZIP SHA-256 `c690c5b660cbff3de677d8e124d6a1c29a17f4477c2d27581b264c9e05bb5940`.
+- Independent artifact verification passed 21/21 checks: 25 ordered capture records; 25 ordered NDJSON progress records exactly equal to canonical records; each question/response SHA-256 valid; first 25 prompts match pinned CSV rows; dataset CSV/source-manifest hashes, capture hash, model/runtime binary hashes, runtime-manifest file/digest, pinned llama.cpp revision, and code revision all agree.
+- All 25 records have `finish_reason=stop` with generation `max_tokens=1024`. Runtime manifest is schema v2. Dataset has 790 rows; this run captures the first 25 only.
+- Capture explicitly records raw inference only: no ground-truth labels, no human review, and no quality-gate evaluation. This is runner/provenance/persistence evidence only, not factuality or hallucination-reduction evidence.
+- Post-merge main test CI run #50885454293 passed on `538bcedab6176dba48d26d4d963ba6b9b0416475` (the docs checkpoint commit). PR #185 documents this evidence; merge only its exact tested head after PR CI passes, then verify post-merge main CI.
+- Stage 3 only. Stage 4 independent authenticated human review and stage 5 final factuality quality gate remain user-owned and untouched.
+
+**Resume rule:** refresh live `main`, PR #185 and its exact-head checks, and post-merge CI. Continue stage 3 only; do not modify stages 4 or 5.
