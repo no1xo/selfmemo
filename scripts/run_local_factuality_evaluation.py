@@ -739,6 +739,7 @@ def _score(
         if not bundle.verify() or bundle.gate_artifact.gate_sha256 != preview_bundle.gate_artifact.gate_sha256:
             raise ValueError("persisted review ledger does not reproduce the validated preview gate")
 
+    review_ledger_digest = _sqlite_store_digest(config["review_db"])
     score_artifacts = {
         "scored_report.json": report.to_json(),
         "reproducible_run.json": json.dumps({
@@ -765,6 +766,7 @@ def _score(
         "evaluation_run_sha256": run.run_sha256,
         "quality_gate_sha256": bundle.gate_artifact.gate_sha256,
         "evaluation_bundle_sha256": bundle.bundle_sha256,
+        "review_ledger_sha256": review_ledger_digest,
         "passed": bundle.gate_artifact.passed,
         "artifact_sha256": {name: _sha256_bytes(content) for name, content in score_artifact_bytes.items()},
     }
