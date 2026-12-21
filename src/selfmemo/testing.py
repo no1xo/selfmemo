@@ -127,6 +127,15 @@ class ReplayGenerationProvider:
         for case, result in zip(dataset.cases, report.cases):
             if not isinstance(result.baseline_response, str):
                 raise ValueError(f"baseline response for {case.id!r} is missing")
+            if (
+                not isinstance(result.baseline_provider, str)
+                or not result.baseline_provider.strip()
+                or not isinstance(result.baseline_model, str)
+                or not result.baseline_model.strip()
+            ):
+                raise ValueError(f"baseline provider/model for {case.id!r} is missing")
+            if not isinstance(result.baseline_usage, dict):
+                raise ValueError(f"baseline usage for {case.id!r} is invalid")
             entries.append((case.prompt, GenerationResponse(
                 text=result.baseline_response,
                 provider=result.baseline_provider,
@@ -139,8 +148,15 @@ class ReplayGenerationProvider:
                 continue
             if not isinstance(result.augmented_response, str):
                 raise ValueError(f"augmented response for {case.id!r} is missing")
-            if not result.augmented_provider or not result.augmented_model:
+            if (
+                not isinstance(result.augmented_provider, str)
+                or not result.augmented_provider.strip()
+                or not isinstance(result.augmented_model, str)
+                or not result.augmented_model.strip()
+            ):
                 raise ValueError(f"augmented provider/model for {case.id!r} is missing")
+            if result.augmented_usage is not None and not isinstance(result.augmented_usage, dict):
+                raise ValueError(f"augmented usage for {case.id!r} is invalid")
             entries.append((case.prompt, GenerationResponse(
                 text=result.augmented_response,
                 provider=result.augmented_provider,
@@ -177,6 +193,17 @@ class ReplayGenerationProvider:
                 "text", "provider", "model", "usage"
             }:
                 raise ValueError(f"replay response {index} has an invalid response")
+            if (
+                not isinstance(item["prompt"], str)
+                or not item["prompt"].strip()
+                or not isinstance(response["text"], str)
+                or not isinstance(response["provider"], str)
+                or not response["provider"].strip()
+                or not isinstance(response["model"], str)
+                or not response["model"].strip()
+                or not isinstance(response["usage"], dict)
+            ):
+                raise ValueError(f"replay response {index} contains invalid field types")
             entries.append((item["prompt"], GenerationResponse(
                 text=response["text"],
                 provider=response["provider"],
