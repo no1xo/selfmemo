@@ -634,16 +634,16 @@ def _score(
 
     with ExitStack() as stack:
         learning, knowledge, confidence = _open_stores(config, stack)
-        review_store = stack.enter_context(SQLiteReviewedAssessmentStore(config["review_db"]))
-        workflow = ReviewedAssessmentWorkflow(
-            review_store, reviewer_roles=config["reviewer_roles"]
+        preview_store = stack.enter_context(SQLiteReviewedAssessmentStore())
+        preview_workflow = ReviewedAssessmentWorkflow(
+            preview_store, reviewer_roles=config["reviewer_roles"]
         )
-        workflow.import_reviews(baseline_queue, baseline_reviews)
+        preview_workflow.import_reviews(baseline_queue, baseline_reviews)
         if augmented_queue is not None and augmented_reviews is not None:
-            workflow.import_reviews(augmented_queue, augmented_reviews)
-        if not workflow.coverage(baseline_queue).complete:
+            preview_workflow.import_reviews(augmented_queue, augmented_reviews)
+        if not preview_workflow.coverage(baseline_queue).complete:
             raise ValueError("baseline review queue has incomplete or unauthorized reviews")
-        if augmented_queue is not None and not workflow.coverage(augmented_queue).complete:
+        if augmented_queue is not None and not preview_workflow.coverage(augmented_queue).complete:
             raise ValueError("augmented review queue has incomplete or unauthorized reviews")
 
         context_builder = _context_builder(config, learning, knowledge, confidence)
@@ -654,7 +654,7 @@ def _score(
             dataset,
             replay,
             context_builder,
-            ReviewedFactualityAssessor(review_store),
+            ReviewedFactualityAssessor(preview_store),
             config=config["generation_config_object"],
         )
         replay.assert_consumed()
@@ -673,17 +673,30 @@ def _score(
             evaluation_plan_sha256=plan.plan_sha256,
             runtime_manifest_sha256=runtime.manifest_sha256,
         )
-        bundle = FactualityEvaluationBundle.create(
-            dataset,
-            report,
-            run,
-            plan,
-            FactualityQualityGate(workflow),
+        preview_bundle = FactualityEvaluationBundle.create(
+            dataset, report, run, plan, FactualityQualityGate(preview_workflow),
             baseline_review_queue=baseline_queue,
             augmented_review_queue=augmented_queue,
         )
-        if not bundle.verify():
-            raise ValueError("evaluation bundle failed integrity verification")
+        if not preview_bundle.verify():
+            raise ValueError("review preview failed quality-gate integrity verification")
+
+        # Persist reviews only after both queues are valid, complete, and the
+        # exact-response replay plus gate have succeeded in the temporary ledger.
+        review_store = stack.enter_context(SQLiteReviewedAssessmentStore(config["review_db"]))
+        workflow = ReviewedAssessmentWorkflow(
+            review_store, reviewer_roles=config["reviewer_roles"]
+        )
+        workflow.import_reviews(baseline_queue, baseline_reviews)
+        if augmented_queue is not None and augmented_reviews is not None:
+            workflow.import_reviews(augmented_queue, augmented_reviews)
+        bundle = FactualityEvaluationBundle.create(
+            dataset, report, run, plan, FactualityQualityGate(workflow),
+            baseline_review_queue=baseline_queue,
+            augmented_review_queue=augmented_queue,
+        )
+        if not bundle.verify() or bundle.gate_artifact.gate_sha256 != preview_bundle.gate_artifact.gate_sha256:
+            raise ValueError("persisted review ledger does not reproduce the validated preview gate")
 
     score_artifacts = {
         "scored_report.json": report.to_json(),
