@@ -298,7 +298,7 @@ class SQLiteReviewedAssessmentStore:
                 continue
             if any(
                 existing[name] != candidate[name]
-                for name in ("assessed_by", "rationale", "assessment_json")
+                for name in ("assessed_by", "rationale", "assessor_role", "assessment_json")
             ):
                 raise ValueError(
                     "import conflicts with an existing immutable case/response assessment"
