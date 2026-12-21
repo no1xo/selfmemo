@@ -59,6 +59,12 @@ class ConfidenceCalibrationTests(unittest.TestCase):
         self.assertAlmostEqual(metrics.brier_score, 0.41)
         self.assertAlmostEqual(metrics.expected_calibration_error, 0.4)
 
+    def test_empty_confidence_metrics_are_undefined_not_perfect(self):
+        metrics = self.calibrator.metrics()
+        self.assertEqual(metrics.observation_count, 0)
+        self.assertIsNone(metrics.brier_score)
+        self.assertIsNone(metrics.expected_calibration_error)
+
     def test_subjective_non_boolean_outcome_is_rejected(self):
         with self.assertRaises(TypeError):
             ConfidenceObservation(
