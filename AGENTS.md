@@ -3,10 +3,10 @@
 This repository may be worked on by multiple AI or human contributors. These instructions define the repository-wide agent contract.
 
 ## Required initialization
-1. Read this file and `AI_HANDOFF.md` before acting.
+1. Read this file and the mission, invariants, execution policy, escalation policy, and latest checkpoint sections of `AI_HANDOFF.md`.
 2. Treat `AI_HANDOFF.md` as the authoritative source for current project state, roadmap, approval boundaries, CI policy, and resumable autonomous operation.
-3. Read the relevant architecture and phase documents before changing code.
-4. Inspect the current default branch, open pull requests, issues, branch heads, and CI results. Do not rely on conversation memory or stale handoffs.
+3. Read only the architecture, phase documents, source, tests, and workflow definitions relevant to the active task; expand the inspection when a public contract or subsystem boundary is affected.
+4. Refresh the live default-branch SHA, active task branch/head, relevant overlapping PRs, and CI for the active task. Do not perform a repository-wide issue/branch inventory for every bounded change.
 
 ## Project invariants
 - The only two primary objectives are (1) model-independent persistent learning and (2) measurable reduction of hallucinations/fabricated information.
@@ -17,7 +17,7 @@ This repository may be worked on by multiple AI or human contributors. These ins
 
 ## Change discipline
 - One coherent task per branch and pull request; one accountable owner per task.
-- Do not concurrently edit the same files or shared interfaces. Obtain architecture review for shared APIs, schemas, and persistence contracts.
+- Independent tasks may proceed in parallel only when files and contracts are disjoint. Do not concurrently edit the same files or shared interfaces. Coordinate and serialize changes to shared APIs, schemas, and persistence contracts.
 - Add regression tests for fixes and positive/negative/boundary tests for new public behavior.
 - Keep routine validation focused and bounded. Defer long benchmarks and stress tests as specified in `AI_HANDOFF.md`.
 - GitHub-hosted runners only. Self-hosted runners are prohibited.
