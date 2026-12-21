@@ -60,11 +60,11 @@ def _reject_secret_fields(value: object, path: str = "server_options") -> None:
     forbidden = {"password", "token", "secret", "api_key", "authorization", "access_token", "refresh_token"}
     if isinstance(value, Mapping):
         for key, child in value.items():
-            if isinstance(key, str) and key.lower() in forbidden:
+            if isinstance(key, str) and key.lower().replace("-", "_") in forbidden:
                 raise ValueError(f"{path} contains a secret-bearing field")
             _reject_secret_fields(child, f"{path}.{key}")
     elif isinstance(value, str):
-        if Path(value).is_absolute() or re.match(r"^[A-Za-z]:[\\/]", value):
+        if Path(value).is_absolute() or value.startswith("\\\\") or re.match(r"^[A-Za-z]:[\\/]", value):
             raise ValueError(f"{path} contains an absolute local path")
     elif isinstance(value, (list, tuple)):
         for index, child in enumerate(value):
@@ -123,6 +123,7 @@ class ModelRuntimeManifest:
         options = dict(server_options or {})
         _canonical(host)
         _canonical(options)
+        _reject_secret_fields(host, path="hardware")
         _reject_secret_fields(options)
 
         if created_at is None:
@@ -214,6 +215,7 @@ class ModelRuntimeManifest:
                 return False
             if not isinstance(self.manifest.get("hardware"), Mapping) or not isinstance(self.manifest.get("server_options"), Mapping):
                 return False
+            _reject_secret_fields(self.manifest.get("hardware"), path="hardware")
             _reject_secret_fields(self.manifest.get("server_options"))
             if not isinstance(self.manifest.get("created_at"), str):
                 return False
