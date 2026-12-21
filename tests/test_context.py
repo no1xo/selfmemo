@@ -70,8 +70,6 @@ class ContextTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "source_priority must be a mapping"):
             ContextPolicy(source_priority=[("rag", 0.1)])
 
-if __name__=="__main__": unittest.main()
-
     def test_context_numeric_validation_rejects_unrepresentable_integers(self):
         huge = 10 ** 10000
         with self.assertRaisesRegex(ValueError, "relevance must be finite"):
@@ -83,3 +81,6 @@ if __name__=="__main__": unittest.main()
         with self.assertRaisesRegex(ValueError, "source priority values must be finite"):
             ContextPolicy(source_priority={"rag": huge})
 
+
+
+if __name__=="__main__": unittest.main()
