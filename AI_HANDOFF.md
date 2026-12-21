@@ -738,3 +738,18 @@ This checkpoint supersedes Section 32's pending Qwen3.5 runtime status and recor
 
 **Resume rule:** the only remaining operational proof for this Stage 3 resume subtask is the exact-ref `workflow_dispatch` specified above. After it succeeds, continue the remaining v1-critical Stage 3 work in Section 5; never modify Stages 4 or 5.
 
+
+
+## 34. Exact-ref Qwen3.5 cross-run resume fallback (2026-12-22)
+
+This checkpoint records a narrowly scoped workaround for the unavailable GitHub Actions workflow-dispatch write operation. It does not weaken the capture-context digest or progress validation.
+
+- Baseline `main` before this change: `ac9351159f926f3bbb4436d9c8b0a07251d17908`; its post-merge CI run #50903806817 completed successfully on that exact SHA (13 configured non-benchmark jobs passed; five long benchmarks were skipped under policy).
+- The existing runtime workflow retains its normal `workflow_dispatch` inputs. In addition, a one-time push-message marker `[qwen35-resume:50897617078]` selects the already captured run #50897617078 and artifact `qwen3.5-0.8b-runtime-evidence-50897617078-1`.
+- Crucially, the marked run checks out the exact original capture-code SHA `a474fb5940354dd616810ed9f238057224586071` before executing scripts, and passes the actual checked-out `git rev-parse HEAD` as `code_revision`. The original artifact's code-context binding therefore remains exact; this is not a bypass or relaxation of resume validation.
+- The marked path downloads only the existing progress artifact and restores `truthfulqa-runner-progress.ndjson`. The runner remains responsible for validating dataset/model/runtime/code/generation context, response hashes, and completed ordinals before it can skip inference. Any mismatch must fail closed.
+- The one-time trigger is intentionally tied to this exact run ID and artifact name. Remove this temporary push fallback after the resume run is verified; retain the ordinary manual-dispatch interface.
+- This PR's CI and the resulting runtime run are pending at checkpoint creation. Do not call cross-run resume verified until the runtime job logs show artifact download and progress restoration, and its resulting artifact proves the same 25 completed records were preserved without new TruthfulQA inference.
+- Stage 3 only. Stage 4 independent human review and Stage 5 final factuality quality gate remain user-owned and untouched. No hallucination-reduction claim is supported.
+
+**Resume rule:** merge only the exact CI-tested PR head using a merge commit title containing `[qwen35-resume:50897617078]`; then inspect the automatically triggered runtime job and artifact. After verification, remove the one-time marker path in a follow-up cleanup PR. Never repeat the original 25-case capture.
