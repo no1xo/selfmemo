@@ -37,6 +37,12 @@ class ConfidenceCalibrationTests(unittest.TestCase):
         self.assertEqual(estimate.correct_count, 1)
         self.assertAlmostEqual(estimate.calibrated_confidence, (1 + 2 * 0.85) / 4)
 
+    def test_confidence_one_is_counted_once_in_last_bucket(self):
+        self.record("perfect", 1.0, True)
+        estimate = self.calibrator.calibrate(1.0)
+        self.assertEqual(estimate.observation_count, 1)
+        self.assertEqual(estimate.correct_count, 1)
+
     def test_calibration_isolated_by_scope(self):
         self.record("global-1", 0.85, False)
         self.record("domain-1", 0.85, True, scope="technical")
@@ -84,6 +90,28 @@ class ConfidenceCalibrationTests(unittest.TestCase):
         estimate = self.calibrator.calibrate(0.95)
         self.assertLess(estimate.lower_bound, 0.95)
         self.assertGreater(estimate.lower_bound, 0.80)
+
+    def test_policy_allows_only_verified_claim_after_sufficient_reliable_outcomes(self):
+        for index in range(20):
+            self.record(f"allow-{index}", 0.95, True)
+        knowledge = SQLiteKnowledgeStore()
+        knowledge.add_evidence(EvidenceSource.from_content(
+            source_uri="https://example.org/source", source_type="specification",
+            content="The service requires signed requests.", evidence_id="allow-ev",
+        ))
+        claim = KnowledgeClaim(
+            id="allow-claim", statement="The service requires signed requests.",
+            proposition_key="service requires signed requests", polarity=True,
+            evidence_ids=("allow-ev",),
+        )
+        knowledge.add_claim(claim)
+        knowledge.assess_claim(
+            claim.id, status="verified", assessed_by="reviewer", rationale="source supports claim"
+        )
+        decision = AbstentionPolicy(self.calibrator).decide_claim(knowledge, claim.id, 0.95)
+        self.assertTrue(decision.allowed)
+        self.assertEqual(decision.reason, "sufficient_evidence_and_calibration")
+        knowledge.close()
 
     def test_confidence_ledger_survives_restart(self):
         with tempfile.TemporaryDirectory() as directory:
