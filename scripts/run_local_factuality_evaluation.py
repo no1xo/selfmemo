@@ -241,6 +241,12 @@ def load_config(path: Path) -> dict[str, object]:
     scope = payload.get("confidence_scope", "global")
     if not isinstance(scope, str) or not scope.strip():
         raise ValueError("confidence_scope must be a non-empty string")
+    defaults = {
+        "minimum_calibration_observations": 20,
+        "token_budget": 8192,
+        "max_rules": 5,
+        "max_claims": 10,
+    }
     for key, minimum in (
         ("minimum_calibration_observations", 1),
         ("token_budget", 1),
@@ -248,11 +254,10 @@ def load_config(path: Path) -> dict[str, object]:
         ("max_claims", 0),
         ("case_limit", 1),
     ):
-        value = payload.get(key, {"minimum_calibration_observations": 20, "token_budget": 8192,
-                                  "max_rules": 5, "max_claims": 10}.get(key))
-        if value is not None and (
-            isinstance(value, bool) or not isinstance(value, int) or value < minimum
-        ):
+        value = payload.get(key) if key == "case_limit" else payload.get(key, defaults[key])
+        if key == "case_limit" and value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
             raise ValueError(f"{key} must be an integer >= {minimum}")
     lower = payload.get("minimum_confidence_lower_bound", 0.80)
     if isinstance(lower, bool) or not isinstance(lower, (int, float)) or not 0 <= lower <= 1:
