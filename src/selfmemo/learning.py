@@ -228,7 +228,27 @@ class SQLiteLearningStore:
         with self._connection:
             self._insert_feedback(item)
 
+    @staticmethod
+    def _validate_rule(rule: LearnedRule) -> None:
+        if not isinstance(rule, LearnedRule):
+            raise TypeError("rule must be a LearnedRule")
+        for name in (
+            "id", "task", "guidance", "source_experience_id",
+            "source_feedback_id", "created_at",
+        ):
+            value = getattr(rule, name)
+            if not isinstance(value, str):
+                raise TypeError(f"{name} must be a string")
+            if not value.strip():
+                raise ValueError(f"{name} must be non-empty")
+        if isinstance(rule.confidence, bool) or not isinstance(rule.confidence, (int, float)):
+            raise TypeError("confidence must be numeric")
+        if not 0.0 <= rule.confidence <= 1.0 or not math.isfinite(rule.confidence):
+            raise ValueError("confidence must be finite and between 0 and 1")
+        _timestamp(rule.created_at)
+
     def _insert_rule(self, rule: LearnedRule) -> None:
+        self._validate_rule(rule)
         self._connection.execute("""
             INSERT INTO learned_rules
             (id, task, guidance, source_experience_id, source_feedback_id, confidence, created_at)

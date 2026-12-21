@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from selfmemo import LearningEngine, LearningFeedback, SQLiteLearningStore
+from selfmemo import LearnedRule, LearningEngine, LearningFeedback, SQLiteLearningStore
 
 
 class LearningEngineTests(unittest.TestCase):
@@ -80,6 +80,44 @@ class LearningEngineTests(unittest.TestCase):
         experience = self.engine.observe(task="task", input_text="input", output_text="output")
         with self.assertRaises(ValueError):
             self.engine.feedback(experience.id, score=1.1)
+
+    def test_rule_persistence_rejects_invalid_fields_before_sqlite_write(self):
+        invalid_rules = (
+            LearnedRule(
+                id="rule", task="", guidance="guidance",
+                source_experience_id="experience", source_feedback_id="feedback",
+                confidence=0.5, created_at="2026-01-01T00:00:00Z",
+            ),
+            LearnedRule(
+                id="rule", task="task", guidance=123,
+                source_experience_id="experience", source_feedback_id="feedback",
+                confidence=0.5, created_at="2026-01-01T00:00:00Z",
+            ),
+        )
+        for rule in invalid_rules:
+            with self.subTest(rule=rule):
+                with self.assertRaises((TypeError, ValueError)):
+                    self.store.record_rule(rule)
+
+        for confidence, error in (
+            (True, TypeError),
+            ("0.5", TypeError),
+            (float("inf"), ValueError),
+            (1.1, ValueError),
+        ):
+            with self.subTest(confidence=confidence):
+                rule = LearnedRule(
+                    id="rule", task="task", guidance="guidance",
+                    source_experience_id="experience", source_feedback_id="feedback",
+                    confidence=confidence, created_at="2026-01-01T00:00:00Z",
+                )
+                with self.assertRaises(error):
+                    self.store.record_rule(rule)
+
+        self.assertEqual(
+            self.store._connection.execute("SELECT COUNT(*) FROM learned_rules").fetchone()[0],
+            0,
+        )
 
     def test_feedback_and_derived_rule_roll_back_together(self):
         experience = self.engine.observe(
