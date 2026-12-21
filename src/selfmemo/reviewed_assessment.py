@@ -59,6 +59,8 @@ def _assessment_from_dict(value: Any) -> FactualityAssessment:
     try:
         corrections = tuple(ClaimCorrection(**item) for item in value.get("corrections", []))
         evidence_map = value.get("evidence_ids_by_claim") or {}
+        if not isinstance(evidence_map, dict):
+            raise ValueError("evidence_ids_by_claim must be a JSON object")
         return FactualityAssessment(
             asserted_claims=tuple(value["asserted_claims"]),
             supported_claims=tuple(value["supported_claims"]),
@@ -69,7 +71,7 @@ def _assessment_from_dict(value: Any) -> FactualityAssessment:
                 key: tuple(ids) for key, ids in evidence_map.items()
             } if evidence_map else None,
         )
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("assessment JSON has an invalid schema") from exc
 
 
