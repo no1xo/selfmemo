@@ -61,7 +61,9 @@ else:
     print(result.response.text)
 ```
 
-`learning_context_packet` is created by `LearningContextAssembler`. The assembler includes corrections only as unverified guidance. Factual claims enter the generation context only when they are explicitly verified, contradiction-free, and admitted by an `AbstentionPolicy` backed by independently assessed confidence observations. If no claim qualifies, the packet requires abstention and the provider is not called.
+`learning_context_packet` is created by `LearningContextAssembler`. The assembler includes corrections only as unverified guidance. Factual claims enter the generation context only when they are explicitly verified, contradiction-free, and admitted by an `AbstentionPolicy` backed by independently assessed confidence observations. If no claim qualifies, the default behavior is abstention and the provider is not called.
+
+For caller-declared non-factual tasks (for example, applying a writing preference or test-generation workflow rule), the assembler supports an explicit `allow_guidance_only=True` opt-in. This allows unverified guidance to reach the provider while retaining its `unverified` provenance and the system policy that it is not factual evidence. Do not use this opt-in for factual question answering; it is not an intent classifier or a substitute for evidence and calibration.
 
 Do not seed confidence calibration with guessed, synthetic, or model-generated labels. Start with actual independent assessments, use defensible scopes, and preserve their provenance. See the API contracts and tests for `LearningContextAssembler`, `AbstentionPolicy`, and `LearningAugmentedGenerator`.
 
