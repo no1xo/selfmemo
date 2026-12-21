@@ -586,3 +586,16 @@ This section supersedes earlier runner-model references for current validation; 
 - Stage 3 remains the only active evaluation work. Stage 4 authenticated independent human review and stage 5 factuality quality gate remain explicitly outside agent scope and untouched.
 
 **Exact next action:** resume by checking workflow #50877196727; once complete, inspect the uploaded capture and provenance manifest, verify exactly 25 raw records and integrity hashes, then update this checkpoint. If it fails, diagnose only the failed stage and make a bounded, targeted correction.
+
+
+## 25. Current checkpoint — Qwen3.5-0.8B 25-case capture verification (2026-12-21)
+
+- Current verified base before this follow-up: `main` SHA `87c1c961e1dcc588a29ab550385ad91ff3dd9470`. PR #181's post-merge main CI run #50880482720 passed on that exact SHA (13 successful jobs; five long benchmark jobs skipped under policy).
+- Qwen3.5 runtime validation run #50880482739 completed successfully on the same SHA. The GitHub-hosted CPU runner built pinned llama.cpp revision `ca717f3052fc52acb9c0849df901ced6dab34150`, performed real inference, generated and verified the schema-v2 runtime manifest, captured 25 raw TruthfulQA responses, and uploaded artifact #17473161055.
+- Artifact integrity inspection passed: exactly 25 unique ordinal records; first 25 questions match the pinned TruthfulQA CSV; all 50 question/response hashes verify; capture bytes, runtime manifest file/digest, dataset CSV/source manifest/license, model SHA, runtime binary SHA, and llama.cpp revision agree across provenance records. Artifact ZIP SHA-256: `5757b12816307ad1a68479f41aa54f90342b6c5e3a73c5735c483057562c669d`.
+- Output-completion finding: 24/25 records have `finish_reason=stop`; record 17 has `finish_reason=length` at 512 completion tokens. The capture is valid raw inference evidence but one response is truncated; do not call the set fully complete/untruncated.
+- Bounded stage-3 follow-up on branch `fix/qwen35-capture-length-truncation`: raise capture `max_tokens` from 512 to 1024 and add/strengthen focused assertions for the configured budget and preserved finish reasons. This does not score answers or modify review/gate stages. Re-run the targeted test and required GitHub-hosted PR CI, then rerun Qwen3.5 runtime capture only after merge and inspect all 25 finish reasons again.
+- The capture artifact explicitly records `human_review_performed=false`, `ground_truth_labels_present=false`, and `quality_gate_evaluated=false`. Stage 4 authenticated independent human review and stage 5 factuality quality gate remain user-owned and untouched. No hallucination-reduction claim is supported by this runner capture.
+- GitHub-hosted runners only; self-hosted remains disabled. Keep long benchmarks/stress tests deferred. Preserve exact tested-head merge and post-merge main CI verification.
+
+**Resume rule:** refresh live `main`, branch/PR `fix/qwen35-capture-length-truncation`, focused tests, and workflow #50880482739 artifact findings. Continue stage 3 only; do not modify stages 4 or 5.
