@@ -678,6 +678,23 @@ def _score(
     if not config["review_db"].is_file():
         raise ValueError("review_db created during capture is missing")
 
+    score_artifact_names = (
+        "scored_report.json",
+        "reproducible_run.json",
+        "quality_gate.json",
+        "evaluation_bundle.json",
+        "score_manifest.json",
+    )
+    collisions = [
+        name for name in score_artifact_names
+        if (output / name).exists() or (output / name).is_symlink()
+    ]
+    if collisions:
+        raise FileExistsError(
+            "score output already contains artifacts; refusing to persist reviews: "
+            + ", ".join(collisions)
+        )
+
     with ExitStack() as stack:
         learning, knowledge, confidence = _open_stores(config, stack)
         preview_store = stack.enter_context(SQLiteReviewedAssessmentStore())
