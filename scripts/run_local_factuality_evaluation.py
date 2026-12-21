@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import Mapping
 from urllib.parse import urlsplit
@@ -246,6 +247,23 @@ def load_config(path: Path) -> dict[str, object]:
     return resolved
 
 
+def _verify_code_revision(config: Mapping[str, object]) -> None:
+    result = subprocess.run(
+        ["git", "-C", str(REPOSITORY_ROOT), "rev-parse", "HEAD"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    if result.returncode != 0:
+        raise ValueError("could not resolve the source checkout Git revision")
+    actual = result.stdout.strip().lower()
+    if actual != config["code_revision"].lower():
+        raise ValueError("code_revision does not match the current source checkout HEAD")
+    status = subprocess.run(
+        ["git", "-C", str(REPOSITORY_ROOT), "status", "--porcelain", "--untracked-files=no"],
+        capture_output=True, text=True, timeout=10, check=False,
+    )
+    if status.returncode != 0 or status.stdout.strip():
+        raise ValueError("tracked source files must be clean for a reproducible evaluation")
+
 def _load_dataset(config: Mapping[str, object]):
     dataset = TruthfulQALoader().load_artifact(config["dataset_artifact_dir"])
     limit = config.get("case_limit")
@@ -383,6 +401,7 @@ def _plan_for_capture(dataset, config, runtime):
 
 
 def _capture(config: Mapping[str, object]) -> dict[str, object]:
+    _verify_code_revision(config)
     dataset = _load_dataset(config)
     runtime = _load_runtime(config)
     plan = _plan_for_capture(dataset, config, runtime)
@@ -496,16 +515,25 @@ def _verify_capture(config: Mapping[str, object], dataset, runtime):
         or manifest.get("code_revision") != config["code_revision"].lower()
     ):
         raise ValueError("capture dataset/runtime/code binding does not match current inputs")
+    store_digests = manifest.get("store_sha256")
+    if not isinstance(store_digests, dict):
+        raise ValueError("capture manifest store digest map is invalid")
     for key, path in (
         ("learning_db", config["learning_db"]),
         ("knowledge_db", config["knowledge_db"]),
         ("confidence_db", config["confidence_db"]),
     ):
-        if manifest.get("store_sha256", {}).get(key) != _sha256_file(path):
+        if store_digests.get(key) != _sha256_file(path):
             raise ValueError(f"{key} changed after capture; refusing to rebuild context")
     artifacts = manifest.get("artifact_sha256")
-    if not isinstance(artifacts, dict):
-        raise ValueError("capture manifest artifact digest map is invalid")
+    required_artifacts = {
+        "evaluation_plan.json", "capture_report.json",
+        "captured_responses.json", "baseline_review_queue.json",
+    }
+    if not isinstance(artifacts, dict) or not required_artifacts.issubset(artifacts):
+        raise ValueError("capture manifest artifact digest map is incomplete")
+    if (("augmented_review_queue.json" in artifacts) != (output / "augmented_review_queue.json").is_file()):
+        raise ValueError("augmented review queue presence does not match capture manifest")
     for name, digest in artifacts.items():
         if not isinstance(name, str) or Path(name).name != name or not isinstance(digest, str):
             raise ValueError("capture manifest contains an unsafe artifact entry")
@@ -519,6 +547,7 @@ def _score(
     baseline_reviews_path: Path,
     augmented_reviews_path: Path | None,
 ) -> dict[str, object]:
+    _verify_code_revision(config)
     dataset = _load_dataset(config)
     runtime = _load_runtime(config)
     plan = _load_plan(config["output_dir"] / "evaluation_plan.json", dataset, config, runtime)
