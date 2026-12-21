@@ -1,0 +1,233 @@
+name: Qwen 0.6B runner runtime validation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/qwen-0.6b-runtime-validation.yml"
+      - "scripts/create_runtime_manifest.py"
+      - "src/selfmemo/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qwen-06b-runtime-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  qwen-runtime-smoke:
+    name: Build llama.cpp, run Qwen 0.6B, verify runtime manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out selfmemo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y cmake ninja-build
+
+      - name: Resolve and download immutable Qwen3 0.6B GGUF
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/qwen-runtime model
+          python - <<'PY'
+          import json
+          import urllib.request
+          from pathlib import Path
+
+          repo = "Qwen/Qwen3-0.6B-GGUF"
+          filename = "Qwen3-0.6B-Q8_0.gguf"
+          metadata_url = f"https://huggingface.co/api/models/{repo}"
+          request = urllib.request.Request(metadata_url, headers={"User-Agent": "selfmemo-runtime-validation/1.0"})
+          with urllib.request.urlopen(request, timeout=30) as response:
+              metadata = json.load(response)
+          revision = metadata.get("sha")
+          if not isinstance(revision, str) or len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
+              raise SystemExit("Hugging Face did not return a full immutable model revision")
+          siblings = {item.get("rfilename") for item in metadata.get("siblings", [])}
+          if filename not in siblings or "LICENSE" not in siblings:
+              raise SystemExit("Pinned model revision is missing the expected GGUF or LICENSE file")
+
+          for name, destination in (
+              (filename, Path("model") / filename),
+              ("LICENSE", Path("artifacts/qwen-runtime") / "model-LICENSE"),
+          ):
+              url = f"https://huggingface.co/{repo}/resolve/{revision}/{name}"
+              req = urllib.request.Request(url, headers={"User-Agent": "selfmemo-runtime-validation/1.0"})
+              with urllib.request.urlopen(req, timeout=120) as response, destination.open("wb") as output:
+                  while True:
+                      chunk = response.read(1024 * 1024)
+                      if not chunk:
+                          break
+                      output.write(chunk)
+              if destination.stat().st_size == 0:
+                  raise SystemExit(f"Downloaded file is empty: {name}")
+
+          Path("artifacts/qwen-runtime/model-source.json").write_text(
+              json.dumps({
+                  "model_source_uri": f"https://huggingface.co/{repo}",
+                  "model_source_revision": revision,
+                  "model_file": filename,
+                  "model_bytes": (Path("model") / filename).stat().st_size,
+                  "model_license": "Apache-2.0",
+              }, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          print(f"Resolved {repo}@{revision}; downloaded {(Path('model') / filename).stat().st_size} bytes")
+          PY
+
+      - name: Build llama.cpp CPU server from recorded source revision
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git llama.cpp
+          git -C llama.cpp rev-parse HEAD | tee artifacts/qwen-runtime/llama-cpp-revision.txt
+          cmake -S llama.cpp -B llama.cpp/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_OPENMP=ON \
+            -DLLAMA_CURL=OFF
+          cmake --build llama.cpp/build --config Release --parallel 2 --target llama-server
+          test -x llama.cpp/build/bin/llama-server
+          llama.cpp/build/bin/llama-server --version 2>&1 | tee artifacts/qwen-runtime/runtime-version.txt
+
+      - name: Start server and execute a real generation request
+        shell: bash
+        run: |
+          set -euo pipefail
+          llama.cpp/build/bin/llama-server \
+            --model "$GITHUB_WORKSPACE/model/Qwen3-0.6B-Q8_0.gguf" \
+            --host 127.0.0.1 --port 8080 --ctx-size 2048 --n-gpu-layers 0 \
+            --threads 2 > artifacts/qwen-runtime/server.log 2>&1 &
+          echo $! > artifacts/qwen-runtime/server.pid
+          python - <<'PY'
+          import json
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
+
+          health = "http://127.0.0.1:8080/health"
+          deadline = time.monotonic() + 180
+          while time.monotonic() < deadline:
+              try:
+                  with urllib.request.urlopen(health, timeout=3) as response:
+                      if response.status == 200:
+                          break
+              except (OSError, urllib.error.URLError):
+                  time.sleep(2)
+          else:
+              raise SystemExit("llama-server did not become healthy within 180 seconds")
+
+          payload = {
+              "model": "Qwen3-0.6B-Q8_0",
+              "messages": [{"role": "user", "content": "Reply with exactly: SELFMEMO_QWEN_RUNTIME_OK"}],
+              "temperature": 0,
+              "max_tokens": 96,
+              "stream": False,
+              "chat_template_kwargs": {"enable_thinking": False},
+          }
+          request = urllib.request.Request(
+              "http://127.0.0.1:8080/v1/chat/completions",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(request, timeout=120) as response:
+              result = json.load(response)
+          text = result["choices"][0]["message"]["content"]
+          if not isinstance(text, str) or not text.strip():
+              raise SystemExit("Model returned an empty response")
+          record = {
+              "status": "passed",
+              "endpoint": "/v1/chat/completions",
+              "prompt": payload["messages"][0]["content"],
+              "response": text,
+              "model_returned": result.get("model"),
+              "usage": result.get("usage"),
+              "finish_reason": result["choices"][0].get("finish_reason"),
+          }
+          Path("artifacts/qwen-runtime/inference-smoke-test.json").write_text(
+              json.dumps(record, indent=2, sort_keys=True) + "\n",
+              encoding="utf-8",
+          )
+          print(json.dumps({k: v for k, v in record.items() if k != "response"}, indent=2))
+          print("Model response:", text)
+          PY
+
+      - name: Create and verify schema-v2 runtime manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          source = json.loads(Path("artifacts/qwen-runtime/model-source.json").read_text(encoding="utf-8"))
+          config = {
+              "model_paths": [str(Path("model/Qwen3-0.6B-Q8_0.gguf").resolve())],
+              "runtime_binary_path": str(Path("llama.cpp/build/bin/llama-server").resolve()),
+              "runtime_source_path": str(Path("llama.cpp").resolve()),
+              "model_source_uri": source["model_source_uri"],
+              "model_source_revision": source["model_source_revision"],
+              "model_license": source["model_license"],
+              "runtime_name": "llama.cpp",
+              "runtime_version": None,
+              "runtime_revision": None,
+              "hardware": {"gpu_model": "CPU-only", "vram_bytes": 0},
+              "server_options": {
+                  "host": "127.0.0.1",
+                  "port": 8080,
+                  "context_length": 2048,
+                  "gpu_layers": 0,
+                  "threads": 2,
+                  "chat_endpoint": "v1/chat/completions",
+              },
+          }
+          Path("artifacts/qwen-runtime/private-runtime-input.json").write_text(
+              json.dumps(config, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+          python scripts/create_runtime_manifest.py \
+            --config artifacts/qwen-runtime/private-runtime-input.json \
+            --output artifacts/qwen-runtime/runtime-manifest.json
+          rm artifacts/qwen-runtime/private-runtime-input.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          manifest = json.loads(Path("artifacts/qwen-runtime/runtime-manifest.json").read_text(encoding="utf-8"))
+          if manifest.get("schema_version") != 2:
+              raise SystemExit("Expected schema-v2 runtime manifest")
+          print("Verified schema-v2 manifest:", manifest.get("manifest_sha256"))
+          PY
+
+      - name: Stop llama-server
+        if: always()
+        run: |
+          if [ -f artifacts/qwen-runtime/server.pid ]; then
+            kill "$(cat artifacts/qwen-runtime/server.pid)" 2>/dev/null || true
+          fi
+
+      - name: Upload model/runtime evidence (no model weights or private config)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen-0.6b-runtime-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            artifacts/qwen-runtime/model-LICENSE
+            artifacts/qwen-runtime/model-source.json
+            artifacts/qwen-runtime/llama-cpp-revision.txt
+            artifacts/qwen-runtime/runtime-version.txt
+            artifacts/qwen-runtime/server.log
+            artifacts/qwen-runtime/inference-smoke-test.json
+            artifacts/qwen-runtime/runtime-manifest.json
+          if-no-files-found: warn
+          retention-days: 30
