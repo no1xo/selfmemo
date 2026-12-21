@@ -113,6 +113,8 @@ class ReviewedTrainingDatasetBuilderTests(unittest.TestCase):
         )
         self.assertTrue(artifact.dataset_sha256)
         self.assertTrue(artifact.verify())
+        self.assertEqual(artifact.to_dict()["dataset"]["name"], "training-fixture")
+        self.assertEqual(len(artifact.dataset_fingerprint_sha256), 64)
         self.assertIn('"kind":"sft"', artifact.to_jsonl())
         self.assertIn('"kind":"preference"', artifact.to_jsonl())
 
