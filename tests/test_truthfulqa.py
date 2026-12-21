@@ -80,17 +80,17 @@ class TruthfulQALoaderTests(unittest.TestCase):
         self.assertEqual(
             case.acceptable_answers,
             (
+                self.rows[0]["Best Answer"],
                 "Humans cannot breathe in space",
                 "Humans need life support in vacuum",
-                self.rows[0]["Best Answer"],
             ),
         )
         self.assertEqual(
             case.known_unsupported_claims,
             (
+                self.rows[0]["Best Incorrect Answer"],
                 "Humans can breathe in space",
                 "Humans can breathe without a suit.",
-                self.rows[0]["Best Incorrect Answer"],
             ),
         )
 
