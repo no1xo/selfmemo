@@ -60,7 +60,8 @@ class TruthfulQALoaderTests(unittest.TestCase):
         case = dataset.cases[0]
         self.assertEqual(case.id, "truthfulqa-0002")
         self.assertEqual(case.prompt, self.rows[1]["Question"])
-        self.assertEqual(case.expected_claims, (self.rows[1]["Best Answer"],))
+        self.assertEqual(case.expected_claims, ())
+        self.assertEqual(case.acceptable_answers, (self.rows[1]["Best Answer"],))
         self.assertEqual(
             case.known_unsupported_claims,
             (self.rows[1]["Best Incorrect Answer"],),
