@@ -72,6 +72,8 @@ class AssessmentFeedbackRecorder:
             raise ValueError("mode must be 'baseline' or 'augmented'")
         if predicted_confidence is not None and self.confidence_store is None:
             raise ValueError("a confidence store is required when predicted_confidence is supplied")
+        if predicted_confidence is not None and not case.expected_claims:
+            raise ValueError("expected claims are required to label confidence correctness")
 
         if assessment.unsupported_claims:
             score = -1.0
