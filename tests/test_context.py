@@ -71,3 +71,15 @@ class ContextTests(unittest.TestCase):
             ContextPolicy(source_priority=[("rag", 0.1)])
 
 if __name__=="__main__": unittest.main()
+
+    def test_context_numeric_validation_rejects_unrepresentable_integers(self):
+        huge = 10 ** 10000
+        with self.assertRaisesRegex(ValueError, "relevance must be finite"):
+            ContextCandidate("x", "text", "rag", relevance=huge)
+        with self.assertRaisesRegex(ValueError, "policy weights must be finite"):
+            ContextPolicy(relevance_weight=huge)
+        with self.assertRaisesRegex(ValueError, "recency_half_life_seconds must be positive and finite"):
+            ContextPolicy(recency_half_life_seconds=huge)
+        with self.assertRaisesRegex(ValueError, "source priority values must be finite"):
+            ContextPolicy(source_priority={"rag": huge})
+
