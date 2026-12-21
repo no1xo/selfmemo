@@ -134,7 +134,7 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
             FactualityCase(
                 "signed-request-case",
                 "Does the service require signed requests?",
-                expected_claims=(SUPPORTED,),
+                acceptable_answers=(SUPPORTED, "The service must sign requests."),
                 known_unsupported_claims=(UNSUPPORTED,),
             ),
         ), name="signed-request-fixture", source_uri="https://example.org/dataset.csv",
