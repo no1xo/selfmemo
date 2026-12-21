@@ -47,11 +47,11 @@ final validation prerequisites.
 
 ## Bounded hosted-runner inference capture
 
-The **Qwen 0.6B runner runtime validation** workflow (manual dispatch, and automatically after the relevant capture/runtime changes merge to main) also performs a
+The **Qwen3.5-0.8B runner runtime validation** workflow (manual dispatch, and automatically after the relevant capture/runtime changes merge to main) also performs a
 bounded, label-free TruthfulQA capture after it has verified the pinned dataset,
 built the pinned llama.cpp CPU runtime, run a real inference smoke, and created
 the schema-v2 runtime manifest. It sends only the first 25 questions in pinned
-CSV order to the runner-hosted Qwen3-0.6B model; reference answers and known
+CSV order to the runner-hosted Qwen3.5-0.8B model; reference answers and known
 incorrect answers are not sent to the model.
 
 The uploaded evidence includes the exact dataset/license/provenance files,
@@ -62,7 +62,7 @@ quality-gate evaluation occurred. It is an inference-and-provenance smoke
 only—not a TruthfulQA score, a comparison of baseline versus augmented
 Selfmemo behavior, or evidence of hallucination reduction.
 
-This runner uses a GitHub-hosted CPU environment and the pinned Qwen3-0.6B
+This runner uses a GitHub-hosted CPU environment and the pinned Qwen3.5-0.8B
 artifact. Its results do not validate the user's own local model, runtime,
 hardware, or populated learning stores. The artifact is retained for 30 days;
 preserve it in the approved evaluation workspace before expiry.
