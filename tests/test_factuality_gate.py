@@ -401,6 +401,33 @@ class FactualityQualityGateTests(unittest.TestCase):
             [item.name for item in artifact.checks if not item.passed],
         )
 
+    def test_empty_confidence_store_keeps_calibration_undefined_and_fails_gate(self):
+        confidence = SQLiteConfidenceStore()
+        try:
+            criteria = self.criteria(
+                maximum_brier_score=0.1,
+                maximum_ece=0.1,
+                minimum_calibration_observations=20,
+            )
+            artifact = self.gate(
+                criteria,
+                confidence_store=confidence,
+                confidence_scope="empty-scope",
+            )
+            self.assertFalse(artifact.passed)
+            self.assertEqual(artifact.calibration["observation_count"], 0)
+            self.assertIsNone(artifact.calibration["brier_score"])
+            self.assertIsNone(artifact.calibration["expected_calibration_error"])
+            failed = {item.name for item in artifact.checks if not item.passed}
+            self.assertTrue({
+                "minimum_calibration_observations",
+                "maximum_brier_score",
+                "maximum_ece",
+            }.issubset(failed))
+            self.assertTrue(artifact.verify())
+        finally:
+            confidence.close()
+
     def test_runtime_manifest_is_bound_through_plan_run_and_gate_artifact(self):
         digest = "d" * 64
         criteria = self.criteria()

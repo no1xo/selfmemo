@@ -513,11 +513,13 @@ class FactualityQualityGate:
             authorized = calibration is not None and not calibration["unauthorized_observation_ids"]
             check("minimum_calibration_observations", count, criteria.minimum_calibration_observations, ">=", enough and bool(authorized))
             if criteria.maximum_brier_score is not None:
-                observed = float(calibration["brier_score"]) if calibration is not None else None
+                raw_brier = calibration["brier_score"] if calibration is not None else None
+                observed = float(raw_brier) if raw_brier is not None else None
                 check("maximum_brier_score", observed, criteria.maximum_brier_score, "<=",
                       observed is not None and enough and bool(authorized) and observed <= criteria.maximum_brier_score)
             if criteria.maximum_ece is not None:
-                observed = float(calibration["expected_calibration_error"]) if calibration is not None else None
+                raw_ece = calibration["expected_calibration_error"] if calibration is not None else None
+                observed = float(raw_ece) if raw_ece is not None else None
                 check("maximum_ece", observed, criteria.maximum_ece, "<=",
                       observed is not None and enough and bool(authorized) and observed <= criteria.maximum_ece)
 
