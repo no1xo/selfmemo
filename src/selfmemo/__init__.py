@@ -11,6 +11,7 @@ from .learning import LearningEngine, LearningExperience, LearningFeedback, Lear
 from .learning_context import ExcludedKnowledge, LearningContextAssembler, LearningContextPacket
 from .generation_learning import (ClaimCorrection, EvidenceBoundFactualityAssessor, FactualityAssessment, FactualityAssessor, FactualityCase, FactualityDataset, FactualityEvaluationReport, FactualityEvaluator, FactualityMetrics, LearningAugmentedGenerator, LearningGenerationResult, LiteralPhraseAssessor)
 from .learning_feedback import AssessmentFeedbackRecorder, AssessmentFeedbackResult
+from .reviewed_assessment import ReviewedAssessmentRecord, ReviewedFactualityAssessor, SQLiteReviewedAssessmentStore
 from .truthfulqa import TruthfulQALoader
 from .knowledge import ClaimAssessment, EvidenceSource, KnowledgeClaim, SQLiteKnowledgeStore
 from .confidence import (
@@ -59,7 +60,7 @@ __all__ = [
     "ClaimCorrection", "EvidenceBoundFactualityAssessor", "FactualityAssessment", "FactualityAssessor", "FactualityCase", "FactualityDataset",
     "FactualityEvaluationReport", "FactualityEvaluator", "FactualityMetrics",
     "LearningAugmentedGenerator", "LearningGenerationResult", "LiteralPhraseAssessor",
-    "AssessmentFeedbackRecorder", "AssessmentFeedbackResult", "TruthfulQALoader", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
+    "AssessmentFeedbackRecorder", "AssessmentFeedbackResult", "ReviewedAssessmentRecord", "ReviewedFactualityAssessor", "SQLiteReviewedAssessmentStore", "TruthfulQALoader", "ClaimAssessment", "EvidenceSource", "KnowledgeClaim", "SQLiteKnowledgeStore",
     "MediaMetadata", "MediaPipeline", "MediaPipelineRequest", "MediaReference", "LlamaCppGenerationProvider",
     "MemoryEngine", "MemoryRecall", "MemoryRecord", "MultimodalProvider", "MultimodalProviderAdapter",
     "MultimodalRequest", "MultimodalResponse", "OCRProvider", "OCRProviderAdapter", "OCRRequest",
