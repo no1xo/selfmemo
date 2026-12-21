@@ -22,13 +22,7 @@ The source-model Apache-2.0 license is fetched from immutable revision
 llama.cpp remains pinned to
 `ca717f3052fc52acb9c0849df901ced6dab34150`.
 
-The first Qwen3.5 run (#50877196727) is historical runner-migration evidence. A later
-capture-budget validation run (#50883021293) targets older `main` SHA
-`c6bc7c408769517faae5b1ed7897265fd9805e51`. Its dataset/model/license checks,
-pinned llama.cpp CPU build, real Qwen3.5 inference smoke, and schema-v2 runtime
-manifest passed; its 25-case capture step was still in progress at the latest
-inspection. It predates incremental persistence and must not be mistaken for
-the current implementation's validation.
+The first Qwen3.5 run (#50877196727) is historical runner-migration evidence. Capture-budget validation run #50883021293 completed successfully on older `main` SHA `c6bc7c408769517faae5b1ed7897265fd9805e51`. Its artifact #17474153141 (ZIP SHA-256 `abd5bf45c86b6dadec677a934a62650cc12c7e93fed67ddb92133eda9fc7253d`) was independently checked: 25 ordered records, all 25 `finish_reason=stop` at `max_tokens=1024`, question/response hashes valid, and capture/dataset/runtime/model/binary provenance hashes consistent. The pinned TruthfulQA CSV contains 790 rows. This run predates PR #183 incremental persistence, so it does not validate progress-NDJSON behavior.
 
 PR #183 merged incremental persistence at `8abbda4f6fc03e50a47bbc22ed623cb1edaedc36`.
 Each completed answer is appended to a progress NDJSON file and flushed/fsynced
