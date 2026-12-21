@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from selfmemo import LearningEngine, SQLiteLearningStore
+from selfmemo import (\n    LearningContextAssembler, LearningEngine, SQLiteKnowledgeStore,\n    SQLiteLearningStore, TokenBudget,\n)
 
 
 class LearningRuleLifecycleTests(unittest.TestCase):
@@ -132,6 +132,28 @@ class LearningRuleLifecycleTests(unittest.TestCase):
                 "missing", keep_rule_id=first.id, retire_rule_id=other_task.id,
                 disposition="active", actor="reviewer", rationale="Invalid disposition.",
             )
+
+    def test_retracted_guidance_is_removed_from_generation_context(self):
+        rule = self.add_rule(
+            guidance="Use the deprecated parser compatibility path.",
+            suffix="context",
+        )
+        knowledge = SQLiteKnowledgeStore()
+        try:
+            assembler = LearningContextAssembler(self.engine, knowledge)
+            before = assembler.assemble("write python tests", TokenBudget(10000))
+            self.assertEqual([item.id for item in before.rules], [rule.id])
+            self.assertIn("unverified", before.text)
+            self.engine.retract_rule(
+                rule.id, actor="maintainer",
+                rationale="The compatibility path is no longer supported.",
+            )
+            after = assembler.assemble("write python tests", TokenBudget(10000))
+            self.assertEqual(after.rules, ())
+            self.assertNotIn("deprecated parser compatibility path", after.text)
+            self.assertEqual(after.claims, ())
+        finally:
+            knowledge.close()
 
     def test_lifecycle_event_ledger_rejects_update_and_delete(self):
         rule = self.add_rule(guidance="Add explicit parser error tests.", suffix="immutable")
