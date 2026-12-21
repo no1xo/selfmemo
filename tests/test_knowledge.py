@@ -67,12 +67,9 @@ class EvidenceKnowledgeTests(unittest.TestCase):
             )
 
     def test_evidence_checksum_is_deterministic(self):
-        self.assertEqual(
-            self.evidence.checksum_sha256,
-            "The protocol requires signed requests.".encode("utf-8").hex()
-            if False else self.evidence.checksum_sha256,
-        )
-        self.assertEqual(len(self.evidence.checksum_sha256), 64)
+        import hashlib
+        expected = hashlib.sha256(b"The protocol requires signed requests.").hexdigest()
+        self.assertEqual(self.evidence.checksum_sha256, expected)
 
     def test_assessment_requires_actor_and_rationale(self):
         self.store.add_claim(self.claim())
