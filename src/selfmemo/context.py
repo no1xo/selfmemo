@@ -38,14 +38,22 @@ class ContextCandidate:
                 raise ValueError(f"{name} must be a non-empty string")
         for name in ("relevance", "importance", "confidence"):
             value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(f"{name} must be numeric")
+            if not math.isfinite(value) or not 0 <= value <= 1:
                 raise ValueError(f"{name} must be finite and between 0 and 1")
         if self.created_at is not None:
+            if not isinstance(self.created_at, str):
+                raise TypeError("created_at must be a string when supplied")
             parsed = datetime.fromisoformat(self.created_at.replace("Z", "+00:00"))
-            if parsed.tzinfo is None: raise ValueError("created_at must include a timezone")
+            if parsed.tzinfo is None:
+                raise ValueError("created_at must include a timezone")
             object.__setattr__(self, "created_at", parsed.astimezone(timezone.utc).isoformat())
-        object.__setattr__(self, "metadata", dict(self.metadata))
-        object.__setattr__(self, "provenance", dict(self.provenance))
+        for name in ("metadata", "provenance"):
+            value = getattr(self, name)
+            if not isinstance(value, Mapping):
+                raise TypeError(f"{name} must be a mapping")
+            object.__setattr__(self, name, dict(value))
     @classmethod
     def from_search_result(cls, result: SearchResult):
         score = float(result.score)
@@ -72,15 +80,30 @@ class ContextPolicy:
     recency_half_life_seconds: float = 604800.0
     source_priority: Mapping[str, float] = field(default_factory=dict)
     def __post_init__(self):
-        weights=(self.relevance_weight,self.importance_weight,self.confidence_weight,self.recency_weight)
-        if any(not math.isfinite(v) or v < 0 for v in weights) or sum(weights) <= 0:
+        weights = (
+            self.relevance_weight, self.importance_weight,
+            self.confidence_weight, self.recency_weight,
+        )
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in weights):
+            raise TypeError("policy weights must be numeric")
+        if any(not math.isfinite(value) or value < 0 for value in weights) or sum(weights) <= 0:
             raise ValueError("policy weights must be finite, non-negative, and not all zero")
-        if not math.isfinite(self.recency_half_life_seconds) or self.recency_half_life_seconds <= 0:
-            raise ValueError("recency_half_life_seconds must be positive")
-        priorities=dict(self.source_priority)
-        if any(not isinstance(k,str) or not math.isfinite(v) for k,v in priorities.items()):
-            raise ValueError("source priorities must map strings to finite numbers")
-        object.__setattr__(self,"source_priority",priorities)
+        half_life = self.recency_half_life_seconds
+        if isinstance(half_life, bool) or not isinstance(half_life, (int, float)):
+            raise TypeError("recency_half_life_seconds must be numeric")
+        if not math.isfinite(half_life) or half_life <= 0:
+            raise ValueError("recency_half_life_seconds must be positive and finite")
+        if not isinstance(self.source_priority, Mapping):
+            raise TypeError("source_priority must be a mapping")
+        priorities = dict(self.source_priority)
+        for key, value in priorities.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("source priority keys must be non-empty strings")
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError("source priority values must be numeric")
+            if not math.isfinite(value):
+                raise ValueError("source priority values must be finite")
+        object.__setattr__(self, "source_priority", priorities)
 
 @dataclass(frozen=True, slots=True)
 class ContextReport:
