@@ -389,6 +389,49 @@ class SQLReplicationTests(unittest.TestCase):
         self.assertEqual(self.primary.outbox, [])
         self.assertIsNone(self.primary.get_document("duplicate-target-alias"))
 
+    def test_bootstrap_replica_canonicalizes_target_identity(self):
+        primary_methods = (
+            "create_replication_bootstrap_run", "get_replication_bootstrap_run",
+            "claimed_replication_bootstrap_run", "list_documents_page",
+            "list_document_chunks_page", "stage_bootstrap_document_page",
+            "stage_bootstrap_chunk_page", "list_bootstrap_documents_page",
+            "list_bootstrap_chunks_page", "record_bootstrap_fencing_token",
+            "transition_replication_bootstrap_phase",
+            "advance_replication_bootstrap_replica_cursor",
+            "set_replication_bootstrap_verification_watermark",
+            "replication_journal_high_watermark", "read_replication_journal_headers",
+            "read_replication_journal_chunks_page", "apply_bootstrap_journal_event",
+            "finish_replication_bootstrap_run",
+        )
+        target_methods = (
+            "advance_replication_fence", "stage_replication_bootstrap_documents_fenced",
+            "stage_replication_bootstrap_chunks_fenced",
+            "finalize_replication_bootstrap_document_fenced",
+            "delete_replication_bootstrap_orphan_page_fenced",
+            "begin_replication_bootstrap_document_fenced",
+            "audit_replication_bootstrap_staging_fenced",
+            "clear_replication_bootstrap_target_staging_fenced",
+            "repair_replication_bootstrap_chunk_drift_fenced",
+            "list_replication_bootstrap_target_documents_page",
+            "list_replication_bootstrap_target_chunks_page",
+        )
+        for name in primary_methods:
+            setattr(self.primary, name, lambda *args, **kwargs: None)
+        for name in target_methods:
+            setattr(self.replica, name, lambda *args, **kwargs: None)
+        self.primary.get_replication_bootstrap_run = lambda run_id: {
+            "target_backend_id": "replica", "status": "complete",
+            "phase": "complete", "verification_watermark": 7,
+        }
+
+        report = self.engine.bootstrap_replica(" REPLICA ", "completed-bootstrap")
+
+        self.assertEqual(report.target_backend_id, "replica")
+        self.assertEqual(
+            (report.status, report.phase, report.verification_watermark, report.consistent),
+            ("complete", "complete", 7, True),
+        )
+
     def test_primary_cannot_be_selected_as_replica(self):
         with self.assertRaisesRegex(ValueError, "not a distinct SQL replica"):
             self.engine.upsert(Document("doc-3", "invalid"), [], target_backend_ids=["primary"])
