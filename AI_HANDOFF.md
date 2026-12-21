@@ -185,7 +185,7 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - Hash and verify every model shard, auxiliary inference artifact, and runtime binary; write output atomically only after read-back verification.
 - Reject unknown config keys, invalid revisions, missing files, and accidental output overwrite; do not persist local absolute paths or private input JSON.
 - Add subprocess tests for multi-file generation, version detection, Git revision resolution, path privacy, and safe output handling.
-- Branch: phase-2.20-runtime-manifest-cli; PR pending.
+- Branch: phase-2.20-runtime-manifest-cli-pr; PR #106 is the active implementation/validation PR.
 
 ### Final validation backlog — runbook prepared; execution awaits external prerequisites
 
