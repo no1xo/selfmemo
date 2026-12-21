@@ -115,6 +115,25 @@ class ClaimAssessment:
     created_at: str
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceIntegrityResult:
+    evidence_id: str
+    status: Literal["intact", "missing_checksum", "checksum_mismatch", "invalid_checksum", "missing"]
+    expected_sha256: str | None
+    actual_sha256: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimVerificationResult:
+    claim_id: str
+    status: Literal[
+        "rejected", "unverified", "evidence_integrity_failure",
+        "conflicted", "evidence_intact_not_truth",
+    ]
+    evidence: tuple[EvidenceIntegrityResult, ...]
+    contradiction_ids: tuple[str, ...]
+
+
 class SQLiteKnowledgeStore:
     """Durable evidence/claim ledger; conflict checks are explicit and deterministic."""
 
@@ -164,6 +183,75 @@ class SQLiteKnowledgeStore:
             """, (evidence.id, evidence.source_uri, evidence.source_type, evidence.excerpt,
                   evidence.checksum_sha256, evidence.retrieved_at,
                   json.dumps(evidence.metadata, ensure_ascii=False)))
+
+    def get_evidence(self, evidence_id: str) -> EvidenceSource | None:
+        """Return the stored evidence record without trusting its stored checksum."""
+        _required(evidence_id, "evidence_id")
+        row = self._connection.execute(
+            "SELECT * FROM evidence_sources WHERE id=?", (evidence_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        # Bypass EvidenceSource.__post_init__: a corrupted persisted checksum must
+        # be observable by the verifier, not rejected during deserialization.
+        item = object.__new__(EvidenceSource)
+        object.__setattr__(item, "id", row["id"])
+        object.__setattr__(item, "source_uri", row["source_uri"])
+        object.__setattr__(item, "source_type", row["source_type"])
+        object.__setattr__(item, "excerpt", row["excerpt"])
+        object.__setattr__(item, "checksum_sha256", row["checksum_sha256"])
+        object.__setattr__(item, "retrieved_at", row["retrieved_at"])
+        object.__setattr__(item, "metadata", json.loads(row["metadata_json"]))
+        return item
+
+    def verify_claim(self, claim_id: str) -> ClaimVerificationResult:
+        """Verify stored evidence integrity and claim state; never infer truth from a hash."""
+        claim = self.get_claim(claim_id)
+        if claim is None:
+            raise KeyError(f"unknown claim: {claim_id}")
+        evidence_results: list[EvidenceIntegrityResult] = []
+        for evidence_id in claim.evidence_ids:
+            row = self._connection.execute(
+                "SELECT excerpt, checksum_sha256 FROM evidence_sources WHERE id=?",
+                (evidence_id,),
+            ).fetchone()
+            if row is None:
+                evidence_results.append(EvidenceIntegrityResult(
+                    evidence_id, "missing", None, None
+                ))
+                continue
+            actual = hashlib.sha256(row["excerpt"].encode("utf-8")).hexdigest()
+            expected = row["checksum_sha256"]
+            if expected is None or expected == "":
+                status = "missing_checksum"
+            elif not isinstance(expected, str) or len(expected) != 64 or any(
+                char not in "0123456789abcdef" for char in expected.lower()
+            ):
+                status = "invalid_checksum"
+            elif expected.lower() != actual:
+                status = "checksum_mismatch"
+            else:
+                status = "intact"
+            evidence_results.append(EvidenceIntegrityResult(
+                evidence_id, status, expected, actual
+            ))
+
+        contradictions = tuple(
+            item.id for item in self.find_contradictions(claim_id)
+        )
+        if claim.status == "rejected":
+            result_status = "rejected"
+        elif claim.status != "verified":
+            result_status = "unverified"
+        elif any(item.status != "intact" for item in evidence_results):
+            result_status = "evidence_integrity_failure"
+        elif contradictions:
+            result_status = "conflicted"
+        else:
+            result_status = "evidence_intact_not_truth"
+        return ClaimVerificationResult(
+            claim_id, result_status, tuple(evidence_results), contradictions
+        )
 
     def add_claim(self, claim: KnowledgeClaim) -> None:
         if claim.status != "unverified":

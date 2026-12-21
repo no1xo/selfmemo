@@ -146,5 +146,68 @@ class EvidenceKnowledgeTests(unittest.TestCase):
         self.assertEqual([item.id for item in self.store.usable_claims()], ["claim-1"])
 
 
+
+    def test_verified_claim_reports_intact_evidence_without_claiming_truth(self):
+        self.store.add_claim(self.claim())
+        self.store.assess_claim(
+            "claim-1", status="verified", assessed_by="reviewer", rationale="reviewed"
+        )
+        result = self.store.verify_claim("claim-1")
+        self.assertEqual(result.status, "evidence_intact_not_truth")
+        self.assertEqual(result.evidence[0].status, "intact")
+        self.assertEqual(result.evidence[0].expected_sha256, result.evidence[0].actual_sha256)
+
+    def test_verifier_detects_persisted_excerpt_tampering(self):
+        self.store.add_claim(self.claim())
+        self.store.assess_claim(
+            "claim-1", status="verified", assessed_by="reviewer", rationale="reviewed"
+        )
+        self.store._connection.execute(
+            "UPDATE evidence_sources SET excerpt=? WHERE id=?",
+            ("Tampered excerpt.", "evidence-1"),
+        )
+        result = self.store.verify_claim("claim-1")
+        self.assertEqual(result.status, "evidence_integrity_failure")
+        self.assertEqual(result.evidence[0].status, "checksum_mismatch")
+
+    def test_verifier_detects_missing_checksum(self):
+        self.store.add_claim(self.claim())
+        self.store.assess_claim(
+            "claim-1", status="verified", assessed_by="reviewer", rationale="reviewed"
+        )
+        self.store._connection.execute(
+            "UPDATE evidence_sources SET checksum_sha256=NULL WHERE id=?",
+            ("evidence-1",),
+        )
+        result = self.store.verify_claim("claim-1")
+        self.assertEqual(result.status, "evidence_integrity_failure")
+        self.assertEqual(result.evidence[0].status, "missing_checksum")
+
+    def test_verifier_reports_unverified_claim_without_promoting_it(self):
+        self.store.add_claim(self.claim())
+        result = self.store.verify_claim("claim-1")
+        self.assertEqual(result.status, "unverified")
+        self.assertEqual(self.store.get_claim("claim-1").status, "unverified")
+
+    def test_verifier_reports_explicit_contradiction(self):
+        self.store.add_claim(self.claim())
+        self.store.add_claim(self.claim("claim-2", polarity=False))
+        self.store.assess_claim(
+            "claim-1", status="verified", assessed_by="reviewer", rationale="reviewed"
+        )
+        result = self.store.verify_claim("claim-1")
+        self.assertEqual(result.status, "conflicted")
+        self.assertEqual(result.contradiction_ids, ("claim-2",))
+
+    def test_get_evidence_exposes_corrupt_checksum_for_audit(self):
+        self.store._connection.execute(
+            "UPDATE evidence_sources SET checksum_sha256=? WHERE id=?",
+            ("0" * 64, "evidence-1"),
+        )
+        stored = self.store.get_evidence("evidence-1")
+        self.assertEqual(stored.checksum_sha256, "0" * 64)
+        self.assertEqual(stored.id, "evidence-1")
+
+
 if __name__ == "__main__":
     unittest.main()

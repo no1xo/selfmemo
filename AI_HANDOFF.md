@@ -142,6 +142,17 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - **Phase 2.13:** reproducible factuality-run manifest with dataset fingerprint, code revision, generation/provider provenance, response/report/run hashes, metric recomputation, and tamper verification; merged PR #92.
 - **Phase 2.14:** learned-rule lifecycle governance with immutable events, transactional status projection, explicit supersede/retract/conflict resolution, active-only retrieval, legacy migration, and concurrent transition tests; merged PR #93.
 
+### Phase 2.22 — Evidence-bound reviewed training corpus (implemented; PR #117 merged)
+- PR #117 merged as `9a6a1c5b4d4b995943e917da9dfa3f1209340c7c`; final PR CI run #50810516403 passed across Python 3.10–3.13 and configured integration/audit jobs.
+- Added deterministic reviewed SFT/preference data preparation bound to exact response hashes, immutable reviewed assessments, reviewer allowlist metadata, and evidence references. Corrections carry evidence IDs through persistence.
+- Data preparation only; it does not train model weights, authenticate reviewer identity, or establish factuality improvement.
+
+### Phase 2.23 — Independent evidence integrity verification (implementation branch)
+- Branch: `phase-2.23-evidence-integrity-verifier`.
+- Added persisted evidence retrieval that permits inspection of corrupted checksum metadata, exact UTF-8 SHA-256 recomputation, and deterministic claim verification outcomes.
+- The verifier distinguishes byte integrity from semantic truth; it never promotes claim status. It reports unverified/rejected claims, missing/malformed/mismatched evidence checksums, missing evidence, and explicit proposition-key contradictions.
+- Focused tests cover intact evidence, tampering, missing checksum, non-promotion, contradiction reporting, and audit retrieval. PR/CI pending; do not mark complete until GitHub-hosted checks pass.
+
 ### Current roadmap
 
 #### Phase 2.15 — Measured factuality improvement and regression gates (implemented and merged as PR #94; PR CI Run #1059 and post-merge main CI Run #1060 passed)
