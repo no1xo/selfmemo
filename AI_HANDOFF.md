@@ -147,13 +147,29 @@ Every change touching learning, evidence, confidence, generation, evaluation, or
 - Added deterministic reviewed SFT/preference data preparation bound to exact response hashes, immutable reviewed assessments, reviewer allowlist metadata, and evidence references. Corrections carry evidence IDs through persistence.
 - Data preparation only; it does not train model weights, authenticate reviewer identity, or establish factuality improvement.
 
-### Phase 2.23 — Independent evidence integrity verification (implementation branch)
-- Branch: `phase-2.23-evidence-integrity-verifier`.
+### Phase 2.23 — Independent evidence integrity verification (merged)
+- PR #118 merged as `e7710e94a43c65d6ba440e126c7dd7596f910bcf`.
+- PR GitHub-hosted CI run #50811577222 passed across Python 3.10–3.13 and configured integration/license-audit jobs. Long benchmarks were skipped as intended.
 - Added persisted evidence retrieval that permits inspection of corrupted checksum metadata, exact UTF-8 SHA-256 recomputation, and deterministic claim verification outcomes.
 - The verifier distinguishes byte integrity from semantic truth; it never promotes claim status. It reports unverified/rejected claims, missing/malformed/mismatched evidence checksums, missing evidence, and explicit proposition-key contradictions.
-- Focused tests cover intact evidence, tampering, missing checksum, non-promotion, contradiction reporting, and audit retrieval. PR/CI pending; do not mark complete until GitHub-hosted checks pass.
+- Post-merge main CI run #50812693844 was queued at the last checkpoint; verify its final result before claiming main-branch CI success.
+
+### Phase 2.24 — Local PEFT LoRA/QLoRA adapter training (implementation branch)
+- Branch: `phase-2.24-local-peft-adapter-training`.
+- Adds an opt-in training adapter consuming only digest-verified `ReviewedTrainingDataset` SFT examples. Preference pairs are not silently treated as SFT.
+- Model/tokenizer loading is local-only (`local_files_only=True`), remote code is disabled, model weights must use safetensors, and existing output directories are never overwritten.
+- Prompt tokens are masked from the causal LM loss; only reviewed target tokens contribute to loss. Base weights must remain frozen; the trainer fails closed if any trainable parameter is not a LoRA parameter.
+- QLoRA is optional, 4-bit NF4, and requires CUDA plus bitsandbytes. Core imports remain free of ML dependencies; optional extras target Python 3.11+ while core continues supporting Python 3.10+.
+- No actual model training or model downloads are part of CI. GPU/QLoRA and real training remain deferred to controlled final validation.
+- Acceptance: focused dependency-free tests and full GitHub-hosted CI pass; no unexpected network/model downloads; adapter-only artifact output and target-loss masking are verified by code/tests. Do not claim factuality improvement from this training path alone.
 
 ### Current roadmap
+
+#### Phase 2.25 — Reproducible training-run and adapter artifact manifest (next)
+- Bind the reviewed dataset digest and source provenance, immutable local base-model manifest, tokenizer files, training configuration, code revision, Python/framework/PEFT versions, seed, and exact adapter artifact hashes.
+- Verify manifest integrity and exact file-set/hash matching before any adapter can be selected for evaluation or promotion.
+- Keep manifests path-private, deterministic, and independent of the training framework; never infer a base-model revision from a mutable display name.
+- No automatic adapter promotion or model replacement.
 
 #### Phase 2.15 — Measured factuality improvement and regression gates (implemented and merged as PR #94; PR CI Run #1059 and post-merge main CI Run #1060 passed)
 #### Phase 2.16 — Runner-side TruthfulQA acquisition (merged)
