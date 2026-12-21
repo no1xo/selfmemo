@@ -576,3 +576,13 @@ This section supersedes earlier runner-model references for current validation; 
 - GitHub-hosted runners only; self-hosted runner remains disabled. No synthetic labels are ground truth and no hallucination-reduction claim is permitted without the independent evaluation gate.
 
 **Resume rule:** refresh live `main`, workflow #50877196727, open PRs, and required CI before continuing.
+
+## 24. Current checkpoint — Qwen3.5 runner capture and PR #179 (2026-12-21)
+
+- PR #179 documentation checkpoint merged successfully at `1c204bb8ee1065466fa982a62bb3d8048820042b` after all required PR checks passed on its exact head SHA `6d3d715c407f0002a317ef19ba1138c6f1d10392`. The configured long benchmarks were skipped under project policy.
+- Post-merge `main` CI run #50878537301 for the merge commit completed successfully: all configured unit, packaging, and integration checks passed; only the five deferred long benchmarks were skipped.
+- Qwen3.5 runner workflow #50877196727 has passed dataset acquisition/integrity, pinned model and license verification, pinned llama.cpp CPU build, a real chat-completions generation request, and schema-v2 runtime manifest creation/verification.
+- At this checkpoint, the bounded 25-case label-free TruthfulQA capture step remains in progress. The capture artifact has not yet been verified or uploaded. Do not claim the runner workflow is complete until the run concludes successfully and its artifact is inspected.
+- Stage 3 remains the only active evaluation work. Stage 4 authenticated independent human review and stage 5 factuality quality gate remain explicitly outside agent scope and untouched.
+
+**Exact next action:** resume by checking workflow #50877196727; once complete, inspect the uploaded capture and provenance manifest, verify exactly 25 raw records and integrity hashes, then update this checkpoint. If it fails, diagnose only the failed stage and make a bounded, targeted correction.

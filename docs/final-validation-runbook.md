@@ -22,12 +22,15 @@ The source-model Apache-2.0 license is fetched from immutable revision
 llama.cpp remains pinned to
 `ca717f3052fc52acb9c0849df901ced6dab34150`.
 
-Run `50877196727` is the first post-merge Qwen3.5 runner validation. At this
-checkpoint the TruthfulQA snapshot and model/license downloads plus integrity
-checks passed; the GitHub-hosted CPU build of llama.cpp was still in progress.
-No Qwen3.5 inference, runtime manifest, or 25-case capture is considered
-verified until that workflow completes successfully. The older 0.6B artifact
-is historical evidence only and must not be represented as Qwen3.5 validation.
+Run `50877196727` is the first post-merge Qwen3.5 runner validation. The
+TruthfulQA snapshot and integrity checks, pinned model/license download and
+integrity checks, GitHub-hosted llama.cpp CPU build, real Qwen3.5 chat-completions
+inference request, and schema-v2 runtime manifest creation/verification have
+passed. The bounded 25-case raw TruthfulQA capture is still in progress at the
+latest checkpoint; the workflow and evidence artifact are not yet complete or
+verified. Do not claim capture success until the workflow concludes successfully
+and the uploaded artifact is inspected. The older 0.6B artifact is historical
+evidence only and must not be represented as Qwen3.5 validation.
 
 The runner workflow performs real CPU inference and a bounded, label-free
 25-question TruthfulQA capture. It does not perform reviewer authentication,
