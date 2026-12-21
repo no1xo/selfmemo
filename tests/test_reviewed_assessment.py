@@ -2,7 +2,6 @@ import sqlite3
 import unittest
 
 from selfmemo import (
-    ClaimCorrection,
     FactualityAssessment,
     FactualityCase,
     ReviewedFactualityAssessor,
@@ -107,7 +106,7 @@ class ReviewedAssessmentStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "line 1"):
             self.store.import_jsonl("{not-json}")
 
-    def test_empty_response_and_invalid_review_metadata_are_rejected(self):
+    def test_invalid_review_metadata_and_unreviewed_response_are_rejected(self):
         with self.assertRaises(ValueError):
             self.store.record(
                 case=self.case,
