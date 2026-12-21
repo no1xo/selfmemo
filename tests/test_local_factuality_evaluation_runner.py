@@ -53,7 +53,7 @@ class LocalFactualityRunnerTests(unittest.TestCase):
     def test_byte_artifacts_preserve_exact_trailing_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "dataset.csv"
-            source = b"question,answer\\r\\nrow,answer\\r\\n\\r\\n"
+            source = b"question,answer\r\nrow,answer\r\n\r\n"
             runner._write_bytes_once(path, source)
             self.assertEqual(path.read_bytes(), source)
             runner._write_bytes_once(path, source)
