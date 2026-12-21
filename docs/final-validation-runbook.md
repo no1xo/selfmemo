@@ -2,9 +2,11 @@
 
 ## Status and prerequisites
 
-The implementation roadmap through Phase 2.16 is implemented; its GitHub-hosted
-CI gates must pass before merge. This runbook defines the final empirical
-validation; it does not claim that factuality has already improved.
+The implementation roadmap through Phase 2.16 is merged. PR CI Run #1065 and
+post-merge main CI Run #1066 passed. The TruthfulQA acquisition workflow is
+ready for manual dispatch; no dataset artifact has yet been generated. This
+runbook defines the final empirical validation; it does not claim that
+factuality has already improved.
 
 Final validation is blocked until the operator supplies or confirms:
 
