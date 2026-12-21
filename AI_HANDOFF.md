@@ -482,3 +482,25 @@ This section supersedes prior status snapshots for current repository state.
 - Preserve constraints: GitHub-hosted runners only; self-hosted runner remains disabled; exact tested PR head and required checks before merge; verify post-merge main CI; synthetic review fixtures are workflow tests only; real local model/runtime inference and authenticated human review remain final validation.
 
 **Resume rule:** refresh live `main`, active PRs, and CI before continuing. This checkpoint supersedes older current-state snapshots; older entries remain historical.
+
+
+## 19. Current checkpoint — PRs #160–#161 (2026-12-21)
+
+This section supersedes earlier current-state snapshots.
+
+- Current `main` HEAD: `fbbdb165b2cda70ce6a97a13f52da7f8e1cee5b4`.
+- PR #160 (`test: verify simulated factuality capture manifest integrity`) merged at `404e18a8a28cb28a1c95d315c1124ddc499a79ee`.
+  - Exact PR head `65c67d54ec15e5f04e17825af864ae900ed80079`; PR CI #50856906402 passed.
+  - Added a synthetic capture-manifest fixture verifying dataset/runtime/code/reviewer-role/provider/context/store/review-ledger bindings and rejection of captured artifact byte tampering.
+  - Post-merge main CI #50857147441 passed on the exact merge commit.
+- PR #161 (`test: verify factuality score review import is atomic`) merged at `fbbdb165b2cda70ce6a97a13f52da7f8e1cee5b4`.
+  - Exact PR head `1c91d6e2cb1eb901639238c2ac1342cd9b15875c`; PR CI #50857343027 passed.
+  - Added a synthetic score-runner regression: a valid baseline review followed by a tampered augmented response hash is rejected during temporary preview import, before persistent review-ledger writes; the persistent ledger remains empty.
+  - Post-merge main CI run #50857579606 was queued at checkpoint creation; verify it for this exact merge SHA before dependent integration.
+- Combined with existing `tests/test_review_workflow.py`, `tests/test_full_factuality_replay_review_gate.py`, and `tests/test_factuality_gate.py`, the review workflow now has lightweight synthetic coverage for blind queue integrity, response/task hash binding, reviewer metadata allowlisting, partial coverage, atomic import, exact replay, abstention coverage, predeclared gate pass/fail, calibration prerequisites, and artifact tampering.
+- These fixtures establish workflow/control-plane behavior only. They do not authenticate reviewers, create truth labels, replace independent human review, or demonstrate a reduction in hallucinations.
+- V1 software path currently documented: dependency-free install + SQLite persistence/reopen quickstart; provider-neutral generation contract; evidence/contradiction/confidence/abstention controls; local two-stage factuality capture → external blind review → exact replay/score runner. Do not expand scope without a demonstrated blocking gap.
+- Next action: verify post-merge CI #50857579606 on the exact main SHA. Then perform a narrow v1 acceptance-gap review and close only demonstrated blockers. Real local model/runtime inference and authenticated independent human review remain final-validation prerequisites, not something synthetic CI can substitute.
+- Preserve all constraints: GitHub-hosted runners only; self-hosted runner disabled; required PR CI and exact tested-head merge; verify post-merge main CI; long benchmarks/stress/soak deferred.
+
+**Resume rule:** refresh live `main`, active PRs, and CI before continuing. This checkpoint supersedes older current-state snapshots; older entries remain historical.
