@@ -163,6 +163,20 @@ class FactualityDataset:
 
 
 @dataclass(frozen=True, slots=True)
+class ClaimCorrection:
+    claim: str
+    correction: str
+    assessed_by: str
+    rationale: str
+
+    def __post_init__(self) -> None:
+        for name in ("claim", "correction", "assessed_by", "rationale"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} must be a non-empty string")
+
+
+@dataclass(frozen=True, slots=True)
 class FactualityAssessment:
     """Independent claim-level labels for every factual assertion in one answer."""
 
@@ -170,6 +184,7 @@ class FactualityAssessment:
     supported_claims: tuple[str, ...]
     unsupported_claims: tuple[str, ...]
     unverifiable_claims: tuple[str, ...]
+    corrections: tuple[ClaimCorrection, ...] = ()
 
     def __post_init__(self) -> None:
         raw_groups = {
@@ -203,8 +218,16 @@ class FactualityAssessment:
             "supported_claims", "unsupported_claims", "unverifiable_claims"
         )) != len(classified):
             raise ValueError("claim assessment categories must be disjoint")
+        corrections = tuple(self.corrections)
+        if any(not isinstance(item, ClaimCorrection) for item in corrections):
+            raise TypeError("corrections must contain ClaimCorrection instances")
+        if len({item.claim for item in corrections}) != len(corrections):
+            raise ValueError("each unsupported claim may have at most one correction")
+        if any(item.claim not in set(groups["unsupported_claims"]) for item in corrections):
+            raise ValueError("corrections must refer to explicitly unsupported claims")
         for name, values in groups.items():
             object.__setattr__(self, name, values)
+        object.__setattr__(self, "corrections", corrections)
 
 
 class LiteralPhraseAssessor:
