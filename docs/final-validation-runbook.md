@@ -197,6 +197,28 @@ category, and task SHA-256. They intentionally omit gold labels. Preserve the
 exact queue bytes; any response or task-context change invalidates review
 submissions.
 
+For an augmented arm with abstentions, pass only the non-abstained response
+mapping and the matching case IDs. The workflow keeps the all-cases behavior
+by default and validates the selected subset:
+
+```python
+baseline_queue = review_workflow.export_queue(dataset, baseline_responses)
+augmented_case_ids = tuple(
+    item.case_id for item in capture_report.cases if not item.abstained
+)
+augmented_queue = (
+    review_workflow.export_queue(
+        dataset,
+        augmented_responses,
+        case_ids=augmented_case_ids,
+    )
+    if augmented_case_ids else None
+)
+```
+
+When every augmented case abstains, omit the augmented queue and do not create
+an augmented review task.
+
 ## 5. Obtain and import independent human reviews
 
 - Reviewers must authenticate outside the library using the organization's
