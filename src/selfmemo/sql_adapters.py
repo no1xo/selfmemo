@@ -1581,8 +1581,12 @@ class DBAPIStorageProvider:
         self, document: Document, chunks: Sequence[Chunk], target_backend_ids: Sequence[str],
     ) -> list[tuple[str, int, int]]:
         prepared = self._validate_chunks(document, chunks)
+        if isinstance(target_backend_ids, (str, bytes)) or not isinstance(target_backend_ids, Sequence):
+            raise TypeError("target_backend_ids must be a sequence of backend IDs")
+        if any(not isinstance(item, str) or not item.strip() for item in target_backend_ids):
+            raise ValueError("target_backend_ids must contain non-empty backend IDs")
         targets = list(dict.fromkeys(target_backend_ids))
-        if not targets or any(not isinstance(item, str) or not item.strip() for item in targets):
+        if not targets:
             raise ValueError("target_backend_ids must contain non-empty backend IDs")
         payload = {
             "document": {"id": document.id, "text": document.text, "metadata": document.metadata},
@@ -1600,8 +1604,12 @@ class DBAPIStorageProvider:
     ) -> tuple[bool, list[tuple[str, int, int]]]:
         if not isinstance(document_id, str) or not document_id:
             raise ValueError("document_id must be a non-empty string")
+        if isinstance(target_backend_ids, (str, bytes)) or not isinstance(target_backend_ids, Sequence):
+            raise TypeError("target_backend_ids must be a sequence of backend IDs")
+        if any(not isinstance(item, str) or not item.strip() for item in target_backend_ids):
+            raise ValueError("target_backend_ids must contain non-empty backend IDs")
         targets = list(dict.fromkeys(target_backend_ids))
-        if not targets or any(not isinstance(item, str) or not item.strip() for item in targets):
+        if not targets:
             raise ValueError("target_backend_ids must contain non-empty backend IDs")
         with self._transaction() as connection:
             self._execute(connection, "DELETE FROM selfmemo_chunks WHERE document_id=%s", (document_id,))
