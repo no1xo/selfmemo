@@ -186,7 +186,7 @@ class ConfidenceCalibrationTests(unittest.TestCase):
         knowledge.add_claim(claim)
         knowledge.assess_claim(
             claim.id, status="verified", assessed_by="reviewer",
-            rationale="source supports claim",
+            rationale="Synthetic test fixture; not an independent truth assessment.",
         )
         with knowledge._connection:
             knowledge._connection.execute(
