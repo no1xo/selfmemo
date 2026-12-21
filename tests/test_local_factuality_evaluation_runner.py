@@ -412,11 +412,7 @@ class LocalFactualityRunnerTests(unittest.TestCase):
 
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-    def test_capture_cli_dispatches_and_emits_machine_readable_result(self):
+def test_capture_cli_dispatches_and_emits_machine_readable_result(self):
         from contextlib import redirect_stdout
         from io import StringIO
 
@@ -495,3 +491,8 @@ if __name__ == "__main__":
             self.assertEqual(runner.main(), 2)
 
         self.assertIn("invalid fixture configuration", errors.getvalue())
+
+
+
+if __name__ == "__main__":
+    unittest.main()
