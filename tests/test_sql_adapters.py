@@ -555,6 +555,47 @@ class SQLAdapterTests(unittest.TestCase):
             self.store.stage_replication_bootstrap_documents_fenced(
                 group, 5, run_id, [document])
 
+    def test_bootstrap_replay_uses_immutable_journal_payload(self):
+        run = self.store.create_replication_bootstrap_run(
+            "journal-integrity-run", "journal-integrity-replica"
+        )
+        document = Document("journal-integrity-doc", "authoritative text")
+        chunk = Chunk("journal-integrity-chunk", document.id, "authoritative chunk", 0)
+        self.store.upsert_document(document, [chunk])
+        event = self.store.read_replication_journal_headers(
+            after_sequence=run["start_sequence"], limit=1
+        )[0]
+
+        tampered = dict(event)
+        tampered["payload"] = {
+            "document": {"id": document.id, "text": "tampered", "metadata": {}}
+        }
+        with self.assertRaisesRegex(ValueError, "does not match the persisted record"):
+            self.store.apply_bootstrap_journal_event("journal-integrity-run", tampered)
+        self.assertEqual(
+            self.store.get_replication_bootstrap_run("journal-integrity-run")["journal_cursor"],
+            run["start_sequence"],
+        )
+        self.assertEqual(self.store.list_bootstrap_documents_page("journal-integrity-run"), [])
+
+        forged_chunks = dict(event)
+        forged_chunks["payload"] = dict(event["payload"])
+        forged_chunks["payload"]["chunks"] = [{
+            "id": "forged-chunk", "document_id": document.id,
+            "text": "forged content", "ordinal": 0, "metadata": {},
+        }]
+        self.assertTrue(self.store.apply_bootstrap_journal_event(
+            "journal-integrity-run", forged_chunks
+        ))
+        self.assertEqual(
+            self.store.list_bootstrap_documents_page("journal-integrity-run"),
+            [document],
+        )
+        self.assertEqual(
+            self.store.list_bootstrap_chunks_page("journal-integrity-run"),
+            [chunk],
+        )
+
     def test_bootstrap_journal_checkpoint_rejects_gaps_and_invalid_completion(self):
         run = self.store.create_replication_bootstrap_run("run-gap", "replica-gap")
         self.assertTrue(self.store.record_bootstrap_fencing_token("run-gap", 1))
