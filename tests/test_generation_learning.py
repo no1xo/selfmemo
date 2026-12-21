@@ -154,7 +154,7 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
         self.assertEqual(len(provider.requests), 2)
         self.assertEqual(report.metric_deltas(), {
             "expected_claim_recall": 1.0,
-            "factual_precision": 0.0,
+            "factual_precision": 1.0,
             "hallucination_rate": -1.0,
             "unverifiable_rate": 0.0,
             "abstention_rate": 0.0,
