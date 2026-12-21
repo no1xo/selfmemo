@@ -30,6 +30,11 @@ manifest containing:
 The JSON envelope includes the full factuality report so the manifest and
 response digests can be audited without reconstructing hidden in-memory state.
 
+`run.verify()` recomputes the canonical report digest, validates each exact
+baseline/augmented response digest against the included report, checks the
+report digest embedded in the manifest, and recomputes the run digest. It returns
+`False` on detected tampering.
+
 ## Reproducibility contract
 
 - Freeze the dataset, including labels and source revision, before generation.
