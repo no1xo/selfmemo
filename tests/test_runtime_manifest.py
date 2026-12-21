@@ -66,6 +66,33 @@ class ModelRuntimeManifestTests(unittest.TestCase):
                     server_options={"api_key": "must-not-be-recorded"},
                 )
 
+    def test_rejects_unpinned_model_and_runtime_revisions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = Path(directory) / "model.gguf"
+            runtime = Path(directory) / "llama-server"
+            model.write_bytes(b"model")
+            runtime.write_bytes(b"runtime")
+            with self.assertRaisesRegex(ValueError, "model_source_revision"):
+                ModelRuntimeManifest.create_from_files(
+                    model, runtime,
+                    model_source_uri="https://models.example.invalid/model",
+                    model_source_revision="main",
+                    model_license="fixture-license",
+                    runtime_name="llama.cpp",
+                    runtime_version="1.2.0",
+                    runtime_revision="b" * 40,
+                )
+            with self.assertRaisesRegex(ValueError, "runtime_revision"):
+                ModelRuntimeManifest.create_from_files(
+                    model, runtime,
+                    model_source_uri="https://models.example.invalid/model",
+                    model_source_revision="a" * 40,
+                    model_license="fixture-license",
+                    runtime_name="llama.cpp",
+                    runtime_version="1.2.0",
+                    runtime_revision="unknown",
+                )
+
     def test_from_dict_rejects_tampered_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             _, _, manifest = self.create_manifest(directory)
