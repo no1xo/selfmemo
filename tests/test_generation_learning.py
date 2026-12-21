@@ -705,6 +705,14 @@ class LearningGenerationEvaluationTests(unittest.TestCase):
                 LiteralPhraseAssessor(), assessed_by="reviewer",
             )
 
+    def test_generator_rejects_non_mapping_metadata(self):
+        packet = self.build_packet(FactualityCase("metadata", "service signed requests"))
+        with self.assertRaisesRegex(TypeError, "metadata must be a mapping"):
+            LearningAugmentedGenerator().generate(
+                ContextAwareProvider(), "service signed requests", packet,
+                metadata=[("request_id", "not-a-mapping")],
+            )
+
     def test_provider_must_return_generation_response(self):
         class InvalidProvider:
             def generate(self, request):
