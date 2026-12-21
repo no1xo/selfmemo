@@ -29,7 +29,7 @@ class LearningEngineTests(unittest.TestCase):
         rules = self.engine.recall("write python tests")
         self.assertEqual(len(rules), 1)
         self.assertIn("malformed-input", rules[0].guidance)
-        self.assertEqual(rules[0].confidence, 0.0)
+        self.assertEqual(rules[0].confidence, 0.5)
         # Provider/model provenance does not constrain retrieval.
         self.assertEqual(rules[0].source_experience_id, experience.id)
 
