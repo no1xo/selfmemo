@@ -477,15 +477,18 @@ Every scheduled invocation follows this exact loop:
 **Agent instruction:** Be conservative with truth, exact with evidence, explicit about uncertainty, disciplined with changes, and honest about validation. The objective is measurable improvement in persistent cross-model learning and factual reliability—not merely more abstractions, stored records, commits, or passing tests.
 
 
-## 14. Phase 2.25–2.27 current checkpoint (2026-12-21)
+## 14. Phase 2.25–2.28 current checkpoint (2026-12-21)
 
 - Phase 2.25 merged as PR #120, merge commit `adb30cb2904ff686cb5e0ca1c3b08626c99bd554`; post-merge main CI Run #50818929266 passed.
-- Phase 2.26 merged as PR #121, merge commit `8d1acf57fca9b18e7c9f810a3d9f3f994c1a50d9`; PR CI Run #50819628444 passed. Post-merge main CI Run #50819959088 was queued at the latest checkpoint and must be verified before claiming the main branch validation is complete.
+- Phase 2.26 merged as PR #121, merge commit `8d1acf57fca9b18e7c9f810a3d9f3f994c1a50d9`; PR CI Run #50819628444 and post-merge main CI Run #50819959088 passed.
+- Phase 2.27 merged as PR #122, merge commit `a062cb3eb9e933f373fd29bd326e19f952bed02c`; PR CI Run #50820925706 passed across Python 3.10–3.13, configured live integrations, FastEmbed/LanceDB and SQL license audit. Long benchmarks were skipped as intended. Post-merge main CI Run #50821306845 was queued at this checkpoint; verify its final result before claiming main-branch CI success.
 - Phase 2.26 adds `HoldoutEvaluationManifest`, binding the reviewed training corpus, disjoint factuality holdout, training adapter manifest, evaluation runtime, source revision and evaluation configuration. Holdout case IDs are checked against SFT and preference-pair training IDs.
-- Phase 2.27 branch: `phase-2.27-paired-evaluation-artifact`.
 - Phase 2.27 adds `PairedEvaluationArtifact`, binding exact baseline/augmented UTF-8 response hashes to the Phase 2.26 holdout, training artifact and runtime manifests. It rejects incomplete/extra response maps and changed inputs; raw prompts and response text are not embedded in the integrity manifest.
 - Phase 2.27 adds `PairedReviewManifest`, requiring every paired response to have a matching immutable ledger record and binding each review record digest. Reviewer ID/role metadata is checked against the workflow's configured mapping. This is not identity authentication, qualification or proof of independence.
-- Focused tests cover output round-trip, response substitution, missing/empty responses, incomplete review ledger, role mismatch and tampering. New design note: `docs/phase-2.27-paired-evaluation.md`.
-- Public exports: `PairedEvaluationArtifact`, `PairedReviewManifest`.
-- No inference, actual human review, model training, adapter promotion or rollback is performed. Existing factuality quality gate remains mandatory; no hallucination-reduction claim is made.
-- Next: validate focused tests/PR CI, merge only after required checks pass, then verify post-merge main CI. Continue with safe in-scope deterministic evaluation orchestration while preserving the final-validation boundary.
+- Phase 2.28 branch: `phase-2.28-evaluation-orchestration`.
+- Phase 2.28 adds `FactualityEvaluationBundle`, composing the existing predeclared plan, reproducible run, exact-response review queues and `FactualityQualityGate`. It reuses the existing quality gate and metric calculations rather than duplicating them. Bundle integrity binds dataset/run/plan/runtime and gate artifact digests; a valid bundle can faithfully record a failed gate.
+- Optional paired holdout inputs are reverified against the reviewed training dataset, holdout manifest, adapter artifact and runtime, then checked against exact report response hashes. The current paired-output schema cannot represent abstentions; abstention-containing runs use the existing quality-gate path, which supports abstention accounting.
+- Phase 2.28 also fixes nested serialization aliasing in `PairedReviewManifest.to_dict()` and adds a regression test. This was discovered while reviewing immutability boundaries.
+- Focused Phase 2.28 tests cover bundle creation, plan/run mismatch and tampering. CI has not yet validated this branch; do not claim tests pass until GitHub-hosted CI reports success.
+- No inference, actual human review, model training, adapter promotion or rollback is performed. Reviewer authentication remains a separately approved security requirement. No hallucination-reduction claim is made.
+- Next: complete focused tests and PR CI for Phase 2.28, merge only after required checks pass, then verify post-merge main CI. Keep actual local-model inference, independent human factuality review and large-scale validation deferred to final validation.
