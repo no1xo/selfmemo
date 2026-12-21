@@ -48,7 +48,9 @@ class LearningContextAssembler:
 
     Corrective feedback is surfaced only as explicitly unverified guidance.
     Factual claims are included only when verified, contradiction-free, and
-    admitted by the supplied outcome-calibrated abstention policy.
+    admitted by the supplied outcome-calibrated abstention policy. Guidance-only
+    generation is opt-in for caller-declared non-factual tasks; default behavior
+    remains fail-closed.
     """
 
     def __init__(
