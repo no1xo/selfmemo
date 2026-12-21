@@ -160,6 +160,8 @@ class SQLiteKnowledgeStore:
                   json.dumps(evidence.metadata, ensure_ascii=False)))
 
     def add_claim(self, claim: KnowledgeClaim) -> None:
+        if claim.status != "unverified":
+            raise ValueError("new claims must start unverified; use assess_claim() to change status")
         with self._connection:
             missing = [item for item in claim.evidence_ids if self._connection.execute(
                 "SELECT 1 FROM evidence_sources WHERE id=?", (item,)
