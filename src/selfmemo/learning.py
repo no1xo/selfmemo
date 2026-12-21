@@ -6,6 +6,7 @@ only; they never participate in rule lookup.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import json
@@ -96,6 +97,17 @@ class SQLiteLearningStore:
         self._connection = sqlite3.connect(self.database)
         self._connection.row_factory = sqlite3.Row
         self._initialize()
+
+    @contextmanager
+    def _write_transaction(self):
+        """Serialize lifecycle read/validate/write transitions across connections."""
+        self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self._connection.commit()
+        except Exception:
+            self._connection.rollback()
+            raise
 
     def _initialize(self) -> None:
         with self._connection:
@@ -298,7 +310,7 @@ class SQLiteLearningStore:
         if rule_id == replacement_rule_id:
             raise ValueError("a rule cannot supersede itself")
         timestamp = _timestamp(now)
-        with self._connection:
+        with self._write_transaction():
             old = self._rule_row(rule_id)
             replacement = self._rule_row(replacement_rule_id)
             if old["task"] != replacement["task"]:
@@ -323,7 +335,7 @@ class SQLiteLearningStore:
     ) -> None:
         actor, rationale = self._lifecycle_actor(actor, rationale)
         timestamp = _timestamp(now)
-        with self._connection:
+        with self._write_transaction():
             self._rule_row(rule_id)
             current = self.get_rule_status(rule_id)
             if current != "active":
@@ -348,7 +360,7 @@ class SQLiteLearningStore:
         timestamp = _timestamp(now)
         first, second = sorted((rule_a, rule_b))
         conflict_id = str(uuid4())
-        with self._connection:
+        with self._write_transaction():
             left = self._rule_row(first)
             right = self._rule_row(second)
             if left["task"] != right["task"]:
@@ -382,7 +394,7 @@ class SQLiteLearningStore:
         if disposition not in {"superseded", "retracted"}:
             raise ValueError("disposition must be 'superseded' or 'retracted'")
         timestamp = _timestamp(now)
-        with self._connection:
+        with self._write_transaction():
             conflict = self._connection.execute(
                 "SELECT * FROM learned_rule_conflicts WHERE conflict_id=?",
                 (conflict_id,),
@@ -499,6 +511,12 @@ class LearningEngine:
 
     def recall(self, task: str, *, limit: int = 5) -> list[LearnedRule]:
         return self.store.search_rules(task, limit=limit)
+
+    def rule_status(self, rule_id: str) -> str:
+        return self.store.get_rule_status(rule_id)
+
+    def rule_events(self, rule_id: str | None = None) -> list[LearningRuleEvent]:
+        return self.store.list_rule_events(rule_id)
 
     def supersede_rule(
         self, rule_id: str, replacement_rule_id: str, *,
