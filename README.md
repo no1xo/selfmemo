@@ -2,6 +2,16 @@
 
 A local-first, provider-independent memory, RAG, context assembly, and multimodal foundation.
 
+## Current quickstart
+
+Install the dependency-free core with `python -m pip install .` from a repository checkout, then run:
+
+```bash
+python examples/quickstart.py --database ./selfmemo-learning.db
+```
+
+This records explicit corrective feedback, closes the SQLite store, reopens it, and retrieves the durable guidance. It requires no model download, API key, network access, or optional backend. See [the quickstart guide](docs/quickstart.md) for the provider-neutral generation path and the evidence/calibration requirements.
+
 ## Phase 2.0 — Model-independent learning core
 
 The learning core records model interactions as provider-neutral experiences,
@@ -33,11 +43,12 @@ with SQLiteLearningStore("./learning.db") as store:
 
 Experiences and feedback are retained as an auditable ledger. A numeric rating
 alone is evidence, not an instruction; only an explicit correction becomes a
-reusable rule. This initial phase deliberately does not infer corrections,
-change model weights, or autonomously execute rules. Applications decide how
-recalled guidance is supplied to a generation provider. Future phases will add
-candidate validation, contradiction handling, rule versioning/retraction,
-and closed-loop evaluation before enabling broader autonomous adaptation.
+reusable rule. Corrections become durable, provider-independent guidance, but they do
+not automatically become verified world knowledge or update base-model weights.
+The current package also provides explicit rule lifecycle controls, evidence-
+gated knowledge, contradiction handling, calibrated abstention, provider-neutral
+generation, and reproducible factuality evaluation. Applications supply a
+generation provider and decide when to apply recalled guidance.
 
 
 ## Phase 2.1 — Evidence-grounded knowledge and contradiction safety
