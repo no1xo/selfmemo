@@ -1,0 +1,218 @@
+"""Content-addressed model and runtime provenance for factuality evaluation."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+from typing import Mapping
+
+
+def _canonical(value: object) -> str:
+    return json.dumps(
+        value, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    )
+
+
+def _text(value: object, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+    return value.strip()
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def capture_host_metadata() -> dict[str, object]:
+    """Capture portable host facts; GPU details must be supplied by the caller."""
+    ram_total_bytes = None
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        for line in meminfo.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("MemTotal:"):
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    ram_total_bytes = int(parts[1]) * 1024
+                break
+    return {
+        "platform": platform.platform(),
+        "system": platform.system(),
+        "release": platform.release(),
+        "machine": platform.machine(),
+        "processor": platform.processor(),
+        "python_version": platform.python_version(),
+        "logical_cpu_count": os.cpu_count(),
+        "ram_total_bytes": ram_total_bytes,
+    }
+
+
+def _reject_secret_fields(value: object, path: str = "server_options") -> None:
+    forbidden = {"password", "token", "secret", "api_key", "authorization", "access_token", "refresh_token"}
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            if isinstance(key, str) and key.lower() in forbidden:
+                raise ValueError(f"{path} contains a secret-bearing field")
+            _reject_secret_fields(child, f"{path}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for index, child in enumerate(value):
+            _reject_secret_fields(child, f"{path}[{index}]")
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRuntimeManifest:
+    """Verified sidecar binding exact model/runtime files to host and server settings.
+
+    Absolute local paths are intentionally excluded. The manifest is a
+    content-addressed record, not a digital signature or proof of source claims.
+    """
+
+    manifest: Mapping[str, object]
+    manifest_sha256: str
+
+    @classmethod
+    def create_from_files(
+        cls,
+        model_path: str | Path,
+        runtime_binary_path: str | Path,
+        *,
+        model_source_uri: str,
+        model_source_revision: str,
+        model_license: str,
+        runtime_name: str,
+        runtime_version: str,
+        runtime_revision: str,
+        hardware: Mapping[str, object] | None = None,
+        server_options: Mapping[str, object] | None = None,
+        created_at: str | None = None,
+    ) -> "ModelRuntimeManifest":
+        model = Path(model_path)
+        runtime = Path(runtime_binary_path)
+        if not model.is_file() or model.stat().st_size <= 0:
+            raise ValueError("model_path must identify a non-empty model file")
+        if not runtime.is_file() or runtime.stat().st_size <= 0:
+            raise ValueError("runtime_binary_path must identify a non-empty runtime file")
+
+        model_uri = _text(model_source_uri, "model_source_uri")
+        model_revision = _text(model_source_revision, "model_source_revision")
+        license_name = _text(model_license, "model_license")
+        runtime_id = _text(runtime_name, "runtime_name")
+        runtime_ver = _text(runtime_version, "runtime_version")
+        runtime_rev = _text(runtime_revision, "runtime_revision")
+        host = dict(hardware) if hardware is not None else capture_host_metadata()
+        options = dict(server_options or {})
+        _canonical(host)
+        _canonical(options)
+        _reject_secret_fields(options)
+
+        if created_at is None:
+            timestamp = datetime.now(timezone.utc).isoformat()
+        else:
+            parsed = datetime.fromisoformat(_text(created_at, "created_at").replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError("created_at must include a timezone")
+            timestamp = parsed.astimezone(timezone.utc).isoformat()
+
+        manifest: dict[str, object] = {
+            "schema": "selfmemo.model-runtime-manifest",
+            "schema_version": 1,
+            "model": {
+                "filename": model.name,
+                "size_bytes": model.stat().st_size,
+                "sha256": _file_sha256(model),
+                "source_uri": model_uri,
+                "source_revision": model_revision,
+                "license": license_name,
+            },
+            "runtime": {
+                "name": runtime_id,
+                "version": runtime_ver,
+                "revision": runtime_rev,
+                "binary_filename": runtime.name,
+                "binary_size_bytes": runtime.stat().st_size,
+                "binary_sha256": _file_sha256(runtime),
+            },
+            "hardware": host,
+            "server_options": options,
+            "created_at": timestamp,
+        }
+        digest = hashlib.sha256(_canonical(manifest).encode("utf-8")).hexdigest()
+        return cls(manifest=manifest, manifest_sha256=digest)
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, object]) -> "ModelRuntimeManifest":
+        if not isinstance(payload, Mapping):
+            raise TypeError("payload must be a mapping")
+        if payload.get("schema") != "selfmemo.model-runtime-manifest" or payload.get("schema_version") != 1:
+            raise ValueError("unsupported model runtime manifest schema")
+        manifest = payload.get("manifest")
+        integrity = payload.get("integrity")
+        if not isinstance(manifest, Mapping) or not isinstance(integrity, Mapping):
+            raise ValueError("model runtime manifest is missing its manifest or integrity object")
+        digest = integrity.get("manifest_sha256")
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise ValueError("manifest_sha256 must be a lowercase SHA-256 digest")
+        result = cls(manifest=dict(manifest), manifest_sha256=digest)
+        if not result.verify():
+            raise ValueError("model runtime manifest digest mismatch")
+        return result
+
+    def verify(self) -> bool:
+        if not isinstance(self.manifest_sha256, str) or re.fullmatch(r"[0-9a-f]{64}", self.manifest_sha256) is None:
+            return False
+        try:
+            return hashlib.sha256(_canonical(dict(self.manifest)).encode("utf-8")).hexdigest() == self.manifest_sha256
+        except (TypeError, ValueError):
+            return False
+
+    def verify_files(
+        self,
+        model_path: str | Path,
+        runtime_binary_path: str | Path,
+    ) -> bool:
+        if not self.verify():
+            return False
+        model = Path(model_path)
+        runtime = Path(runtime_binary_path)
+        model_meta = self.manifest.get("model")
+        runtime_meta = self.manifest.get("runtime")
+        if not isinstance(model_meta, Mapping) or not isinstance(runtime_meta, Mapping):
+            return False
+        try:
+            return (
+                model.is_file()
+                and runtime.is_file()
+                and model.name == model_meta.get("filename")
+                and model.stat().st_size == model_meta.get("size_bytes")
+                and _file_sha256(model) == model_meta.get("sha256")
+                and runtime.name == runtime_meta.get("binary_filename")
+                and runtime.stat().st_size == runtime_meta.get("binary_size_bytes")
+                and _file_sha256(runtime) == runtime_meta.get("binary_sha256")
+            )
+        except OSError:
+            return False
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "schema": "selfmemo.model-runtime-manifest",
+            "schema_version": 1,
+            "manifest": dict(self.manifest),
+            "integrity": {"manifest_sha256": self.manifest_sha256},
+        }
+
+    def to_json(self, *, indent: int = 2) -> str:
+        if isinstance(indent, bool) or not isinstance(indent, int) or indent < 0:
+            raise ValueError("indent must be a non-negative integer")
+        return json.dumps(
+            self.to_dict(), ensure_ascii=False, sort_keys=True,
+            indent=indent, allow_nan=False,
+        )
