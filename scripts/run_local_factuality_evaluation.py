@@ -100,6 +100,19 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _sqlite_store_digest(path: Path) -> str:
+    """Hash the database and any WAL containing uncheckpointed committed data."""
+    components = []
+    for candidate in (path, Path(str(path) + "-wal")):
+        if candidate.exists():
+            components.append({
+                "name": candidate.name,
+                "sha256": _sha256_file(candidate),
+            })
+    if not components or components[0]["name"] != path.name:
+        raise ValueError(f"SQLite store database is missing: {path}")
+    return _sha256_text(_canonical(components))
+
 def _write_once(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     encoded = (content.rstrip("\n") + "\n").encode("utf-8")
@@ -450,9 +463,9 @@ def _capture(config: Mapping[str, object]) -> dict[str, object]:
         )
 
     store_hashes = {
-        "learning_db": _sha256_file(config["learning_db"]),
-        "knowledge_db": _sha256_file(config["knowledge_db"]),
-        "confidence_db": _sha256_file(config["confidence_db"]),
+        "learning_db": _sqlite_store_digest(config["learning_db"]),
+        "knowledge_db": _sqlite_store_digest(config["knowledge_db"]),
+        "confidence_db": _sqlite_store_digest(config["confidence_db"]),
     }
     plan_json = json.dumps(_plan_payload(plan), ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
     report_json = report.to_json()
@@ -523,7 +536,7 @@ def _verify_capture(config: Mapping[str, object], dataset, runtime):
         ("knowledge_db", config["knowledge_db"]),
         ("confidence_db", config["confidence_db"]),
     ):
-        if store_digests.get(key) != _sha256_file(path):
+        if store_digests.get(key) != _sqlite_store_digest(path):
             raise ValueError(f"{key} changed after capture; refusing to rebuild context")
     artifacts = manifest.get("artifact_sha256")
     required_artifacts = {
