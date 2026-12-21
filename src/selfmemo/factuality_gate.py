@@ -5,6 +5,8 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import math
+import re
+from datetime import datetime, timezone
 from typing import Mapping
 
 from .confidence import ConfidenceCalibrator, SQLiteConfidenceStore
@@ -74,6 +76,77 @@ class FactualityGateCriteria:
                 configured += 1
         if configured == 0:
             raise ValueError("at least one factuality or calibration threshold must be declared")
+
+
+@dataclass(frozen=True, slots=True)
+class FactualityEvaluationPlan:
+    """Immutable pre-run binding of dataset, code, generation settings, and thresholds."""
+
+    dataset_fingerprint_sha256: str
+    code_revision: str
+    generation_config: Mapping[str, object]
+    criteria: FactualityGateCriteria
+    created_at: str
+    plan_sha256: str
+
+    @classmethod
+    def create(
+        cls,
+        dataset: FactualityDataset,
+        criteria: FactualityGateCriteria,
+        *,
+        code_revision: str,
+        generation_config: Mapping[str, object],
+        created_at: str | None = None,
+    ) -> "FactualityEvaluationPlan":
+        if not isinstance(dataset, FactualityDataset):
+            raise TypeError("dataset must be a FactualityDataset")
+        if not isinstance(criteria, FactualityGateCriteria):
+            raise TypeError("criteria must be FactualityGateCriteria")
+        if not isinstance(code_revision, str) or not re.fullmatch(r"[0-9a-fA-F]{7,64}", code_revision):
+            raise ValueError("code_revision must be a 7-64 character hexadecimal Git revision")
+        if not isinstance(generation_config, Mapping):
+            raise TypeError("generation_config must be a mapping")
+        config = dict(generation_config)
+        _canonical(config)
+        if created_at is None:
+            timestamp = datetime.now(timezone.utc).isoformat()
+        else:
+            parsed = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError("created_at must include a timezone")
+            timestamp = parsed.astimezone(timezone.utc).isoformat()
+        payload = {
+            "schema": "selfmemo.factuality-evaluation-plan",
+            "schema_version": 1,
+            "dataset_fingerprint_sha256": dataset_fingerprint(dataset),
+            "code_revision": code_revision.lower(),
+            "generation_config": config,
+            "criteria": asdict(criteria),
+            "created_at": timestamp,
+        }
+        return cls(
+            dataset_fingerprint_sha256=payload["dataset_fingerprint_sha256"],
+            code_revision=payload["code_revision"],
+            generation_config=config,
+            criteria=criteria,
+            created_at=timestamp,
+            plan_sha256=_digest(_canonical(payload)),
+        )
+
+    def _payload(self) -> dict[str, object]:
+        return {
+            "schema": "selfmemo.factuality-evaluation-plan",
+            "schema_version": 1,
+            "dataset_fingerprint_sha256": self.dataset_fingerprint_sha256,
+            "code_revision": self.code_revision,
+            "generation_config": dict(self.generation_config),
+            "criteria": asdict(self.criteria),
+            "created_at": self.created_at,
+        }
+
+    def verify(self) -> bool:
+        return _digest(_canonical(self._payload())) == self.plan_sha256
 
 
 @dataclass(frozen=True, slots=True)
