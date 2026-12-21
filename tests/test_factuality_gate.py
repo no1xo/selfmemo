@@ -304,16 +304,10 @@ class FactualityQualityGateTests(unittest.TestCase):
             augmented=FactualityEvaluator._metrics(self.dataset, augmented_assessments, 1),
             cases=cases,
         )
-        subset = FactualityDataset(
-            cases=(self.dataset.cases[1],),
-            name=self.dataset.name,
-            source_uri=self.dataset.source_uri,
-            source_license=self.dataset.source_license,
-            source_revision=self.dataset.source_revision,
-            source_sha256=self.dataset.source_sha256,
-        )
         augmented_queue = self.workflow.export_queue(
-            subset, {"case-b": self.augmented_responses["case-b"]}
+            self.dataset,
+            {"case-b": self.augmented_responses["case-b"]},
+            case_ids=("case-b",),
         )
         criteria = FactualityGateCriteria(
             minimum_cases=2,
