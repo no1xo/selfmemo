@@ -58,7 +58,9 @@ class LoRATrainingConfigTests(unittest.TestCase):
             config = LoRATrainingConfig(
                 str(model), str(output), ("q_proj",)
             )
-            with patch("selfmemo.training_adapter.sys.version_info", (3, 12)):
+            with patch("selfmemo.training_adapter.sys.version_info", (3, 12)), patch(
+                "selfmemo.training_adapter.ReviewedTrainingDataset", Dataset
+            ):
                 with self.assertRaises(FileExistsError):
                     train_lora_adapter(Dataset(), config)
 
