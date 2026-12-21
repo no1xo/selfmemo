@@ -1,7 +1,7 @@
 """Provider-neutral generation bridge and factuality evaluation for learned context."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import json
 from typing import Callable, Mapping, Protocol, Sequence
 
@@ -457,6 +457,7 @@ class FactualityEvaluator:
         baseline_assessments: list[FactualityAssessment] = []
         augmented_assessments: list[FactualityAssessment] = []
         abstentions = 0
+        pending_feedback: list[tuple[FactualityCase, GenerationResponse, FactualityAssessment]] = []
         for case in dataset.cases:
             baseline_response = provider.generate(GenerationRequest(
                 prompt=case.prompt, config=generation_config,
@@ -474,8 +475,6 @@ class FactualityEvaluator:
                 provider, case.prompt, packet,
                 config=generation_config, system_prompt=system_prompt,
             )
-            feedback_experience_id = None
-            feedback_id = None
             if augmented.abstained:
                 abstentions += 1
                 augmented_text = None
@@ -488,22 +487,7 @@ class FactualityEvaluator:
                 if not isinstance(augmented_assessment, FactualityAssessment):
                     raise TypeError("assessor must return FactualityAssessment")
                 if feedback_recorder is not None:
-                    predicted_confidence = (
-                        confidence_extractor(augmented.response)
-                        if confidence_extractor is not None and (case.expected_claims or case.acceptable_answers)
-                        else None
-                    )
-                    feedback_result = feedback_recorder.record(
-                        case=case,
-                        response=augmented.response,
-                        assessment=augmented_assessment,
-                        assessed_by=assessed_by,
-                        rationale=assessment_rationale,
-                        mode="augmented",
-                        predicted_confidence=predicted_confidence,
-                    )
-                    feedback_experience_id = feedback_result.experience.id
-                    feedback_id = feedback_result.feedback.id
+                    pending_feedback.append((case, augmented.response, augmented_assessment))
 
             baseline_assessments.append(baseline_assessment)
             augmented_assessments.append(augmented_assessment)
@@ -515,9 +499,38 @@ class FactualityEvaluator:
                 augmented_assessment=augmented_assessment,
                 abstained=augmented.abstained,
                 abstention_reasons=augmented.abstention_reasons,
-                feedback_experience_id=feedback_experience_id,
-                feedback_id=feedback_id,
             ))
+
+        # Persist only after all cases have been evaluated. This prevents a
+        # correction from an earlier case leaking into later cases in the same run.
+        if feedback_recorder is not None:
+            feedback_ids: dict[str, tuple[str, str]] = {}
+            for case, response, assessment in pending_feedback:
+                predicted_confidence = (
+                    confidence_extractor(response)
+                    if confidence_extractor is not None and (case.expected_claims or case.acceptable_answers)
+                    else None
+                )
+                feedback_result = feedback_recorder.record(
+                    case=case,
+                    response=response,
+                    assessment=assessment,
+                    assessed_by=assessed_by,
+                    rationale=assessment_rationale,
+                    mode="augmented",
+                    predicted_confidence=predicted_confidence,
+                )
+                feedback_ids[case.id] = (
+                    feedback_result.experience.id, feedback_result.feedback.id
+                )
+            results = [
+                replace(
+                    item,
+                    feedback_experience_id=feedback_ids[item.case_id][0],
+                    feedback_id=feedback_ids[item.case_id][1],
+                ) if item.case_id in feedback_ids else item
+                for item in results
+            ]
 
         return FactualityEvaluationReport(
             dataset_name=dataset.name,
