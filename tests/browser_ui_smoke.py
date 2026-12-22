@@ -275,6 +275,24 @@ def main() -> int:
                 if len(expected_console_errors) != 1:
                     failures.append(f"Expected one classified connection-probe console error, got {expected_console_errors}")
 
+                # Validate tablet navigation, keyboard focus visibility, and page geometry.
+                page.set_viewport_size({"width": 768, "height": 1024})
+                nav = page.get_by_role("navigation", name="Console capabilities")
+                nav.wait_for(state="visible")
+                page.locator("nav button[aria-current='page']").focus()
+                page.keyboard.press("Tab")
+                keyboard_focus_visible = page.evaluate(
+                    "document.activeElement.matches(':focus-visible') && "
+                    "document.activeElement.closest('nav') !== null"
+                )
+                if not keyboard_focus_visible:
+                    failures.append("Keyboard navigation did not expose a visible focus target inside capability navigation")
+                tablet_width = page.evaluate("document.documentElement.scrollWidth")
+                tablet_viewport_width = page.evaluate("window.innerWidth")
+                if tablet_width > tablet_viewport_width + 1:
+                    failures.append(f"Tablet layout has horizontal page overflow: {tablet_width}px > {tablet_viewport_width}px")
+                page.screenshot(path=str(ARTIFACTS / "08-tablet-navigation.png"), full_page=False)
+
                 # Validate the responsive navigation and page geometry at a phone viewport.
                 page.set_viewport_size({"width": 390, "height": 844})
                 page.get_by_role("navigation", name="Console capabilities").wait_for(state="visible")
