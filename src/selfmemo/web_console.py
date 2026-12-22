@@ -1259,26 +1259,48 @@ class ConsoleState:
         if op == "rag.vector_sync_status":
             return self.rag.vector_sync_status()
 
-        if op in {"generation.llama_cpp", "generation.learning_augmented"}:
+        if op in {"generation.llama_cpp", "generation.learning_augmented", "generation.chat"}:
             from .llama_cpp import LlamaCppGenerationProvider
             base_url = _required(a, "base_url")
             parsed = urlsplit(base_url)
-            if parsed.scheme != "http" or parsed.username or parsed.password or not parsed.hostname:
-                raise ValueError("generation endpoint must be an unauthenticated loopback http URL")
-            host = parsed.hostname.casefold()
+            if (
+                parsed.scheme not in ("http", "https")
+                or parsed.username or parsed.password or not parsed.hostname
+                or parsed.query or parsed.fragment
+                or parsed.path not in ("", "/", "/v1")
+            ):
+                raise ValueError("generation endpoint must be an HTTP(S) base URL with optional /v1 path")
             try:
-                loopback = ipaddress.ip_address(host).is_loopback
                 port = parsed.port
-            except ValueError:
-                loopback = False
-                port = None
-            if not loopback or (port is not None and not 1 <= port <= 65535) or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-                raise ValueError("generation endpoint must be a loopback IP URL without path, query, or fragment")
-            provider = LlamaCppGenerationProvider(base_url, model=a.get("model", "local-model"))
+            except ValueError as exc:
+                raise ValueError("generation endpoint port must be between 1 and 65535") from exc
+            if port is not None and not 1 <= port <= 65535:
+                raise ValueError("generation endpoint port must be between 1 and 65535")
+            provider = LlamaCppGenerationProvider(
+                base_url, model=a.get("model", "local-model"),
+                api_key=a.get("api_key") or None,
+            )
             config = GenerationConfig(
                 temperature=a.get("temperature", 0.2), top_p=a.get("top_p", 1.0),
                 max_tokens=a.get("max_tokens", 512), seed=a.get("seed"),
             )
+            if op == "generation.chat":
+                messages = a.get("messages")
+                if not isinstance(messages, list) or not messages:
+                    raise ValueError("messages must be a non-empty array")
+                user_messages = [
+                    item for item in messages
+                    if isinstance(item, dict) and item.get("role") == "user"
+                    and isinstance(item.get("content"), str) and item["content"].strip()
+                ]
+                if not user_messages:
+                    raise ValueError("messages must contain a non-empty user message")
+                return provider.generate(GenerationRequest(
+                    prompt=user_messages[-1]["content"],
+                    messages=tuple(messages),
+                    config=config,
+                    system_prompt=a.get("system_prompt") or None,
+                ))
             prompt = _required(a, "prompt")
             if op == "generation.llama_cpp":
                 return provider.generate(GenerationRequest(
