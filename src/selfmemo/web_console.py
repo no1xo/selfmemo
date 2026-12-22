@@ -21,7 +21,7 @@ import traceback
 import unittest
 import tempfile
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -1751,7 +1751,7 @@ $("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}cat
 </script></body></html>"""
 
 
-class _Server(ThreadingHTTPServer):
+class _Server(HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
@@ -1775,6 +1775,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Connection", "close")
+        self.close_connection = True
         if request_id:
             self.send_header("X-Request-ID", request_id)
         self.send_header("Cache-Control", "no-store")
