@@ -336,7 +336,7 @@ class WebConsoleTests(unittest.TestCase):
                         "messages": messages,
                     })
                 self.assertEqual(result, {"text": "mocked response"})
-                self.assertEqual(init.call_args.args[1], "http://192.168.1.25:8080/v1")
+                self.assertEqual(init.call_args.args[0], "http://192.168.1.25:8080/v1")
                 self.assertEqual(init.call_args.kwargs["model"], "my-local-llama")
                 self.assertEqual(init.call_args.kwargs["api_key"], "test-secret")
                 request = generate.call_args.args[0]
