@@ -407,7 +407,7 @@ class WebConsoleTests(unittest.TestCase):
                     "parser-memory",
                 )
                 self.assertEqual(
-                    envelope["retrieved_context"]["rag"][0]["document_id"],
+                    envelope["retrieved_context"]["rag"][0]["provenance"]["document_id"],
                     "parser-guidance",
                 )
                 self.assertEqual(
@@ -418,6 +418,20 @@ class WebConsoleTests(unittest.TestCase):
                     envelope["retrieved_context"]["rag"][0]["trust"],
                     "unverified_retrieval",
                 )
+            finally:
+                state.close()
+
+    def test_augmented_chat_rejects_unknown_retrieval_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                with self.assertRaisesRegex(ValueError, "retrieval_mode must be lexical"):
+                    state.dispatch("generation.chat_augmented", {
+                        "base_url": "http://192.168.1.25:8080/v1",
+                        "model": "fixture-model",
+                        "messages": [{"role": "user", "content": "A coding task"}],
+                        "retrieval_mode": "approximate",
+                    })
             finally:
                 state.close()
 
