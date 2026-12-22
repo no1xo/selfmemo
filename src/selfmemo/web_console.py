@@ -107,7 +107,7 @@ _FEATURES = [
             "rag.add_document", "rag.search", "rag.search_semantic",
             "rag.search_hybrid", "rag.search_semantic_batch",
             "rag.search_hybrid_batch", "rag.configure_fastembed",
-            "rag.prepare_fastembed", "rag.configure_fixture_embeddings",
+            "rag.prepare_fastembed", "rag.install_fastembed", "rag.configure_fixture_embeddings",
             "rag.prepare_fixture_embeddings", "rag.migrate_embedding_space",
             "rag.compare_embedding_spaces", "rag.cutover_embedding_space",
             "rag.rollback_embedding_space", "rag.reconcile_pending",
@@ -134,7 +134,7 @@ _FEATURES = [
             "rag.compare_embedding_spaces", "rag.cutover_embedding_space",
             "rag.rollback_embedding_space",
         ],
-        "note": "Raw vector operations accept caller-supplied vectors. Deterministic hash embeddings are fixture-only and have no semantic quality claim. Real semantic RAG requires the optional FastEmbed extra and an already cached model; local_files_only is enforced and no download is initiated.",
+        "note": "Real semantic RAG uses the optional FastEmbed extra and a local model. Model downloads are explicit and start only when the operator presses Install & activate; model files are cached locally. Hash embeddings remain fixture-only.",
     },
     {
         "id": "evaluation",
@@ -293,9 +293,20 @@ _E2E_SCENARIOS = (
         "scope": "real_core_api",
     },
     {
+        "id": "semantic_embedding_retrieval",
+        "label": "Real semantic embedding + RAG",
+        "description": "Loads the cached multilingual FastEmbed model, embeds a sample document, and retrieves it by semantic similarity.",
+        "prompt": "What guidance should I follow when testing a parser?",
+        "sample_content": "Parser validation must cover valid input, malformed input, empty values, boundary lengths, and invalid encodings.",
+        "requires_model": True,
+        "scope": "real_local_model",
+    },
+    {
         "id": "all_core",
         "label": "Run all core scenarios",
-        "description": "Runs every core scenario in a separate temporary SQLite workspace.",
+        "description": "Runs deterministic core scenarios; real-model tests remain separate.",
+        "prompt": "Run the deterministic core integration checks.",
+        "sample_content": "Isolated SQLite workflows for learning, memory, lexical RAG, and evidence abstention.",
         "scope": "real_core_api",
     },
 )
@@ -308,7 +319,7 @@ def _run_e2e_scenario(scenario: str) -> dict[str, Any]:
         results = [
             _run_e2e_scenario(item["id"])
             for item in _E2E_SCENARIOS
-            if item["id"] != "all_core"
+            if item["id"] != "all_core" and not item.get("requires_model", False)
         ]
         return {
             "scenario": "all_core",
@@ -359,7 +370,18 @@ def _run_e2e_scenario(scenario: str) -> dict[str, Any]:
                     if not passed:
                         raise AssertionError(f"{name} failed; actual={actual!r}")
 
-                if scenario == "learning_feedback_persistence":
+                if scenario == "semantic_embedding_retrieval":
+                    model_name = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+                    key, provider = step("Load cached multilingual FastEmbed model", lambda: state._register_fastembed(model_name, "~/.cache/fastembed", local_files_only=True))
+                    step("Activate real embedding provider", lambda: state._activate_embedding_provider(key, provider))
+                    document_id = "e2e-semantic-document"
+                    sample = "Parser validation must cover valid input, malformed input, empty values, boundary lengths, and invalid encodings. A robust parser test suite includes negative and edge-case tests."
+                    ingest = step("Embed and index sample document", lambda: state.dispatch("rag.add_document", {"id": document_id, "text": sample}))
+                    check("Semantic vectors were persisted", "vector" in ingest.succeeded, ingest.succeeded)
+                    results = step("Retrieve by semantic query", lambda: state.dispatch("rag.search_semantic", {"query": "How should parser edge cases be tested?", "limit": 5}))
+                    check("Semantic retrieval returns the embedded document", any(item.document_id == document_id for item in results), [item.document_id for item in results])
+
+                elif scenario == "learning_feedback_persistence":
                     task = "e2e durable correction workflow"
                     experience = step("Record experience", lambda: state.dispatch(
                         "learning.observe", {
@@ -661,7 +683,7 @@ class ConsoleState:
         self.embedding_providers[key] = provider
         return key, provider
 
-    def _register_fastembed(self, model_name: str, cache_dir: str | None) -> tuple[str, Any]:
+    def _register_fastembed(self, model_name: str, cache_dir: str | None, *, local_files_only: bool = True) -> tuple[str, Any]:
         from .adapter import ProviderExecutionPolicy
         from .embedding import EmbeddingProviderAdapter
         from .fastembed import FastEmbedBackend
@@ -669,12 +691,12 @@ class ConsoleState:
         backend = FastEmbedBackend(
             model_name=model_name,
             cache_dir=Path(cache_dir).expanduser() if cache_dir else None,
-            local_files_only=True,
+            local_files_only=local_files_only,
         )
         descriptor = ProviderDescriptor(
             "fastembed", "FastEmbed local embedding", "1",
             (ProviderCapability("embedding.generate", modalities=("text",)),),
-            metadata={"model_name": model_name, "local_files_only": True},
+            metadata={"model_name": model_name, "local_files_only": local_files_only},
         )
         space = EmbeddingSpace(
             provider="fastembed", model=model_name, version="1",
@@ -926,6 +948,12 @@ class ConsoleState:
             key, provider = self._register_fastembed(model_name, a.get("cache_dir"))
             self._activate_embedding_provider(key, provider)
             return {"configured": True, "provider_key": key, "space": provider.space, "local_files_only": True}
+        if op == "rag.install_fastembed":
+            model_name = a.get("model_name", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+            cache_dir = a.get("cache_dir") or "~/.cache/fastembed"
+            key, provider = self._register_fastembed(model_name, cache_dir, local_files_only=False)
+            self._activate_embedding_provider(key, provider)
+            return {"installed": True, "configured": True, "provider_key": key, "space": provider.space, "local_files_only": False, "cache_dir": str(Path(cache_dir).expanduser())}
         if op == "rag.prepare_fastembed":
             model_name = _required(a, "model_name")
             key, provider = self._register_fastembed(model_name, a.get("cache_dir"))
@@ -1537,6 +1565,13 @@ pre{
 <div class="actions"><button class="run" id="execute">Execute operation</button><span class="meta" id="hint">Mutating operations write to the local SQLite test database.</span></div>
 </div>
 
+<div class="panel" id="embeddingSetupPanel">
+<div class="actions"><strong>Local Embedding Model</strong><span class="status" id="embeddingStatus">Not configured</span></div>
+<p class="meta">Install & activate downloads the open-source multilingual FastEmbed model only after this explicit click. Model files stay in the local cache. Install the optional Python extra first. Existing documents are not silently re-embedded; ingest them again or use embedding-space migration.</p>
+<label for="embeddingModel">Embedding model</label><select id="embeddingModel"><option value="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2">Multilingual MiniLM L12 (Turkish + multilingual)</option></select>
+<label for="embeddingCache">Local model cache directory</label><input id="embeddingCache" value="~/.cache/fastembed" autocomplete="off">
+<div class="actions"><button class="run" id="installEmbedding">Install &amp; activate model</button><span class="meta" id="embeddingInstallResult">No embedding model loaded.</span></div>
+</div>
 <div class="panel" id="e2ePanel">
 <div class="actions"><strong>Browser E2E Playground</strong><span class="meta">Real Selfmemo APIs · isolated temporary SQLite · no fixture success</span></div>
 <p class="meta">Each scenario starts from an isolated database, executes a complete core workflow, checks explicit assertions, and removes its temporary data. External model, hardware, and independent human-review checks are not represented as passed.</p>
@@ -1563,6 +1598,7 @@ pre{
 <div class="actions"><button id="testChatConnection">Test Connection</button><span class="meta" id="chatProbeResult">Connection not tested.</span></div>
 <div id="chatMessages" aria-live="polite" style="border:1px solid #dfe3e8;border-radius:6px;padding:12px;min-height:180px;max-height:420px;overflow:auto;margin-top:14px"><span class="meta">No messages yet. Configure the endpoint and send a message.</span></div>
 <label for="chatInput">Message</label><textarea id="chatInput" style="min-height:84px" placeholder="Write a message…"></textarea>
+<div class="actions"><span class="meta">Test prompts:</span><button id="promptGreeting" type="button">Greeting</button><button id="promptFactual" type="button">Factual question</button><button id="promptLearning" type="button">Learning recall</button></div>
 <div class="actions"><button class="run" id="sendChat">Send message</button><button id="clearChat">Clear conversation</button><span class="meta" id="chatMeta">Conversation is held in memory only.</span></div>
 </div>
 <div class="panel"><strong>Result / exception</strong><pre id="result">No operation executed.</pre></div>
@@ -1600,7 +1636,8 @@ const examples={
 "rag.search_semantic_batch":{queries:["provider-neutral learning","durable memory"],limit:5},
 "rag.search_hybrid_batch":{queries:["provider-neutral learning","durable memory"],limit:5},
 "rag.configure_fastembed":{model_name:"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",cache_dir:"~/.cache/fastembed"},
-"rag.prepare_fastembed":{model_name:"sentence-transformers/all-MiniLM-L6-v2",cache_dir:"~/.cache/fastembed"},
+"rag.prepare_fastembed":{model_name:"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",cache_dir:"~/.cache/fastembed"},
+"rag.install_fastembed":{model_name:"sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",cache_dir:"~/.cache/fastembed"},
 "vector.upsert":{space:{provider:"manual",model:"test-3d",version:"1",dimensions:3},records:[{document_id:"doc-1",chunk_id:"chunk-1",values:[0.1,0.2,0.3],text:"fixture vector"}]},
 "vector.search":{space:{provider:"manual",model:"test-3d",version:"1",dimensions:3},query_vector:[0.1,0.2,0.3],limit:5},
 "vector.list":{space:{provider:"manual",model:"test-3d",version:"1",dimensions:3}},
@@ -1717,17 +1754,31 @@ async function sendChatMessage(){
   }finally{button.disabled=false}
 }
 $("sendChat").onclick=sendChatMessage;
+$("promptGreeting").onclick=()=>$("chatInput").value="Selam!";
+$("promptFactual").onclick=()=>$("chatInput").value="Türkiye’nin en büyük beş şehrini nüfuslarına göre sıralayıp kaynaklarını belirt.";
+$("promptLearning").onclick=()=>$("chatInput").value="Daha önce kaydettiğim öğrenme düzeltmelerini kullanarak parser testleri için kontrol listesi hazırla.";
+$("installEmbedding").onclick=async()=>{
+  const button=$("installEmbedding");button.disabled=true;$("embeddingStatus").textContent="Installing…";$("embeddingInstallResult").textContent="Downloading model files; this can take several minutes…";
+  try{
+    const result=await request("/api/action",{operation:"rag.install_fastembed",args:{model_name:$("embeddingModel").value,cache_dir:$("embeddingCache").value.trim()||"~/.cache/fastembed"}});
+    $("embeddingStatus").textContent="Active";$("embeddingInstallResult").textContent=JSON.stringify(result.result,null,2);await refresh();
+  }catch(error){$("embeddingStatus").textContent="Install failed";$("embeddingInstallResult").textContent=JSON.stringify(error,null,2);sendClientDiagnostic("embedding_install_failed",{message:error.message||String(error)});await refreshDiagnostics();}
+  finally{button.disabled=false}
+};
 $("clearChat").onclick=()=>{chatMessages=[];$("chatMessages").replaceChildren();$("chatMessages").textContent="Conversation cleared."; $("chatConnection").textContent="Not connected";$("chatMeta").textContent="Conversation is held in memory only."};
 $("chatInput").addEventListener("keydown",event=>{if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendChatMessage()}});
 async function loadE2EPlayground(){
   const catalog=await request("/api/e2e/catalog");
   const host=$("e2eScenarios");host.replaceChildren();
   for(const scenario of catalog.scenarios){
-    const button=document.createElement("button");
-    button.textContent=scenario.label;
-    button.title=scenario.description;
-    button.onclick=()=>runE2EScenario(scenario.id,button);
-    host.append(button);
+    const card=document.createElement("div");
+    card.style.cssText="border:1px solid #d9e0e8;border-radius:8px;padding:12px;min-width:260px;flex:1 1 320px;margin:5px";
+    const title=document.createElement("strong");title.textContent=scenario.label;card.append(title);
+    const description=document.createElement("p");description.className="meta";description.textContent=scenario.description;card.append(description);
+    if(scenario.prompt){const prompt=document.createElement("p");prompt.className="meta";prompt.textContent="Test prompt: "+scenario.prompt;card.append(prompt)}
+    if(scenario.sample_content){const content=document.createElement("details");const summary=document.createElement("summary");summary.textContent="Show sample test content";const sample=document.createElement("pre");sample.textContent=scenario.sample_content;content.append(summary,sample);card.append(content)}
+    const button=document.createElement("button");button.className="run";button.textContent=scenario.requires_model?"Run real-model test":"Run scenario";button.title=scenario.description;
+    button.onclick=()=>runE2EScenario(scenario.id,button);card.append(button);host.append(card);
   }
 }
 async function runE2EScenario(name,button){
@@ -1847,7 +1898,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "execution": "browser_http_real_core_api_isolated_sqlite",
                 "scenarios": list(_E2E_SCENARIOS),
                 "excluded": [
-                    "external model inference", "real semantic embedding model download",
+                    "external model inference", "semantic embedding download (available only through explicit operator action)",
                     "physical hardware validation", "independent human factuality review",
                     "benchmarks and stress tests",
                 ],
