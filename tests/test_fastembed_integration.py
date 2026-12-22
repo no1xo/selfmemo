@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from selfmemo.web_console import _run_e2e_scenario
+
 from selfmemo import (
     Document,
     EmbeddingProviderAdapter,
@@ -43,6 +45,11 @@ class FastEmbedRAGIntegrationTests(unittest.TestCase):
             backend,
             execution_policy=ProviderExecutionPolicy(timeout_seconds=None),
         )
+
+        console_result = _run_e2e_scenario(
+            "semantic_embedding_retrieval", embedding_provider=adapter,
+        )
+        self.assertEqual(console_result["status"], "passed", console_result)
 
         with tempfile.TemporaryDirectory() as directory:
             vector_db = Path(directory) / "vectors.sqlite3"
