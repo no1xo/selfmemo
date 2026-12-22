@@ -39,7 +39,7 @@ from .models import (
 )
 from .rag import RAGEngine
 from .runtime import GenerationConfig, GenerationRequest
-from .context import ContextCandidate, TokenBudget
+from .context import ContextCandidate, ContextFormatter, TokenBudget
 from .learning_context import LearningContextAssembler
 from .generation_learning import LearningAugmentedGenerator
 from .sqlite_store import SQLiteStore
@@ -1352,7 +1352,12 @@ class ConsoleState:
                             ContextCandidate.from_search_result(hit) for hit in rag_hits
                         )
                     remaining_budget = max(0, budget.max_tokens - packet.token_count)
-                    if candidates and remaining_budget:
+                    minimum_envelope_budget = (
+                        assembler.context_assembler.counter.count_tokens(
+                            ContextFormatter.format(())
+                        )
+                    )
+                    if candidates and remaining_budget >= minimum_envelope_budget:
                         retrieved = assembler.context_assembler.assemble(
                             candidates, TokenBudget(remaining_budget)
                         )
