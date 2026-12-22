@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from selfmemo.web_console import ConsoleState, _FEATURES, _loopback_host, _run_e2e_scenario, _Server
 
@@ -314,20 +315,47 @@ class WebConsoleTests(unittest.TestCase):
             finally:
                 state.close()
 
-    def test_generation_endpoint_rejects_hostnames_and_non_loopback_urls(self) -> None:
+    def test_generation_chat_accepts_user_configured_endpoint_model_and_api_key(self) -> None:
+        from selfmemo.llama_cpp import LlamaCppGenerationProvider
+
         with tempfile.TemporaryDirectory() as directory:
             state = ConsoleState(Path(directory))
             try:
-                with self.assertRaisesRegex(ValueError, "loopback IP URL"):
-                    state.dispatch("generation.llama_cpp", {
-                        "base_url": "http://localhost:8080",
-                        "prompt": "No request should be sent.",
+                messages = [
+                    {"role": "user", "content": "First question"},
+                    {"role": "assistant", "content": "First answer"},
+                    {"role": "user", "content": "Follow-up question"},
+                ]
+                with patch.object(LlamaCppGenerationProvider, "__init__", return_value=None) as init, patch.object(
+                    LlamaCppGenerationProvider, "generate", return_value={"text": "mocked response"}
+                ) as generate:
+                    result = state.dispatch("generation.chat", {
+                        "base_url": "http://192.168.1.25:8080/v1",
+                        "model": "my-local-llama",
+                        "api_key": "test-secret",
+                        "messages": messages,
                     })
-                with self.assertRaisesRegex(ValueError, "loopback IP URL"):
-                    state.dispatch("generation.llama_cpp", {
-                        "base_url": "http://192.0.2.10:8080",
-                        "prompt": "No request should be sent.",
-                    })
+                self.assertEqual(result, {"text": "mocked response"})
+                self.assertEqual(init.call_args.args[1], "http://192.168.1.25:8080/v1")
+                self.assertEqual(init.call_args.kwargs["model"], "my-local-llama")
+                self.assertEqual(init.call_args.kwargs["api_key"], "test-secret")
+                request = generate.call_args.args[0]
+                self.assertEqual(request.prompt, "Follow-up question")
+                self.assertEqual(request.messages, tuple(messages))
+            finally:
+                state.close()
+
+    def test_generation_chat_rejects_invalid_base_urls(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                for url in ("ftp://127.0.0.1:8080", "http://user:pass@example.com", "http://example.com/v1?x=1", "http://example.com/custom"):
+                    with self.subTest(url=url), self.assertRaises(ValueError):
+                        state.dispatch("generation.chat", {
+                            "base_url": url,
+                            "model": "test-model",
+                            "messages": [{"role": "user", "content": "hello"}],
+                        })
             finally:
                 state.close()
 
