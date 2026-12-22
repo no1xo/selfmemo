@@ -186,6 +186,10 @@ def main() -> int:
                 page.wait_for_function(
                     "() => document.querySelector('#ragWorkspaceResult').textContent.includes('Browser RAG text note')"
                 )
+                page.wait_for_function(
+                    "() => document.querySelector('#ragDocumentList').textContent.includes('Browser RAG text note')",
+                    timeout=10_000,
+                )
                 if "Browser RAG text note" not in page.locator("#ragDocumentList").inner_text():
                     failures.append("Pasted text was not added to the indexed document list.")
                 page.locator("#ragFileInput").set_input_files({
