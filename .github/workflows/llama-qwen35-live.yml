@@ -1,0 +1,82 @@
+name: llama-server Qwen3.5 live integration
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/llama-qwen35-live.yml"
+      - "src/selfmemo/**"
+      - "tests/live_llama_server_integration.py"
+      - "pyproject.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: llama-qwen35-live-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qwen35-live-client-server:
+    name: Selfmemo client ↔ llama-server ↔ Qwen3.5-0.8B
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install llama.cpp build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential cmake git libcurl4-openssl-dev
+      - name: Build official llama.cpp server (CPU)
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$RUNNER_TEMP/llama.cpp"
+          cmake -S "$RUNNER_TEMP/llama.cpp" -B "$RUNNER_TEMP/llama.cpp/build" \
+            -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_OPENMP=ON \
+            -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+          cmake --build "$RUNNER_TEMP/llama.cpp/build" --config Release --parallel 2 --target llama-server
+          "$RUNNER_TEMP/llama.cpp/build/bin/llama-server" --version
+      - name: Install Selfmemo client
+        run: python -m pip install --no-cache-dir -e .
+      - name: Start llama-server with Qwen3.5-0.8B Q4_0
+        env:
+          HF_HUB_ENABLE_HF_TRANSFER: "0"
+        run: |
+          "$RUNNER_TEMP/llama.cpp/build/bin/llama-server" \
+            --host 127.0.0.1 --port 8080 \
+            --hf-repo ggml-org/Qwen3.5-0.8B-GGUF \
+            --hf-file Qwen3.5-0.8B-Q4_0.gguf \
+            --ctx-size 4096 --n-predict 256 --threads 2 --n-gpu-layers 0 \
+            --reasoning off --reasoning-budget 0 --reasoning-format none \
+            > "$RUNNER_TEMP/llama-server.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/llama-server.pid"
+          for attempt in $(seq 1 240); do
+            if curl --fail --silent http://127.0.0.1:8080/v1/models > /dev/null; then echo "llama-server ready"; exit 0; fi
+            if ! kill -0 "$(cat "$RUNNER_TEMP/llama-server.pid")" 2>/dev/null; then cat "$RUNNER_TEMP/llama-server.log"; exit 1; fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/llama-server.log"
+          echo "llama-server did not become ready"; exit 1
+      - name: Run Selfmemo HTTP client against the real model
+        run: |
+          python tests/live_llama_server_integration.py \
+            --llama-url http://127.0.0.1:8080/v1 \
+            --report live-llama-integration-report.json
+      - name: Stop llama-server and preserve diagnostics
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/llama-server.pid" ]; then kill "$(cat "$RUNNER_TEMP/llama-server.pid")" 2>/dev/null || true; fi
+          if [ -f "$RUNNER_TEMP/llama-server.log" ]; then tail -n 250 "$RUNNER_TEMP/llama-server.log"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qwen35-live-integration-evidence
+          path: |
+            live-llama-integration-report.json
+            ${{ runner.temp }}/llama-server.log
+          if-no-files-found: warn
+          retention-days: 14
