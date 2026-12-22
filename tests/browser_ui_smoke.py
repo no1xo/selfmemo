@@ -160,9 +160,12 @@ def main() -> int:
                     except Exception:
                         pass
             finally:
-                if context is not None and tracing_started:
-                    context.tracing.stop()
-                    tracing_started = False
+                if context is not None:
+                    if tracing_started:
+                        context.tracing.stop()
+                        tracing_started = False
+                    context.close()
+                    context = None
                 if browser is not None:
                     browser.close()
                     browser = None
@@ -212,6 +215,7 @@ def main() -> int:
     finally:
         if context is not None:
             context.close()
+            context = None
         if browser is not None:
             browser.close()
         process.terminate()
