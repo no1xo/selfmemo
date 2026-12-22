@@ -10,7 +10,7 @@ Install the dependency-free core with `python -m pip install .` from a repositor
 python examples/quickstart.py --database ./selfmemo-learning.db
 ```
 
-This records explicit corrective feedback, closes the SQLite store, reopens it, and retrieves the durable guidance. It requires no model download, API key, network access, or optional backend. See [the quickstart guide](docs/quickstart.md) for the provider-neutral generation path and the evidence/calibration requirements.
+This records explicit corrective feedback, closes the SQLite store, reopens it, and retrieves the durable guidance. It requires no model download, API key, network access, or optional backend. For optional local semantic embeddings, install `.[fastembed]` and explicitly download/activate the multilingual model from the local Web Console. See [the quickstart guide](docs/quickstart.md) for setup, generation, and evidence/calibration requirements.
 
 ## Local factuality evaluation
 

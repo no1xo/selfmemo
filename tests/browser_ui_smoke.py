@@ -145,6 +145,21 @@ def main() -> int:
                         f"Console navigation returned HTTP {None if response is None else response.status}"
                     )
                 page.get_by_text("Selfmemo / Test Console").wait_for(state="visible", timeout=15_000)
+                page.locator("#installEmbedding").wait_for(state="visible", timeout=5_000)
+                page.locator("#loadCachedEmbedding").wait_for(state="visible", timeout=5_000)
+                if page.locator("#embeddingModel option").count() < 2:
+                    failures.append("Expected both supported multilingual embedding model choices.")
+                if page.locator("#promptGreeting").count() != 1 or page.locator("#promptFactual").count() != 1:
+                    failures.append("Live Chat test prompt presets are missing.")
+                page.locator("#promptFactual").click()
+                if not page.locator("#chatAugmented").is_checked() or page.locator("#chatAllowGuidanceOnly").is_checked():
+                    failures.append("Factual test prompt should enable strict evidence-gated augmented mode.")
+                page.locator("#promptGreeting").click()
+                if page.locator("#chatAugmented").is_checked():
+                    failures.append("Greeting test prompt should use ordinary chat mode.")
+                page.locator("#promptLearning").click()
+                if not page.locator("#chatAugmented").is_checked() or not page.locator("#chatAllowGuidanceOnly").is_checked():
+                    failures.append("Learning-recall preset should enable augmented guidance-only mode.")
                 page.wait_for_function(
                     "() => document.querySelector('#connection')?.textContent.trim() === 'API connected'",
                     timeout=20_000,
@@ -201,6 +216,8 @@ def main() -> int:
                 for index in range(scenario_count):
                     button = scenario_buttons.nth(index)
                     label = button.inner_text()
+                    if button.get_attribute("data-requires-model") == "true":
+                        continue
                     button.click()
                     page.wait_for_function(
                         "(target) => { const b = [...document.querySelectorAll('#e2eScenarios button')].find(item => item.textContent.trim() === target.trim()); const t = document.querySelector('#e2eResult').textContent; return b && !b.disabled && t && !t.startsWith('Running '); }",
@@ -218,6 +235,9 @@ def main() -> int:
                         full_page=False,
                     )
 
+                # Restore ordinary chat after validating the preset toggles, then exercise the fixture endpoint.
+                page.locator("#chatAllowGuidanceOnly").uncheck()
+                page.locator("#chatAugmented").uncheck()
                 # Exercise the Live Model Chat UI against a deterministic local OpenAI-compatible fixture.
                 page.locator("#chatBaseUrl").fill("http://127.0.0.1:8766/v1")
                 page.locator("#chatApiKey").fill("browser-fixture-secret")

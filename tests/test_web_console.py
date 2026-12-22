@@ -8,7 +8,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
-from selfmemo.web_console import ConsoleState, _FEATURES, _loopback_host, _run_e2e_scenario, _Server
+from selfmemo.web_console import ConsoleState, _E2E_SCENARIOS, _FEATURES, _loopback_host, _run_e2e_scenario, _Server
 
 
 class WebConsoleTests(unittest.TestCase):
@@ -1195,6 +1195,56 @@ class BrowserE2EPlaygroundTests(unittest.TestCase):
                 envelope = json.loads(generate.call_args.args[0].context[0])
                 self.assertNotIn("retrieved_context", envelope)
                 self.assertLessEqual(packet.token_count, budget)
+            finally:
+                state.close()
+
+    def test_install_fastembed_is_explicit_and_activates_provider(self) -> None:
+        from pathlib import Path
+        from unittest.mock import patch
+
+        class FakeBackend:
+            embedding_size = 3
+            def embed(self, texts, *, timeout_seconds):
+                return ((1.0, 0.0, 0.0) for _ in texts)
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                with patch("selfmemo.fastembed.FastEmbedBackend", return_value=FakeBackend()) as factory:
+                    result = state.dispatch("rag.install_fastembed", {
+                        "model_name": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+                        "cache_dir": "~/.cache/fastembed",
+                    })
+                self.assertTrue(result["installed"])
+                self.assertFalse(result["local_files_only"])
+                self.assertIs(factory.call_args.kwargs["local_files_only"], False)
+                self.assertEqual(factory.call_args.kwargs["cache_dir"], Path("~/.cache/fastembed").expanduser())
+                self.assertEqual(state.status()["semantic_retrieval"], "configured")
+                self.assertEqual(state.status()["embedding_provider_key"], result["provider_key"])
+            finally:
+                state.close()
+
+    def test_e2e_catalog_includes_model_backed_scenario_and_prompt(self) -> None:
+        scenario = next(item for item in _E2E_SCENARIOS if item["id"] == "semantic_embedding_retrieval")
+        self.assertTrue(scenario["requires_model"])
+        self.assertIn("parser", scenario["prompt"].casefold())
+        self.assertIn("malformed input", scenario["sample_content"].casefold())
+
+    def test_configure_fastembed_remains_cached_only(self) -> None:
+        from unittest.mock import patch
+
+        class FakeBackend:
+            embedding_size = 3
+            def embed(self, texts, *, timeout_seconds):
+                return ((1.0, 0.0, 0.0) for _ in texts)
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                with patch("selfmemo.fastembed.FastEmbedBackend", return_value=FakeBackend()) as factory:
+                    result = state.dispatch("rag.configure_fastembed", {"cache_dir": "~/.cache/fastembed"})
+                self.assertTrue(result["configured"])
+                self.assertIs(factory.call_args.kwargs["local_files_only"], True)
             finally:
                 state.close()
 

@@ -99,3 +99,26 @@ Do not seed confidence calibration with guessed, synthetic, or model-generated l
 - It does not authenticate reviewers; reviewer identity must be established by the caller's trusted process.
 
 The project remains local-first and provider-independent. Optional embedding, vector database, SQL, and PEFT/QLoRA dependencies are not required for this path.
+
+
+## Install local semantic embeddings
+
+The dependency-free core does not download model weights. To enable real local semantic retrieval, install the optional open-source FastEmbed extra:
+
+```bash
+python -m pip install ".[fastembed]"
+```
+
+Start the local console:
+
+```bash
+selfmemo-web --host 127.0.0.1 --port 8766 --data-dir ~/.local/share/selfmemo --test-root ./tests
+```
+
+Open `http://127.0.0.1:8766`, then use **Local Embedding Model → Install & activate model**. This explicit action downloads the selected multilingual model into `~/.cache/fastembed` and activates it for semantic RAG. The recommended MiniLM L12 model produces 384-dimensional vectors; the larger MPNet Base option produces 768-dimensional vectors. No model is downloaded merely by installing or importing Selfmemo. The initial download requires network access; subsequent model loading is local. After restarting the console, use **Load cached model** to reactivate it without another download.
+
+After activation, ingest documents through `rag.add_document` and use `rag.search_semantic` or `rag.search_hybrid`. Documents previously ingested without an embedding provider have lexical indexes only; re-ingest them or use the documented embedding-space migration workflow before expecting semantic results.
+
+The E2E Playground includes deterministic learning, memory, lexical RAG, and evidence-abstention scenarios, plus a separate real-model semantic retrieval scenario. Each card includes its test prompt/content and runs only when its button is pressed. The real-model scenario requires the FastEmbed model to be installed first. It is a retrieval integration test, not a factuality benchmark.
+
+The local LLM remains a separately managed llama.cpp/OpenAI-compatible server. Selfmemo does not bundle multi-gigabyte LLM weights or start an inference server automatically.
