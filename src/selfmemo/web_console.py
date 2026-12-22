@@ -1765,7 +1765,7 @@ async function sendChatMessage(){
 $("sendChat").onclick=sendChatMessage;
 $("promptGreeting").onclick=()=>{$("chatAugmented").checked=false;$("chatAugmented").dispatchEvent(new Event("change"));$("chatInput").value="Selam!";};
 $("promptFactual").onclick=()=>{$("chatAugmented").checked=true;$("chatAugmented").dispatchEvent(new Event("change"));$("chatInput").value="Türkiye’nin en büyük beş şehrini nüfuslarına göre sıralayıp kaynaklarını belirt.";};
-$("promptLearning").onclick=()=>{$("chatAugmented").checked=true;$("chatAugmented").dispatchEvent(new Event("change"));$("chatInput").value="Daha önce kaydettiğim öğrenme düzeltmelerini kullanarak parser testleri için kontrol listesi hazırla.";};
+$("promptLearning").onclick=()=>{$("chatAugmented").checked=true;$("chatAugmented").dispatchEvent(new Event("change"));$("chatAllowGuidanceOnly").checked=true;$("chatInput").value="Daha önce kaydettiğim öğrenme düzeltmelerini kullanarak parser testleri için kontrol listesi hazırla.";};
 $("loadCachedEmbedding").onclick=async()=>{
   const button=$("loadCachedEmbedding");button.disabled=true;$("embeddingInstallResult").textContent="Loading model from local cache…";
   try{const result=await request("/api/action",{operation:"rag.configure_fastembed",args:{model_name:$("embeddingModel").value,cache_dir:$("embeddingCache").value.trim()||"~/.cache/fastembed"}});$("embeddingStatus").textContent="Active";$("embeddingInstallResult").textContent=JSON.stringify(result.result,null,2);await refresh();}

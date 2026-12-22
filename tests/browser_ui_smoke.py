@@ -155,6 +155,9 @@ def main() -> int:
                 page.locator("#promptGreeting").click()
                 if page.locator("#chatAugmented").is_checked():
                     failures.append("Greeting test prompt should use ordinary chat mode.")
+                page.locator("#promptLearning").click()
+                if not page.locator("#chatAugmented").is_checked() or not page.locator("#chatAllowGuidanceOnly").is_checked():
+                    failures.append("Learning-recall preset should enable augmented guidance-only mode.")
                 page.wait_for_function(
                     "() => document.querySelector('#connection')?.textContent.trim() === 'API connected'",
                     timeout=20_000,
