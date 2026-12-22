@@ -50,7 +50,8 @@ jobs:
             --host 127.0.0.1 --port 8080 \
             --hf-repo ggml-org/Qwen3.5-0.8B-GGUF \
             --hf-file Qwen3.5-0.8B-Q4_0.gguf \
-            --ctx-size 4096 --n-predict 128 --threads 2 --n-gpu-layers 0 \
+            --ctx-size 4096 --n-predict 256 --threads 2 --n-gpu-layers 0 \
+            --reasoning off --reasoning-budget 0 --reasoning-format none \
             > "$RUNNER_TEMP/llama-server.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/llama-server.pid"
           for attempt in $(seq 1 240); do
