@@ -8,7 +8,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
-from selfmemo.web_console import ConsoleState, _FEATURES, _loopback_host, _run_e2e_scenario, _Server
+from selfmemo.web_console import ConsoleState, _E2E_SCENARIOS, _FEATURES, _loopback_host, _run_e2e_scenario, _Server
 
 
 class WebConsoleTests(unittest.TestCase):

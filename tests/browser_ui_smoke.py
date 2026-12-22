@@ -201,6 +201,8 @@ def main() -> int:
                 for index in range(scenario_count):
                     button = scenario_buttons.nth(index)
                     label = button.inner_text()
+                    if button.get_attribute("data-requires-model") == "true":
+                        continue
                     button.click()
                     page.wait_for_function(
                         "(target) => { const b = [...document.querySelectorAll('#e2eScenarios button')].find(item => item.textContent.trim() === target.trim()); const t = document.querySelector('#e2eResult').textContent; return b && !b.disabled && t && !t.startsWith('Running '); }",

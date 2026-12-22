@@ -1777,7 +1777,7 @@ async function loadE2EPlayground(){
     const description=document.createElement("p");description.className="meta";description.textContent=scenario.description;card.append(description);
     if(scenario.prompt){const prompt=document.createElement("p");prompt.className="meta";prompt.textContent="Test prompt: "+scenario.prompt;card.append(prompt)}
     if(scenario.sample_content){const content=document.createElement("details");const summary=document.createElement("summary");summary.textContent="Show sample test content";const sample=document.createElement("pre");sample.textContent=scenario.sample_content;content.append(summary,sample);card.append(content)}
-    const button=document.createElement("button");button.className="run";button.textContent=scenario.requires_model?"Run real-model test":"Run scenario";button.title=scenario.description;
+    const button=document.createElement("button");button.className="run";button.dataset.requiresModel=String(Boolean(scenario.requires_model));button.textContent=scenario.requires_model?"Run real-model test":"Run scenario";button.title=scenario.description;
     button.onclick=()=>runE2EScenario(scenario.id,button);card.append(button);host.append(card);
   }
 }
