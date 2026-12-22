@@ -2,6 +2,7 @@ from __future__ import annotations
 import io
 import importlib.util
 import tempfile
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 from selfmemo.document_ingestion import extract_document, MAX_FILE_BYTES
