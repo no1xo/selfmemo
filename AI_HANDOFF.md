@@ -630,7 +630,7 @@ This section supersedes earlier current-state snapshots; prior sections remain h
 
 ## Current checkpoint — PR #215 local embedding model and operator test playground (2026-12-22)
 
-- Active PR: [#215](https://github.com/no1xo/selfmemo/pull/215), branch `feat/local-embedding-model-playground`, implementation commit `83623c742f6c761cfeeca9c2133596fce869d478`; base `main` is `40bdbdab8143e1aa7444cb890178aa4fcebbd283`.
+- Active PR: [#215](https://github.com/no1xo/selfmemo/pull/215), branch `feat/local-embedding-model-playground`, implementation commit `08e814a93e8b658b3b98d7de5c6b7dc414d124bc`; base `main` is `40bdbdab8143e1aa7444cb890178aa4fcebbd283`.
 - The existing `fastembed` optional dependency remains optional; the Web Console now has an explicit Install & activate action for two Apache-2.0 multilingual FastEmbed models (`sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` and `sentence-transformers/paraphrase-multilingual-mpnet-base-v2`), plus a cached-only activation action for subsequent starts. No model download occurs on import or startup.
 - Semantic E2E uses the currently activated embedding provider and an isolated temporary SQLite workspace. It is deliberately excluded from `all_core` and offline browser smoke; it requires an explicit model installation/activation first.
 - Scenario cards include test prompts and sample content; Live Chat has greeting (ordinary chat), factual-query (strict evidence-gated augmented chat), and learning-recall (guidance-only augmented chat) prompt presets; browser smoke asserts these mode boundaries. The model-backed retrieval scenario tests semantic retrieval only and is not factuality evidence.
