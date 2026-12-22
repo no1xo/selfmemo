@@ -282,6 +282,46 @@ class WebConsoleTests(unittest.TestCase):
                 server.server_close()
                 state.close()
 
+    def test_http_server_closes_keep_alive_before_next_browser_request(self) -> None:
+        from http.client import HTTPConnection
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            server = _Server(("127.0.0.1", 0), state)
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            first = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            second = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+            try:
+                # The local server is intentionally single-threaded because
+                # ConsoleState owns thread-affine SQLite connections. Explicitly
+                # close each HTTP/1.1 response so an idle keep-alive socket cannot
+                # starve the browser's next request on a separate connection.
+                first.request("GET", "/api/features", headers={
+                    "Host": f"127.0.0.1:{server.server_port}",
+                })
+                features_response = first.getresponse()
+                features = json.loads(features_response.read())
+                self.assertEqual(features_response.status, 200)
+                self.assertTrue(features)
+                self.assertEqual(features_response.getheader("Connection"), "close")
+
+                second.request("GET", "/api/status", headers={
+                    "Host": f"127.0.0.1:{server.server_port}",
+                })
+                status_response = second.getresponse()
+                status = json.loads(status_response.read())
+                self.assertEqual(status_response.status, 200)
+                self.assertEqual(status["status"], "ready")
+                self.assertEqual(status_response.getheader("Connection"), "close")
+            finally:
+                first.close()
+                second.close()
+                server.shutdown()
+                server.server_close()
+                worker.join(timeout=3)
+                state.close()
+
     def test_feature_catalog_does_not_fake_external_prerequisites(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state = ConsoleState(Path(directory))
