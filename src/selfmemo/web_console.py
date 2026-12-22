@@ -1476,15 +1476,15 @@ async function sendChatMessage(){
   const input=$("chatInput"),content=input.value.trim();
   if(!content)return;
   let config;try{config=chatArgs()}catch(error){$("chatMeta").textContent=error.message;return}
-  chatMessages.push({role:"user",content});
+  const pendingMessages=chatMessages.concat([{role:"user",content}]).slice(-40);
   appendChatMessage("user",content);input.value="";
   const button=$("sendChat");button.disabled=true;$("chatConnection").textContent="Connecting…";
   $("chatMeta").textContent="Waiting for model response…";
   try{
-    const result=await request("/api/action",{operation:"generation.chat",args:{...config,messages:chatMessages}});
+    const result=await request("/api/action",{operation:"generation.chat",args:{...config,messages:pendingMessages}});
     const response=result.result;
     if(!response||typeof response.text!=="string")throw new Error("Provider returned an invalid chat response.");
-    chatMessages.push({role:"assistant",content:response.text});
+    chatMessages=pendingMessages.concat([{role:"assistant",content:response.text}]).slice(-40);
     appendChatMessage("assistant",response.text);
     $("chatConnection").textContent="Connected";
     $("chatMeta").textContent=(response.model||config.model)+" · "+(response.usage?.total_tokens??"token usage unavailable")+" tokens";
