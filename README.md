@@ -516,6 +516,18 @@ The adapter maps generation settings to `/v1/chat/completions`, supports an opti
 
 Tests use a local mock HTTP server and do not require a running model. This adapter provides text generation only; it is not an OCR, speech, or vision integration.
 
+### Interactive model chat in the local test console
+
+Start the console from the repository checkout:
+
+```bash
+selfmemo-web --host 127.0.0.1 --port 8765 --data-dir ~/.local/share/selfmemo
+```
+
+Open `http://127.0.0.1:8765` and use **Live Model Chat**. Enter an OpenAI-compatible API base URL (for example `http://127.0.0.1:8080/v1`), an optional API key, and the model ID exposed by the server. The console sends multi-turn messages to `/v1/chat/completions`; the API key and conversation history are held in the browser/server process memory for the session and are not written to the Selfmemo SQLite stores. Clear the conversation to discard the browser-side history.
+
+This playground validates direct model connectivity and multi-turn text generation. It does not yet claim persistent memory recall, correction learning, semantic RAG, or factuality improvement from the chat transcript; those require a separate integrated workflow and validation.
+
 
 ## Optional FastEmbed backend (Phase 1.10)
 
