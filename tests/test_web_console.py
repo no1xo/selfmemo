@@ -1117,12 +1117,12 @@ class BrowserE2EPlaygroundTests(unittest.TestCase):
                 })
                 state.dispatch("memory.remember", {
                     "id": "long-memory",
-                    "content": "memory " * 200,
+                    "content": "parser test design boundaries " * 200,
                     "memory_type": "procedural",
                 })
                 state.dispatch("rag.add_document", {
                     "id": "long-rag",
-                    "text": "retrieval " * 200,
+                    "text": "parser test design boundaries " * 200,
                 })
                 packet = state.dispatch("learning.context_assemble", {
                     "task": task,
