@@ -272,24 +272,32 @@ _E2E_SCENARIOS = (
         "id": "learning_feedback_persistence",
         "label": "Learning + correction persistence",
         "description": "Records a real experience and correction, reopens SQLite, and verifies recalled guidance.",
+        "prompt": "What parser test cases should be added after discovering that only valid input is covered?",
+        "sample_content": "Initial implementation: tests valid input only. Correction: add malformed-input and boundary-condition tests.",
         "scope": "real_core_api",
     },
     {
         "id": "memory_persistence",
         "label": "Memory persistence + recall",
         "description": "Stores a memory, reopens SQLite, and verifies retrieval from the persisted store.",
+        "prompt": "Can a saved memory still be read after closing and reopening the SQLite store?",
+        "sample_content": "Selfmemo E2E verifies durable SQLite memory and semantic memory recall after restart.",
         "scope": "real_core_api",
     },
     {
         "id": "rag_ingest_retrieve",
         "label": "RAG ingest + retrieval",
         "description": "Indexes a real document in SQLite/FTS and verifies that the actual RAG API retrieves it.",
+        "prompt": "Which local index should return the document about SQLite FTS lexical retrieval?",
+        "sample_content": "Selfmemo end-to-end validation checks real lexical retrieval from the SQLite FTS document index.",
         "scope": "real_core_api",
     },
     {
         "id": "evidence_abstention",
         "label": "Evidence integrity + abstention",
         "description": "Creates evidence and an unverified claim, then verifies the factuality gate abstains without verified evidence.",
+        "prompt": "Can this claim be presented as verified before an explicit assessment?",
+        "sample_content": "The example protocol requires signed requests. The source is stored, but the claim has not been independently assessed.",
         "scope": "real_core_api",
     },
     {
@@ -1570,7 +1578,7 @@ pre{
 <p class="meta">Install & activate downloads the open-source multilingual FastEmbed model only after this explicit click. Model files stay in the local cache. Install the optional Python extra first. Existing documents are not silently re-embedded; ingest them again or use embedding-space migration.</p>
 <label for="embeddingModel">Embedding model</label><select id="embeddingModel"><option value="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2">Multilingual MiniLM L12 (Turkish + multilingual)</option></select>
 <label for="embeddingCache">Local model cache directory</label><input id="embeddingCache" value="~/.cache/fastembed" autocomplete="off">
-<div class="actions"><button class="run" id="installEmbedding">Install &amp; activate model</button><span class="meta" id="embeddingInstallResult">No embedding model loaded.</span></div>
+<div class="actions"><button class="run" id="installEmbedding">Install &amp; activate model</button><button id="loadCachedEmbedding" type="button">Load cached model</button><span class="meta" id="embeddingInstallResult">No embedding model loaded.</span></div>
 </div>
 <div class="panel" id="e2ePanel">
 <div class="actions"><strong>Browser E2E Playground</strong><span class="meta">Real Selfmemo APIs · isolated temporary SQLite · no fixture success</span></div>
@@ -1667,7 +1675,7 @@ function renderNav(){const nav=$("nav");nav.replaceChildren();for(const f of fea
 function selectFeature(id){selected=id;const f=features.find(x=>x.id===id);renderNav();$("heading").textContent=f.label;$("description").textContent=f.note||"Operations call the actual Selfmemo API. Inputs are validated by the underlying contracts.";const s=$("operation");s.replaceChildren();for(const op of f.operations){const o=document.createElement("option");o.value=op;o.textContent=op;s.append(o)}if(f.operations.length){s.disabled=false;loadExample()}else{s.disabled=true;$("args").value="{}";$("hint").textContent=f.note||"No direct operation is exposed in this console."} $("boundaries").textContent=f.note||"Available in this console."}
 function loadExample(){const op=$("operation").value;$("args").value=JSON.stringify(examples[op]||{},null,2);$("hint").textContent=op.includes("delete")||op.includes("forget")||op.includes("retract")||op.includes("prune")?"Destructive: this changes the local test database. Verify the target ID before execution.":"Calls the actual Python implementation and persists changes to local SQLite."}
 async function request(path,body){const requestId=crypto.randomUUID?crypto.randomUUID():String(Date.now())+"-"+Math.random().toString(16).slice(2);const headers={"X-Request-ID":requestId,...(body?{"Content-Type":"application/json"}:{})};const r=await fetch(path,{method:body?"POST":"GET",headers,body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw d;return d}
-async function refresh(){try{const d=await request("/api/status");$("connection").textContent="API connected";$("status").textContent=JSON.stringify(d,null,2)}catch(e){$("connection").textContent="API unavailable";$("status").textContent=JSON.stringify(e,null,2)}}
+async function refresh(){try{const d=await request("/api/status");$("connection").textContent="API connected";$("status").textContent=JSON.stringify(d,null,2);$("embeddingStatus").textContent=d.semantic_retrieval==="configured"?"Active":"Not configured"}catch(e){$("connection").textContent="API unavailable";$("status").textContent=JSON.stringify(e,null,2)}}
 async function refreshDiagnostics(){try{const d=await request("/api/diagnostics");$("diagnostics").textContent=JSON.stringify(d,null,2)}catch(e){$("diagnostics").textContent=JSON.stringify(e,null,2)}}
 
 let chatMessages=[];
@@ -1757,6 +1765,12 @@ $("sendChat").onclick=sendChatMessage;
 $("promptGreeting").onclick=()=>$("chatInput").value="Selam!";
 $("promptFactual").onclick=()=>$("chatInput").value="Türkiye’nin en büyük beş şehrini nüfuslarına göre sıralayıp kaynaklarını belirt.";
 $("promptLearning").onclick=()=>$("chatInput").value="Daha önce kaydettiğim öğrenme düzeltmelerini kullanarak parser testleri için kontrol listesi hazırla.";
+$("loadCachedEmbedding").onclick=async()=>{
+  const button=$("loadCachedEmbedding");button.disabled=true;$("embeddingInstallResult").textContent="Loading model from local cache…";
+  try{const result=await request("/api/action",{operation:"rag.configure_fastembed",args:{model_name:$("embeddingModel").value,cache_dir:$("embeddingCache").value.trim()||"~/.cache/fastembed"}});$("embeddingStatus").textContent="Active";$("embeddingInstallResult").textContent=JSON.stringify(result.result,null,2);await refresh();}
+  catch(error){$("embeddingStatus").textContent="Load failed";$("embeddingInstallResult").textContent=JSON.stringify(error,null,2);}
+  finally{button.disabled=false}
+};
 $("installEmbedding").onclick=async()=>{
   const button=$("installEmbedding");button.disabled=true;$("embeddingStatus").textContent="Installing…";$("embeddingInstallResult").textContent="Downloading model files; this can take several minutes…";
   try{

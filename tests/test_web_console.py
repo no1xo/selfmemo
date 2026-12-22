@@ -1230,5 +1230,23 @@ class BrowserE2EPlaygroundTests(unittest.TestCase):
         self.assertIn("parser", scenario["prompt"].casefold())
         self.assertIn("malformed input", scenario["sample_content"].casefold())
 
+    def test_configure_fastembed_remains_cached_only(self) -> None:
+        from unittest.mock import patch
+
+        class FakeBackend:
+            embedding_size = 3
+            def embed(self, texts, *, timeout_seconds):
+                return ((1.0, 0.0, 0.0) for _ in texts)
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                with patch("selfmemo.fastembed.FastEmbedBackend", return_value=FakeBackend()) as factory:
+                    result = state.dispatch("rag.configure_fastembed", {"cache_dir": "~/.cache/fastembed"})
+                self.assertTrue(result["configured"])
+                self.assertIs(factory.call_args.kwargs["local_files_only"], True)
+            finally:
+                state.close()
+
 if __name__ == "__main__":
     unittest.main()

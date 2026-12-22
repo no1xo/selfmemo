@@ -115,7 +115,7 @@ Start the local console:
 selfmemo-web --host 127.0.0.1 --port 8766 --data-dir ~/.local/share/selfmemo --test-root ./tests
 ```
 
-Open `http://127.0.0.1:8766`, then use **Local Embedding Model → Install & activate model**. This explicit action downloads the multilingual `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` model into `~/.cache/fastembed` and activates it for semantic RAG. No model is downloaded merely by installing or importing Selfmemo. The initial download requires network access; subsequent model loading is local.
+Open `http://127.0.0.1:8766`, then use **Local Embedding Model → Install & activate model**. This explicit action downloads the multilingual `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` model into `~/.cache/fastembed` and activates it for semantic RAG. No model is downloaded merely by installing or importing Selfmemo. The initial download requires network access; subsequent model loading is local. After restarting the console, use **Load cached model** to reactivate it without another download.
 
 After activation, ingest documents through `rag.add_document` and use `rag.search_semantic` or `rag.search_hybrid`. Documents previously ingested without an embedding provider have lexical indexes only; re-ingest them or use the documented embedding-space migration workflow before expecting semantic results.
 
