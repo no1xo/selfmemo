@@ -1387,6 +1387,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#171d24;color:#dce5ee
 <label for="chatModel">Model ID</label><input id="chatModel" value="local-model" placeholder="Model identifier exposed by the server">
 <label for="chatSystem">System Prompt (optional)</label><textarea id="chatSystem" style="min-height:76px" placeholder="Optional system instructions"></textarea>
 <div class="actions"><div style="flex:1;min-width:120px"><label for="chatTemperature">Temperature</label><input id="chatTemperature" type="number" min="0" max="2" step="0.1" value="0.2"></div><div style="flex:1;min-width:120px"><label for="chatMaxTokens">Max Tokens</label><input id="chatMaxTokens" type="number" min="1" max="32768" step="1" value="1024"></div></div>
+<p class="meta">Security: use HTTPS when sending an API key to a non-local network endpoint. HTTP does not encrypt credentials.</p>
+<div class="actions"><button id="testChatConnection">Test Connection</button><span class="meta" id="chatProbeResult">Connection not tested.</span></div>
 <div id="chatMessages" aria-live="polite" style="border:1px solid #dfe3e8;border-radius:6px;padding:12px;min-height:180px;max-height:420px;overflow:auto;margin-top:14px"><span class="meta">No messages yet. Configure the endpoint and send a message.</span></div>
 <label for="chatInput">Message</label><textarea id="chatInput" style="min-height:84px" placeholder="Write a message…"></textarea>
 <div class="actions"><button class="run" id="sendChat">Send message</button><button id="clearChat">Clear conversation</button><span class="meta" id="chatMeta">Conversation is held in memory only.</span></div>
@@ -1477,6 +1479,24 @@ function chatArgs(){
   if(!Number.isFinite(temperature)||temperature<0||temperature>2||!Number.isInteger(max_tokens)||max_tokens<1)throw new Error("Temperature must be 0–2 and Max Tokens must be a positive integer.");
   return {base_url,model,api_key:$("chatApiKey").value,system_prompt:$("chatSystem").value||null,temperature,max_tokens};
 }
+async function testChatConnection(){
+  let config;try{config=chatArgs()}catch(error){$("chatProbeResult").textContent=error.message;return}
+  const button=$("testChatConnection");button.disabled=true;$("chatProbeResult").textContent="Checking endpoint…";
+  try{
+    const result=await request("/api/action",{operation:"generation.models",args:{base_url:config.base_url,api_key:config.api_key,model:config.model}});
+    const models=result.result?.models;
+    if(!Array.isArray(models)||!models.length)throw new Error("Server did not return any model IDs.");
+    const selected=models.includes(config.model);
+    $("chatProbeResult").textContent="Connected · "+models.join(", ")+(selected?" · selected model found":" · entered model ID not listed");
+    $("chatConnection").textContent="Connected";
+  }catch(error){
+    $("chatProbeResult").textContent=error.message||"Connection test failed.";
+    $("chatConnection").textContent="Connection failed";
+    sendClientDiagnostic("chat_connection_test_failed",{message:error.message||String(error)});
+    await refreshDiagnostics();
+  }finally{button.disabled=false}
+}
+$("testChatConnection").onclick=testChatConnection;
 async function sendChatMessage(){
   const input=$("chatInput"),content=input.value.trim();
   if(!content)return;
