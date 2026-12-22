@@ -1,0 +1,68 @@
+name: dual-runner-visual-and-action
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui-visual-runner:
+    name: UI visual runner (Xvfb + Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Selfmemo and browser automation
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . playwright
+          python -m playwright install --with-deps chromium
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y xvfb
+      - name: Run real desktop-browser UI smoke tests
+        env:
+          UI_ARTIFACT_DIR: ${{ runner.temp }}/selfmemo-ui-artifacts
+        run: |
+          mkdir -p "$UI_ARTIFACT_DIR"
+          xvfb-run -a -s "-screen 0 1600x1200x24" python tests/browser_ui_smoke.py
+      - name: Upload screenshots and UI report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selfmemo-ui-visual-evidence
+          path: ${{ runner.temp }}/selfmemo-ui-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+  action-test-runner:
+    name: Action and Test Center runner
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Selfmemo
+        run: python -m pip install -e .
+      - name: Run console action, allowlist, isolation, and E2E API tests
+        run: python -m unittest discover -s tests -p 'test_web_console.py' -v
