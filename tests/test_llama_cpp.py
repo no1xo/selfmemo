@@ -74,6 +74,24 @@ class LlamaCppGenerationProviderTests(unittest.TestCase):
         self.assertEqual(response.usage["total_tokens"], 5)
         self.assertEqual(self.state.requests[0][0], "/v1/chat/completions")
 
+    def test_maps_multi_turn_messages_and_v1_base_url(self):
+        provider = self.provider(base_url=self.url + "/v1", model="configured-model")
+        provider.generate(GenerationRequest(
+            "follow-up",
+            messages=(
+                {"role": "user", "content": "first question"},
+                {"role": "assistant", "content": "first answer"},
+                {"role": "user", "content": "follow-up"},
+            ),
+        ))
+        path, _headers, payload = self.state.requests[0]
+        self.assertEqual(path, "/v1/chat/completions")
+        self.assertEqual(payload["messages"], [
+            {"role": "user", "content": "first question"},
+            {"role": "assistant", "content": "first answer"},
+            {"role": "user", "content": "follow-up"},
+        ])
+
     def test_maps_prompt_context_and_generation_config(self):
         provider = self.provider()
         provider.generate(GenerationRequest(
