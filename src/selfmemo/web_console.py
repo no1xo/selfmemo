@@ -39,7 +39,7 @@ from .models import (
 )
 from .rag import RAGEngine
 from .runtime import GenerationConfig, GenerationRequest
-from .context import TokenBudget
+from .context import ContextCandidate, TokenBudget
 from .learning_context import LearningContextAssembler
 from .generation_learning import LearningAugmentedGenerator
 from .sqlite_store import SQLiteStore
@@ -1311,12 +1311,22 @@ class ConsoleState:
                         system_prompt=a.get("system_prompt") or None,
                     ))
 
+                context_budget = a.get("context_budget", 4096)
+                memory_limit = a.get("memory_limit", 5)
+                rag_limit = a.get("rag_limit", 5)
+                retrieval_mode = a.get("retrieval_mode", "lexical")
+                for name, limit in (("memory_limit", memory_limit), ("rag_limit", rag_limit)):
+                    if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 10:
+                        raise ValueError(f"{name} must be an integer between 0 and 10")
+                if retrieval_mode not in {"lexical", "semantic", "hybrid"}:
+                    raise ValueError("retrieval_mode must be lexical, semantic, or hybrid")
+                budget = TokenBudget(context_budget)
                 assembler = LearningContextAssembler(
                     self.learning, self.knowledge, abstention_policy=self.abstention
                 )
                 packet = assembler.assemble(
                     prompt,
-                    TokenBudget(a.get("context_budget", 4096)),
+                    budget,
                     claim_confidences=a.get("claim_confidences"),
                     scope=a.get("scope", "global"),
                     max_rules=a.get("max_rules", 5),
@@ -1325,35 +1335,40 @@ class ConsoleState:
                 )
                 supplemental: dict[str, list[dict[str, Any]]] = {}
                 if not packet.abstention_required:
-                    memory_limit = a.get("memory_limit", 5)
-                    rag_limit = a.get("rag_limit", 5)
-                    for name, limit in (("memory_limit", memory_limit), ("rag_limit", rag_limit)):
-                        if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 10:
-                            raise ValueError(f"{name} must be an integer between 0 and 10")
+                    candidates: list[ContextCandidate] = []
                     if memory_limit:
-                        supplemental["memory"] = [
-                            {
-                                "id": hit.memory.id,
-                                "content": hit.memory.content,
-                                "memory_type": hit.memory.memory_type,
-                                "score": hit.score,
-                                "trust": "unverified_memory",
-                            }
+                        candidates.extend(
+                            ContextCandidate.from_memory_recall(hit)
                             for hit in self.memory.recall(prompt, limit=memory_limit)
-                        ]
+                        )
                     if rag_limit:
-                        supplemental["rag"] = [
-                            {
-                                "document_id": hit.document_id,
-                                "chunk_id": hit.chunk_id,
-                                "text": hit.text,
-                                "score": hit.score,
-                                "source": hit.source,
-                                "metadata": hit.metadata,
-                                "trust": "unverified_retrieval",
+                        if retrieval_mode == "semantic":
+                            rag_hits = self.rag.search_semantic(prompt, limit=rag_limit)
+                        elif retrieval_mode == "hybrid":
+                            rag_hits = self.rag.search_hybrid(prompt, limit=rag_limit)
+                        else:
+                            rag_hits = self.rag.search(prompt, limit=rag_limit)
+                        candidates.extend(
+                            ContextCandidate.from_search_result(hit) for hit in rag_hits
+                        )
+                    remaining_budget = max(0, budget.max_tokens - packet.token_count)
+                    if candidates and remaining_budget:
+                        retrieved = assembler.context_assembler.assemble(
+                            candidates, TokenBudget(remaining_budget)
+                        )
+                        for item in retrieved.selected:
+                            record = {
+                                "id": item.id,
+                                "content": item.content,
+                                "source": item.source,
+                                "metadata": dict(item.metadata),
+                                "provenance": dict(item.provenance),
+                                "trust": (
+                                    "unverified_memory" if item.source == "memory"
+                                    else "unverified_retrieval"
+                                ),
                             }
-                            for hit in self.rag.search(prompt, limit=rag_limit)
-                        ]
+                            supplemental.setdefault(item.source, []).append(record)
                 return LearningAugmentedGenerator().generate(
                     provider, prompt, packet, config=config,
                     system_prompt=a.get("system_prompt") or None,
