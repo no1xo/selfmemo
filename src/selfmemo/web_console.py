@@ -119,7 +119,7 @@ _FEATURES = [
         "id": "generation",
         "label": "Local generation",
         "status": "adapter_required",
-        "operations": ["generation.llama_cpp", "generation.learning_augmented", "generation.chat"],
+        "operations": ["generation.llama_cpp", "generation.learning_augmented", "generation.chat", "generation.models"],
         "note": "Connects to a separately running OpenAI-compatible chat-completions endpoint using a user-entered base URL, optional API key, and model ID. No model is downloaded or started by this console.",
     },
     {
@@ -1259,7 +1259,7 @@ class ConsoleState:
         if op == "rag.vector_sync_status":
             return self.rag.vector_sync_status()
 
-        if op in {"generation.llama_cpp", "generation.learning_augmented", "generation.chat"}:
+        if op in {"generation.llama_cpp", "generation.learning_augmented", "generation.chat", "generation.models"}:
             from .llama_cpp import LlamaCppGenerationProvider
             base_url = _required(a, "base_url")
             parsed = urlsplit(base_url)
@@ -1280,6 +1280,8 @@ class ConsoleState:
                 base_url, model=a.get("model", "local-model"),
                 api_key=a.get("api_key") or None,
             )
+            if op == "generation.models":
+                return {"models": list(provider.list_models())}
             config = GenerationConfig(
                 temperature=a.get("temperature", 0.2), top_p=a.get("top_p", 1.0),
                 max_tokens=a.get("max_tokens", 512), seed=a.get("seed"),
