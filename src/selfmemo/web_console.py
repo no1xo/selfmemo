@@ -1419,30 +1419,118 @@ _HTML = r"""<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Selfmemo Test Console</title>
 <style>
-:root{font:14px/1.5 system-ui,sans-serif;color:#20242b;background:#f5f6f8}
-*{box-sizing:border-box}body{margin:0}header{height:54px;background:#202832;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 20px}
-main{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:calc(100vh - 54px)}
-nav{background:#fff;border-right:1px solid #dfe3e8;padding:14px;overflow:auto}
-nav button{display:block;width:100%;text-align:left;border:0;background:transparent;padding:9px;border-radius:5px;color:#303844;cursor:pointer}
-nav button.active,nav button:hover{background:#edf1f5}
-section{padding:22px;max-width:1100px;width:100%;margin:0 auto}
-h1{font-size:20px;margin:0 0 4px}p.sub{color:#66717e;margin:0 0 18px}
-.panel{background:#fff;border:1px solid #dfe3e8;border-radius:7px;padding:16px;margin:14px 0}
-label{display:block;font-weight:600;margin:12px 0 5px}
-select,input,textarea{width:100%;border:1px solid #cbd2da;border-radius:5px;padding:9px;font:13px ui-monospace,monospace;background:#fff;color:#20242b}
-textarea{min-height:210px;resize:vertical}
-button.run{margin-top:12px;background:#263747;color:#fff;border:0;border-radius:5px;padding:9px 16px;cursor:pointer}
-button.run:disabled{opacity:.5;cursor:wait}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#171d24;color:#dce5ee;border-radius:5px;padding:13px;min-height:110px;max-height:480px;overflow:auto}
-.meta{font-size:12px;color:#66717e}.status{padding:3px 7px;border-radius:4px;background:#e7edf2}
-.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.actions button{border:1px solid #cbd2da;background:#fff;border-radius:5px;padding:6px 10px;cursor:pointer}
-@media(max-width:700px){main{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid #dfe3e8;display:flex;gap:4px;overflow:auto}nav button{white-space:nowrap;width:auto}}
+:root{
+ color-scheme:light;
+ --page:#f3f5f8;--surface:#fff;--surface-muted:#f7f9fb;
+ --ink:#17212b;--muted:#5c6b7a;--line:#d9e0e8;
+ --brand:#245b86;--brand-strong:#17476d;--focus:#0b78c8;
+ --success-bg:#e8f5ed;--success-ink:#17643a;--danger-bg:#fff0ef;
+ --shadow:0 1px 2px rgba(18,35,52,.05),0 8px 24px rgba(18,35,52,.035);
+ font:16px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+ color:var(--ink);background:var(--page);font-synthesis:none;text-rendering:optimizeLegibility
+}
+*{box-sizing:border-box}
+body{margin:0;min-width:320px}
+header{
+ min-height:62px;background:#172632;color:#fff;display:flex;align-items:center;
+ justify-content:space-between;gap:16px;padding:12px clamp(16px,3vw,32px);
+ border-bottom:1px solid #304452
+}
+header strong{font-size:16px;letter-spacing:.01em}
+header .meta{font-size:12px;color:#d5e0e8}
+main{display:grid;grid-template-columns:252px minmax(0,1fr);min-height:calc(100vh - 62px)}
+nav{
+ background:var(--surface);border-right:1px solid var(--line);padding:18px 12px;
+ position:sticky;top:0;height:calc(100vh - 62px);overflow:auto
+}
+nav button{
+ display:flex;align-items:center;width:100%;min-height:40px;text-align:left;
+ border:0;border-radius:8px;background:transparent;padding:9px 12px;
+ color:#354656;font:inherit;font-size:14px;cursor:pointer;transition:background .15s,color .15s
+}
+nav button.active{background:#eaf1f7;color:#164b73;font-weight:650}
+nav button:hover{background:#f0f4f7}
+nav button:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,
+textarea:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+section{padding:clamp(18px,3vw,34px);max-width:1440px;width:100%;margin:0 auto}
+h1{font-size:clamp(22px,2vw,28px);line-height:1.25;letter-spacing:-.025em;margin:0 0 6px}
+p.sub{color:var(--muted);margin:0 0 22px;max-width:76ch}
+.panel{
+ background:var(--surface);border:1px solid var(--line);border-radius:12px;
+ padding:clamp(14px,2vw,22px);margin:16px 0;box-shadow:var(--shadow);min-width:0
+}
+.panel>strong,.panel .actions>strong{font-size:15px;font-weight:700}
+label{display:block;font-weight:650;font-size:13px;margin:14px 0 6px;color:#263746}
+select,input,textarea{
+ width:100%;min-height:42px;border:1px solid #c5d0da;border-radius:7px;
+ padding:9px 11px;font:14px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;
+ background:#fff;color:var(--ink);max-width:100%
+}
+textarea{min-height:190px;resize:vertical}
+input[type=checkbox]{width:auto;min-height:0;accent-color:var(--brand);vertical-align:middle}
+button{font:inherit}
+button.run{
+ margin-top:12px;background:var(--brand);color:#fff;border:1px solid var(--brand);
+ border-radius:7px;padding:10px 16px;font-weight:650;cursor:pointer
+}
+button.run:hover{background:var(--brand-strong)}
+button.run:disabled{opacity:.55;cursor:wait}
+button:not(.run){
+ border:1px solid #c7d1db;background:#fff;color:#263746;border-radius:7px;
+ padding:8px 11px;cursor:pointer
+}
+button:not(.run):hover{background:#f2f6f9}
+button:disabled{opacity:.55;cursor:not-allowed}
+pre{
+ white-space:pre-wrap;overflow-wrap:anywhere;background:#18232d;color:#e2ebf2;
+ border:1px solid #263541;border-radius:8px;padding:14px;min-height:72px;
+ max-height:260px;overflow:auto;font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace
+}
+#runtimeDetails{margin-top:12px}#runtimeDetails summary{width:fit-content;cursor:pointer;color:var(--brand-strong);font-size:13px;font-weight:650;padding:5px 2px}#runtimeDetails summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}#status{max-height:190px}
+.meta{font-size:12px;color:var(--muted);line-height:1.5}
+.status{
+ display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;
+ background:#edf2f6;color:#344b5d;font-size:12px;font-weight:650
+}
+#connection{background:var(--success-bg);color:var(--success-ink)}
+.actions{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.actions>*{min-width:0}
+#chatMessages{background:var(--surface-muted);border-color:var(--line)}
+#chatMessages>div{max-width:min(88%,900px);padding:12px 14px!important;border:1px solid var(--line);border-radius:12px!important;box-shadow:0 1px 2px rgba(18,35,52,.04)}
+#chatMessages>div:has(strong:first-child){margin-left:auto}
+#chatMessages>div strong{font-size:12px;color:#3b5366}
+#chatInput{min-height:92px}
+#e2eScenarios button{font-size:13px}
+#boundaries{margin-top:10px;line-height:1.7}
+[hidden]{display:none!important}
+@media(min-width:1500px){section{padding-left:42px;padding-right:42px}}
+@media(max-width:820px){
+ main{grid-template-columns:1fr}
+ nav{
+  position:sticky;z-index:5;top:0;height:auto;max-height:190px;
+  border-right:0;border-bottom:1px solid var(--line);display:flex;gap:6px;
+  overflow-x:auto;overflow-y:hidden;padding:9px 12px;scrollbar-width:thin
+ }
+ nav button{flex:0 0 auto;width:auto;min-height:38px;white-space:nowrap}
+ section{padding:20px 16px}
+}
+@media(max-width:520px){
+ header{align-items:flex-start;flex-direction:column;gap:3px;padding:11px 16px}
+ header .meta{font-size:11px}
+ section{padding:16px 12px}
+ .panel{padding:13px;border-radius:10px;margin:12px 0}
+ .actions{gap:7px}
+ .actions button{font-size:12px}
+ #chatMessages>div{max-width:100%}
+ textarea{min-height:160px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 </style></head>
 <body>
 <header><strong>Selfmemo / Test Console</strong><span class="meta" style="color:#dce5ee">Local-only · SQLite · No telemetry</span></header>
-<main><nav id="nav"></nav><section>
+<main><nav id="nav" aria-label="Console capabilities"></nav><section aria-label="Selected capability workspace">
 <h1 id="heading">System status</h1><p class="sub" id="description">Directly exercise the installed Selfmemo Python APIs. Results and exceptions are returned without synthetic success states.</p>
-<div class="panel"><div class="actions"><span class="status" id="connection">Checking local API…</span><button id="refresh">Refresh status</button></div><pre id="status">Loading…</pre></div>
+<div class="panel" aria-label="Runtime status"><div class="actions"><span role="status" aria-live="polite" class="status" id="connection">Checking local API…</span><button id="refresh">Refresh status</button></div><details id="runtimeDetails"><summary>Runtime details</summary><pre id="status">Loading…</pre></details></div>
 <div class="panel">
 <label for="operation">Operation</label><select id="operation"></select>
 <label for="args">Arguments (JSON)</label><textarea id="args" spellcheck="false">{}</textarea>
@@ -1538,7 +1626,7 @@ const examples={
 "generation.llama_cpp":{base_url:"http://127.0.0.1:8080",model:"local-model",prompt:"Explain the difference between evidence integrity and truth.",temperature:0.2,max_tokens:256},
 "generation.learning_augmented":{base_url:"http://127.0.0.1:8080",model:"local-model",task:"explain evidence integrity",prompt:"Explain evidence integrity.",allow_guidance_only:false,context_budget:4096,temperature:0.2,max_tokens:256}
 };
-function renderNav(){const nav=$("nav");nav.replaceChildren();for(const f of features){const b=document.createElement("button");b.textContent=f.label;b.className=selected===f.id?"active":"";b.onclick=()=>selectFeature(f.id);nav.append(b)}}
+function renderNav(){const nav=$("nav");nav.replaceChildren();for(const f of features){const b=document.createElement("button");b.type="button";b.textContent=f.label;b.className=selected===f.id?"active":"";if(selected===f.id)b.setAttribute("aria-current","page");b.onclick=()=>selectFeature(f.id);nav.append(b)}}
 function selectFeature(id){selected=id;const f=features.find(x=>x.id===id);renderNav();$("heading").textContent=f.label;$("description").textContent=f.note||"Operations call the actual Selfmemo API. Inputs are validated by the underlying contracts.";const s=$("operation");s.replaceChildren();for(const op of f.operations){const o=document.createElement("option");o.value=op;o.textContent=op;s.append(o)}if(f.operations.length){s.disabled=false;loadExample()}else{s.disabled=true;$("args").value="{}";$("hint").textContent=f.note||"No direct operation is exposed in this console."} $("boundaries").textContent=f.note||"Available in this console."}
 function loadExample(){const op=$("operation").value;$("args").value=JSON.stringify(examples[op]||{},null,2);$("hint").textContent=op.includes("delete")||op.includes("forget")||op.includes("retract")||op.includes("prune")?"Destructive: this changes the local test database. Verify the target ID before execution.":"Calls the actual Python implementation and persists changes to local SQLite."}
 async function request(path,body){const requestId=crypto.randomUUID?crypto.randomUUID():String(Date.now())+"-"+Math.random().toString(16).slice(2);const headers={"X-Request-ID":requestId,...(body?{"Content-Type":"application/json"}:{})};const r=await fetch(path,{method:body?"POST":"GET",headers,body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw d;return d}
@@ -1741,6 +1829,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, _HTML, "text/html; charset=utf-8")
         elif self.path == "/api/status":
             self._send(200, self.server.state.status())
+        elif self.path == "/favicon.ico":
+            self._send(204, "", "image/x-icon")
         elif self.path == "/api/features":
             features = [dict(feature) for feature in _FEATURES]
             if self.server.state.test_root is None:
