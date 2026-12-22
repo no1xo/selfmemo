@@ -274,6 +274,21 @@ def main() -> int:
                     failures.append(f"Expected one handled connection-probe HTTP 400, got {expected_http_failures}")
                 if len(expected_console_errors) != 1:
                     failures.append(f"Expected one classified connection-probe console error, got {expected_console_errors}")
+
+                # Validate the responsive navigation and page geometry at a phone viewport.
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.get_by_role("navigation", name="Console capabilities").wait_for(state="visible")
+                page.get_by_role("button", name="Memory lifecycle", exact=True).click()
+                if page.locator("#heading").inner_text() != "Memory lifecycle":
+                    failures.append("Mobile capability navigation did not switch the workspace")
+                if page.locator("nav button[aria-current='page']").count() != 1:
+                    failures.append("Active mobile navigation item is not exposed with aria-current")
+                page_width = page.evaluate("document.documentElement.scrollWidth")
+                viewport_width = page.evaluate("window.innerWidth")
+                if page_width > viewport_width + 1:
+                    failures.append(f"Mobile layout has horizontal page overflow: {page_width}px > {viewport_width}px")
+                page.screenshot(path=str(ARTIFACTS / "07-mobile-navigation.png"), full_page=False)
+                page.set_viewport_size({"width": 1440, "height": 1000})
             except Exception as exc:
                 failures.append(f"Browser UI smoke failed: {type(exc).__name__}: {exc}")
                 if context is not None and tracing_started:
