@@ -19,6 +19,8 @@ from pathlib import Path
 import socket
 import traceback
 import unittest
+import tempfile
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 from urllib.parse import urlsplit
@@ -261,6 +263,249 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, Path):
         return str(value)
     return value
+
+
+
+
+_E2E_SCENARIOS = (
+    {
+        "id": "learning_feedback_persistence",
+        "label": "Learning + correction persistence",
+        "description": "Records a real experience and correction, reopens SQLite, and verifies recalled guidance.",
+        "scope": "real_core_api",
+    },
+    {
+        "id": "memory_persistence",
+        "label": "Memory persistence + recall",
+        "description": "Stores a memory, reopens SQLite, and verifies retrieval from the persisted store.",
+        "scope": "real_core_api",
+    },
+    {
+        "id": "rag_ingest_retrieve",
+        "label": "RAG ingest + retrieval",
+        "description": "Indexes a real document in SQLite/FTS and verifies that the actual RAG API retrieves it.",
+        "scope": "real_core_api",
+    },
+    {
+        "id": "evidence_abstention",
+        "label": "Evidence integrity + abstention",
+        "description": "Creates evidence and an unverified claim, then verifies the factuality gate abstains without verified evidence.",
+        "scope": "real_core_api",
+    },
+    {
+        "id": "all_core",
+        "label": "Run all core scenarios",
+        "description": "Runs every core scenario in a separate temporary SQLite workspace.",
+        "scope": "real_core_api",
+    },
+)
+
+
+def _run_e2e_scenario(scenario: str) -> dict[str, Any]:
+    """Run one fixed, isolated end-to-end scenario against real Selfmemo APIs."""
+    started = time.monotonic()
+    if scenario == "all_core":
+        results = [
+            _run_e2e_scenario(item["id"])
+            for item in _E2E_SCENARIOS
+            if item["id"] != "all_core"
+        ]
+        return {
+            "scenario": "all_core",
+            "status": "passed" if all(item["status"] == "passed" for item in results) else "failed",
+            "duration_ms": round((time.monotonic() - started) * 1000, 2),
+            "results": results,
+            "summary": {
+                "scenarios": len(results),
+                "passed": sum(item["status"] == "passed" for item in results),
+                "failed": sum(item["status"] != "passed" for item in results),
+            },
+            "execution": "browser_http_real_core_api_isolated_sqlite",
+        }
+
+    allowed = {item["id"] for item in _E2E_SCENARIOS if item["id"] != "all_core"}
+    if scenario not in allowed:
+        return {
+            "scenario": scenario,
+            "status": "failed",
+            "duration_ms": round((time.monotonic() - started) * 1000, 2),
+            "error": "unknown E2E scenario",
+        }
+
+    steps: list[dict[str, Any]] = []
+    assertions: list[dict[str, Any]] = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="selfmemo-e2e-") as temporary:
+            data_dir = Path(temporary) / "sqlite"
+            state = ConsoleState(data_dir, test_root=data_dir / "tests-not-present")
+            try:
+                def step(name: str, operation: Any) -> Any:
+                    step_started = time.monotonic()
+                    value = operation()
+                    steps.append({
+                        "name": name,
+                        "status": "passed",
+                        "duration_ms": round((time.monotonic() - step_started) * 1000, 2),
+                    })
+                    return value
+
+                def check(name: str, condition: bool, actual: Any = None) -> None:
+                    passed = bool(condition)
+                    assertions.append({
+                        "name": name,
+                        "status": "passed" if passed else "failed",
+                        "actual": _jsonable(actual),
+                    })
+                    if not passed:
+                        raise AssertionError(f"{name} failed; actual={actual!r}")
+
+                if scenario == "learning_feedback_persistence":
+                    task = "e2e durable correction workflow"
+                    experience = step("Record experience", lambda: state.dispatch(
+                        "learning.observe", {
+                            "task": task,
+                            "input_text": "A parser accepts malformed input.",
+                            "output_text": "The first implementation checks only valid input.",
+                            "provider": "e2e-local",
+                            "model": "test-workflow",
+                        }
+                    ))
+                    step("Record explicit correction", lambda: state.dispatch(
+                        "learning.feedback", {
+                            "experience_id": experience.id,
+                            "score": -1.0,
+                            "correction": "Test malformed input and boundary conditions.",
+                        }
+                    ))
+                    step("Close and reopen SQLite stores", state.close)
+                    state = ConsoleState(data_dir, test_root=data_dir / "tests-not-present")
+                    recalled = step("Recall persisted guidance", lambda: state.dispatch(
+                        "learning.recall", {"task": task, "limit": 5}
+                    ))
+                    check(
+                        "Correction survives SQLite close/reopen",
+                        any(
+                            item.guidance == "Test malformed input and boundary conditions."
+                            for item in recalled
+                        ),
+                        [item.guidance for item in recalled],
+                    )
+
+                elif scenario == "memory_persistence":
+                    memory = step("Persist memory", lambda: state.dispatch(
+                        "memory.remember", {
+                            "id": "e2e-memory-persistence",
+                            "content": "Selfmemo E2E verifies durable SQLite memory.",
+                            "memory_type": "semantic",
+                            "importance": 0.8,
+                            "confidence": 1.0,
+                        }
+                    ))
+                    step("Close and reopen SQLite stores", state.close)
+                    state = ConsoleState(data_dir, test_root=data_dir / "tests-not-present")
+                    restored = step("Read persisted memory", lambda: state.dispatch(
+                        "memory.get", {"memory_id": memory.id}
+                    ))
+                    check(
+                        "Memory content survives SQLite close/reopen",
+                        restored.content == "Selfmemo E2E verifies durable SQLite memory.",
+                        restored.content,
+                    )
+                    recalled = step("Recall memory through search API", lambda: state.dispatch(
+                        "memory.recall", {"query": "durable SQLite memory", "limit": 5}
+                    ))
+                    check(
+                        "Memory recall returns the persisted record",
+                        any(item.memory.id == memory.id for item in recalled),
+                        [item.memory.id for item in recalled],
+                    )
+
+                elif scenario == "rag_ingest_retrieve":
+                    document_id = "e2e-rag-document"
+                    ingest = step("Ingest document into SQLite/FTS", lambda: state.dispatch(
+                        "rag.add_document", {
+                            "id": document_id,
+                            "text": (
+                                "Selfmemo end-to-end validation checks real lexical "
+                                "retrieval from the SQLite FTS document index."
+                            ),
+                        }
+                    ))
+                    check("Document was chunked and indexed", ingest.chunk_count > 0, ingest.chunk_count)
+                    results = step("Search through the real RAG API", lambda: state.dispatch(
+                        "rag.search", {
+                            "query": "SQLite FTS lexical retrieval",
+                            "limit": 5,
+                        }
+                    ))
+                    check(
+                        "RAG returns the ingested document",
+                        any(item.document_id == document_id for item in results),
+                        [item.document_id for item in results],
+                    )
+
+                elif scenario == "evidence_abstention":
+                    evidence = step("Persist source evidence", lambda: state.dispatch(
+                        "knowledge.add_evidence", {
+                            "source_uri": "local-e2e://evidence/specification",
+                            "source_type": "operator_supplied_test_evidence",
+                            "content": "The example protocol requires signed requests.",
+                        }
+                    ))
+                    claim = step("Create an unverified evidence-linked claim", lambda: state.dispatch(
+                        "knowledge.add_claim", {
+                            "id": "e2e-unverified-claim",
+                            "statement": "The example protocol requires signed requests.",
+                            "proposition_key": "e2e protocol signed requests",
+                            "polarity": True,
+                            "evidence_ids": [evidence.id],
+                        }
+                    ))
+                    verification = step("Check claim verification state", lambda: state.dispatch(
+                        "knowledge.verify_claim", {"claim_id": claim.id}
+                    ))
+                    check(
+                        "New claim remains unverified without assessment",
+                        verification.status == "unverified",
+                        verification.status,
+                    )
+                    decision = step("Evaluate abstention gate", lambda: state.dispatch(
+                        "confidence.decide", {
+                            "confidence": 0.99,
+                            "evidence_verified": False,
+                            "contradiction_free": True,
+                            "scope": "e2e",
+                        }
+                    ))
+                    check(
+                        "Gate abstains when evidence is not verified",
+                        not decision.allowed and decision.reason == "evidence_not_verified",
+                        {"allowed": decision.allowed, "reason": decision.reason},
+                    )
+            finally:
+                state.close()
+
+        return {
+            "scenario": scenario,
+            "status": "passed",
+            "duration_ms": round((time.monotonic() - started) * 1000, 2),
+            "steps": steps,
+            "assertions": assertions,
+            "execution": "browser_http_real_core_api_isolated_sqlite",
+            "workspace": "temporary SQLite files removed after completion",
+        }
+    except Exception as exc:
+        return {
+            "scenario": scenario,
+            "status": "failed",
+            "duration_ms": round((time.monotonic() - started) * 1000, 2),
+            "steps": steps,
+            "assertions": assertions,
+            "error": type(exc).__name__,
+            "message": ConsoleState._redact_diagnostic_text(exc),
+            "traceback": ConsoleState._redact_diagnostic_text(traceback.format_exc(limit=10)),
+            "execution": "browser_http_real_core_api_isolated_sqlite",
+        }
 
 
 def _required(args: dict[str, Any], key: str, *, kind: type = str) -> Any:
@@ -1102,6 +1347,14 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#171d24;color:#dce5ee
 <label for="args">Arguments (JSON)</label><textarea id="args" spellcheck="false">{}</textarea>
 <div class="actions"><button class="run" id="execute">Execute operation</button><span class="meta" id="hint">Mutating operations write to the local SQLite test database.</span></div>
 </div>
+
+<div class="panel" id="e2ePanel">
+<div class="actions"><strong>Browser E2E Playground</strong><span class="meta">Real Selfmemo APIs · isolated temporary SQLite · no fixture success</span></div>
+<p class="meta">Each scenario starts from an isolated database, executes a complete core workflow, checks explicit assertions, and removes its temporary data. External model, hardware, and independent human-review checks are not represented as passed.</p>
+<div class="actions" id="e2eScenarios"><span class="meta">Loading E2E scenarios…</span></div>
+<pre id="e2eResult">No E2E scenario executed.</pre>
+</div>
+
 <div class="panel"><strong>Result / exception</strong><pre id="result">No operation executed.</pre></div>
 <div class="panel">
 <div class="actions"><strong>Session diagnostics</strong><span class="meta">Memory only · max 250 entries · secrets redacted</span><button id="refreshDiagnostics">Refresh</button><button id="copyDiagnostics">Copy JSON</button><button id="downloadDiagnostics">Download JSON</button><button id="clearDiagnostics">Clear</button></div>
@@ -1169,13 +1422,36 @@ function loadExample(){const op=$("operation").value;$("args").value=JSON.string
 async function request(path,body){const requestId=crypto.randomUUID?crypto.randomUUID():String(Date.now())+"-"+Math.random().toString(16).slice(2);const headers={"X-Request-ID":requestId,...(body?{"Content-Type":"application/json"}:{})};const r=await fetch(path,{method:body?"POST":"GET",headers,body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw d;return d}
 async function refresh(){try{const d=await request("/api/status");$("connection").textContent="API connected";$("status").textContent=JSON.stringify(d,null,2)}catch(e){$("connection").textContent="API unavailable";$("status").textContent=JSON.stringify(e,null,2)}}
 async function refreshDiagnostics(){try{const d=await request("/api/diagnostics");$("diagnostics").textContent=JSON.stringify(d,null,2)}catch(e){$("diagnostics").textContent=JSON.stringify(e,null,2)}}
+
+async function loadE2EPlayground(){
+  const catalog=await request("/api/e2e/catalog");
+  const host=$("e2eScenarios");host.replaceChildren();
+  for(const scenario of catalog.scenarios){
+    const button=document.createElement("button");
+    button.textContent=scenario.label;
+    button.title=scenario.description;
+    button.onclick=()=>runE2EScenario(scenario.id,button);
+    host.append(button);
+  }
+}
+async function runE2EScenario(name,button){
+  button.disabled=true;
+  $("e2eResult").textContent="Running "+name+"…";
+  try{
+    const result=await request("/api/e2e/run",{scenario:name});
+    $("e2eResult").textContent=JSON.stringify(result,null,2);
+  }catch(error){
+    $("e2eResult").textContent=JSON.stringify(error,null,2);
+  }finally{button.disabled=false;await refreshDiagnostics();}
+}
+
 $("refreshDiagnostics").onclick=refreshDiagnostics;
 $("copyDiagnostics").onclick=async()=>{const d=await request("/api/diagnostics");await navigator.clipboard.writeText(JSON.stringify(d,null,2));$("diagnostics").textContent=JSON.stringify(d,null,2)};
 $("downloadDiagnostics").onclick=async()=>{const d=await request("/api/diagnostics");const blob=new Blob([JSON.stringify(d,null,2)],{type:"application/json"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="selfmemo-diagnostics.json";a.click();URL.revokeObjectURL(url);$("diagnostics").textContent=JSON.stringify(d,null,2)};
 $("clearDiagnostics").onclick=async()=>{await request("/api/diagnostics/clear",{});$("diagnostics").textContent="Diagnostics cleared.";};
 $("operation").onchange=loadExample;$("refresh").onclick=refresh;
 $("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);sendClientDiagnostic("invalid_operation_json",{message:e.message});return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","learning.retract_rule","learning.resolve_rule_conflict","rag.cutover_embedding_space","rag.rollback_embedding_space"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true)||(op==="rag.migrate_embedding_space"&&args.dry_run===false);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false;await refreshDiagnostics()}};
-(async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh();await refreshDiagnostics()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
+(async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh();await refreshDiagnostics();await loadE2EPlayground()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
 </script></body></html>"""
 
 
@@ -1266,6 +1542,16 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, features)
         elif self.path == "/api/diagnostics":
             self._send(200, self.server.state.diagnostics())
+        elif self.path == "/api/e2e/catalog":
+            self._send(200, {
+                "execution": "browser_http_real_core_api_isolated_sqlite",
+                "scenarios": list(_E2E_SCENARIOS),
+                "excluded": [
+                    "external model inference", "real semantic embedding model download",
+                    "physical hardware validation", "independent human factuality review",
+                    "benchmarks and stress tests",
+                ],
+            })
         else:
             self._send(404, {"error": "not found"})
 
@@ -1277,7 +1563,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.state.clear_diagnostics()
             self._send(200, {"ok": True, "cleared": True})
             return
-        if self.path not in {"/api/action", "/api/diagnostics/client"}:
+        if self.path not in {"/api/action", "/api/diagnostics/client", "/api/e2e/run"}:
             self._send(404, {"error": "not found"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -1296,6 +1582,25 @@ class _Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise TypeError("JSON body must be an object")
+            if self.path == "/api/e2e/run":
+                scenario = payload.get("scenario")
+                if not isinstance(scenario, str):
+                    raise TypeError("scenario must be a string")
+                result = _run_e2e_scenario(scenario)
+                self.server.state.record_diagnostic(
+                    layer="e2e", event="scenario_" + result.get("status", "unknown"),
+                    request_id=request_id,
+                    details={
+                        "scenario": scenario,
+                        "duration_ms": result.get("duration_ms"),
+                    },
+                )
+                self._send(
+                    200 if result.get("status") == "passed" else 422,
+                    result,
+                    request_id=request_id,
+                )
+                return
             if self.path == "/api/diagnostics/client":
                 event = payload.get("event")
                 details = payload.get("details", {})

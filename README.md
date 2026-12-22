@@ -1292,6 +1292,23 @@ tests, network acquisition, the legacy capture workflow, and owner-controlled
 review gates are intentionally excluded. Run the console from the repository
 root or pass the tests directory explicitly.
 
+### Browser E2E Playground
+
+The console also exposes a browser-launched E2E scenario runner. Unlike the
+unit Test Center, each named scenario executes a complete workflow against the
+real Selfmemo core APIs using a fresh temporary SQLite workspace. The initial
+scenarios cover correction persistence across reopen, memory persistence and
+recall, SQLite/FTS RAG ingestion and retrieval, and evidence-gated abstention.
+The browser receives per-step results, assertion outcomes, duration, and
+failure tracebacks. Temporary scenario databases are removed after each run.
+
+These scenarios validate the browser-to-HTTP-to-core-API path and real local
+SQLite behavior. They do not claim to validate local model inference, semantic
+embedding quality, physical hardware, independent human factuality review,
+or hallucination reduction. Those remain separate owner-controlled validation
+tasks. The runner exposes only fixed scenario identifiers; it accepts no
+arbitrary code, paths, shell commands, or test module names.
+
 
 Embedding-space lifecycle is available in the console: prepare a target provider,
 dry-run and execute migration, compare two already indexed spaces with a
