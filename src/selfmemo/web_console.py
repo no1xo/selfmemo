@@ -24,6 +24,10 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 from urllib.parse import urlsplit
+from email.parser import BytesParser
+from email.policy import default as email_policy
+
+from .document_ingestion import extract_document, MAX_FILE_BYTES
 from uuid import uuid4
 
 from .confidence import (
@@ -54,6 +58,7 @@ from .pipeline import MediaPipeline, MediaPipelineRequest
 from .runtime_manifest import ModelRuntimeManifest
 
 _MAX_BODY = 1_048_576
+_MAX_UPLOAD_BODY = MAX_FILE_BYTES + 1_048_576
 
 _FEATURES = [
     {
@@ -101,7 +106,7 @@ _FEATURES = [
     },
     {
         "id": "rag",
-        "label": "Lexical RAG",
+        "label": "RAG workspace",
         "status": "available",
         "operations": [
             "rag.add_document", "rag.search", "rag.search_semantic",
@@ -148,7 +153,7 @@ _FEATURES = [
         "label": "Multimodal pipeline contracts",
         "status": "fixture_only",
         "operations": ["media.pipeline_fixture"],
-        "note": "Uses explicit deterministic fixture providers to test pipeline orchestration and provenance. It does not read, decode, OCR, or transcribe actual media files.",
+        "note": "RAG document workspace extracts common office/PDF/text formats and uses local Tesseract OCR for scanned PDFs and images. Cross-modal image understanding is a separate capability.",
     },
     {
         "id": "providers",
@@ -633,6 +638,8 @@ class ConsoleState:
         )
         self.test_root = candidate_test_root if candidate_test_root.is_dir() else None
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.upload_dir = self.data_dir / "uploads"
+        self.upload_dir.mkdir(parents=True, exist_ok=True)
         self.learning_store = SQLiteLearningStore(self.data_dir / "learning.sqlite3")
         self.learning = LearningEngine(self.learning_store)
         self.memory_store = SQLiteMemoryStore(self.data_dir / "memory.sqlite3")
@@ -1292,7 +1299,27 @@ class ConsoleState:
         if op == "rag.search":
             return self.rag.search(_required(a, "query"), limit=a.get("limit", 5))
         if op == "rag.delete_document":
-            return {"deleted": self.rag.delete_document(_required(a, "document_id"))}
+            document_id = _required(a, "document_id")
+            document = self.document_store.get_document(document_id)
+            deleted = self.rag.delete_document(document_id)
+            if deleted:
+                try:
+                    # A restarted console has no active embedding provider, so
+                    # RAGEngine cannot infer which persisted vector spaces to clean.
+                    # Delete this document across all local embedding spaces.
+                    self.vector_store.delete_document(document_id)
+                except Exception as exc:
+                    self.record_diagnostic(
+                        layer="api", event="rag_vector_cleanup_failed",
+                        details={"document_id": document_id, "error": type(exc).__name__, "message": exc},
+                    )
+            if deleted and document is not None:
+                stored_file = document.metadata.get("stored_file")
+                if isinstance(stored_file, str):
+                    candidate = (self.data_dir / stored_file).resolve()
+                    if candidate.parent == self.upload_dir.resolve():
+                        candidate.unlink(missing_ok=True)
+            return {"deleted": deleted}
         if op == "rag.vector_sync_status":
             return self.rag.vector_sync_status()
 
@@ -1438,6 +1465,86 @@ class ConsoleState:
 
         raise KeyError(f"unsupported console operation: {op}")
 
+
+    def list_rag_documents(self, limit: int = 100) -> list[dict[str, Any]]:
+        return self.document_store.list_documents(limit=limit)
+
+    def add_rag_text(self, title: str, text: str) -> dict[str, Any]:
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("document title must not be empty")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("document text must not be empty")
+        if len(text) > 2_000_000:
+            raise ValueError("document text exceeds the 2,000,000 character limit")
+        metadata = {
+            "source_name": title.strip()[:240], "source_type": "operator_text",
+            "extraction_method": "direct_text",
+            "source_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        }
+        report = self.dispatch("rag.add_document", {
+            "id": str(uuid4()), "text": text, "metadata": metadata,
+        })
+        return {"report": report, "metadata": metadata}
+
+    def add_rag_file(self, filename: str, payload: bytes, *, ocr_enabled: bool = True,
+                     ocr_languages: str = "tur+eng") -> dict[str, Any]:
+        extracted = extract_document(filename, payload, ocr_enabled=ocr_enabled,
+                                      ocr_languages=ocr_languages)
+        document_id = str(uuid4())
+        stored_name = document_id + Path(filename).suffix.casefold()
+        stored_path = self.upload_dir / stored_name
+        stored_path.write_bytes(payload)
+        metadata = dict(extracted.metadata)
+        metadata["stored_file"] = "uploads/" + stored_name
+        try:
+            report = self.dispatch("rag.add_document", {
+                "id": document_id, "text": extracted.text, "metadata": metadata,
+            })
+        except Exception:
+            stored_path.unlink(missing_ok=True)
+            raise
+        return {"report": report, "metadata": metadata,
+                "text_preview": extracted.text[:1200]}
+
+    def seed_sample_vector_database(self) -> dict[str, Any]:
+        if self.embedding_provider is None:
+            cache_dir = str(Path("~/.cache/fastembed").expanduser())
+            key, provider = self._register_fastembed(
+                "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+                cache_dir, local_files_only=False,
+            )
+            self._activate_embedding_provider(key, provider)
+        samples = (
+            ("demo-rag-01", "Selfmemo yerel RAG çalışma alanı", "Selfmemo RAG belgeleri yerel SQLite veritabanında saklar. Metinler parçalara ayrılır, kaynak metaverisi korunur ve FastEmbed ile vektörler üretilir."),
+            ("demo-rag-02", "Kanıt ve kaynak güvenilirliği", "Bir belgenin yüklenmiş olması içeriğinin doğru olduğunu kanıtlamaz. Kaynak, sayfa, alıntı ve çıkarım yöntemi provenance olarak tutulmalı; doğrulanmamış iddialar kanıt olarak sunulmamalıdır."),
+            ("demo-rag-03", "Türkçe embedding ve semantik arama", "Çok dilli embedding modeli Türkçe sorgular ile Türkçe ve İngilizce belge parçaları arasında anlamsal benzerlik araması yapabilir. Model değiştiğinde embedding space kimliği ve boyutu uyumlu olmalıdır."),
+            ("demo-rag-04", "OCR taranmış PDF belgeleri", "Taranmış PDF sayfaları görsel içerir ve metin katmanı bulunmayabilir. OCR, Tesseract ve Türkçe dil paketi ile sayfa görüntülerindeki karakterleri metne dönüştürür. OCR hataları kaynak metinde ayrıca belirtilmelidir."),
+            ("demo-rag-05", "Vektör veritabanı ve hibrit arama", "SQLite FTS anahtar kelime araması sağlar. Vektör indeksi semantik benzerlik araması sağlar. Hibrit retrieval iki sıralamayı birleştirir; kaynak metin ve doğruluk değerlendirmesi ayrı tutulur."),
+        )
+        reports = []
+        try:
+            for document_id, title, text in samples:
+                report = self.dispatch("rag.add_document", {
+                    "id": document_id, "text": text,
+                    "metadata": {"source_name": title, "source_type": "selfmemo_demo_corpus",
+                                 "extraction_method": "bundled_sample_text"},
+                })
+                if "vector" not in report.providers_succeeded:
+                    raise RuntimeError(
+                        f"sample document {document_id} was stored lexically but vector indexing failed: "
+                        f"{report.provider_errors.get('embedding') or report.provider_errors.get('vector')}"
+                    )
+                reports.append(report)
+        except Exception:
+            for document_id, _, _ in samples:
+                self.rag.delete_document(document_id)
+            raise
+        return {"seeded": len(reports), "document_ids": [item.document_id for item in reports],
+                "embedding_space": self.embedding_provider.space,
+                "vector_database": str(self.vector_store.database),
+                "vectorized": sum("vector" in item.providers_succeeded for item in reports),
+                "note": "Synthetic demo corpus only; not factuality ground truth."}
+
     def close(self) -> None:
         for registration in self.providers.list():
             closer = getattr(registration.provider, "close", None)
@@ -1580,6 +1687,19 @@ pre{
 <label for="embeddingModel">Embedding model</label><select id="embeddingModel"><option value="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2">Multilingual MiniLM L12 · 384 dimensions · recommended</option><option value="sentence-transformers/paraphrase-multilingual-mpnet-base-v2">Multilingual MPNet Base · 768 dimensions · higher capacity</option></select>
 <label for="embeddingCache">Local model cache directory</label><input id="embeddingCache" value="~/.cache/fastembed" autocomplete="off">
 <div class="actions"><button class="run" id="installEmbedding">Install &amp; activate model</button><button id="loadCachedEmbedding" type="button">Load cached model</button><span class="meta" id="embeddingInstallResult">No embedding model loaded.</span></div>
+</div>
+<div class="panel" id="ragWorkspacePanel">
+<div class="actions"><strong>RAG Knowledge Workspace</strong><span class="meta">Local SQLite · source metadata · OCR</span></div>
+<p class="meta">Add text or upload a document. PDF, DOCX, PPTX, XLSX, CSV, TXT, Markdown, HTML and common image formats are supported. Scanned PDFs and images use local Tesseract OCR. Files are processed locally and are not sent to an external service.</p>
+<label for="ragTextTitle">Text/document title</label><input id="ragTextTitle" maxlength="240" value="My knowledge note" autocomplete="off">
+<label for="ragTextContent">Paste text</label><textarea id="ragTextContent" style="min-height:120px" placeholder="Paste knowledge, notes, specifications or source text here…"></textarea>
+<div class="actions"><button class="run" id="ragAddText" type="button">Add text to RAG</button></div>
+<label for="ragFileInput">Upload documents (up to 10 files)</label><input id="ragFileInput" type="file" multiple accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.markdown,.html,.htm,.json,.yaml,.yml,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp">
+<div class="actions"><label style="margin:0"><input id="ragOcrEnabled" type="checkbox" checked> OCR scanned PDF/image pages</label><label for="ragOcrLanguages" style="margin:0 0 0 12px">OCR languages</label><select id="ragOcrLanguages" style="width:auto"><option value="tur+eng">Turkish + English</option><option value="eng">English</option></select><button id="ragUploadFile" type="button">Upload and index</button></div>
+<div class="actions"><button class="run" id="ragSeedDemo" type="button">Install sample vector database</button><span class="meta">Creates a persistent 5-document demo corpus and real vectors. If no model is active, this explicit action downloads the default multilingual MiniLM model first.</span></div>
+<div class="actions"><div style="flex:1"><label for="ragSearchQuery">Search your knowledge base</label><input id="ragSearchQuery" placeholder="Ask a question or search for a concept"></div><div><label for="ragSearchMode">Retrieval mode</label><select id="ragSearchMode"><option value="hybrid">Hybrid</option><option value="semantic">Semantic</option><option value="lexical">Lexical</option></select></div><button class="run" id="ragSearch" type="button">Search</button></div>
+<pre id="ragWorkspaceResult">No document operation performed.</pre>
+<strong>Indexed documents</strong><div id="ragDocumentList" class="meta">Loading documents…</div>
 </div>
 <div class="panel" id="e2ePanel">
 <div class="actions"><strong>Browser E2E Playground</strong><span class="meta">Real Selfmemo APIs · isolated temporary SQLite · no fixture success</span></div>
@@ -1780,6 +1900,56 @@ $("installEmbedding").onclick=async()=>{
   }catch(error){$("embeddingStatus").textContent="Install failed";$("embeddingInstallResult").textContent=JSON.stringify(error,null,2);sendClientDiagnostic("embedding_install_failed",{message:error.message||String(error)});await refreshDiagnostics();}
   finally{button.disabled=false}
 };
+
+async function refreshRagDocuments(){
+ try{
+  const data=await request("/api/rag/documents"),host=$("ragDocumentList");host.replaceChildren();
+  if(!data.documents.length){host.textContent="No documents indexed yet.";return}
+  for(const doc of data.documents){
+   const row=document.createElement("div");row.style.cssText="display:flex;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid #e2e7ec;padding:9px 0";
+   const details=document.createElement("div");details.style.minWidth="0";
+   const name=document.createElement("strong");name.textContent=doc.metadata?.source_name||doc.id;details.append(name);
+   const meta=document.createElement("div");meta.textContent=doc.character_count+" chars · "+doc.chunk_count+" chunks · "+(doc.metadata?.extraction_method||"text");details.append(meta);
+   if(doc.metadata?.ocr_pages?.length){const ocr=document.createElement("div");ocr.textContent="OCR pages: "+doc.metadata.ocr_pages.join(", ");details.append(ocr)}
+   const remove=document.createElement("button");remove.type="button";remove.textContent="Delete";remove.onclick=async()=>{if(!confirm("Delete this document and its indexed vectors?"))return;try{await request("/api/action",{operation:"rag.delete_document",args:{document_id:doc.id}});await refreshRagDocuments();$("ragWorkspaceResult").textContent="Document deleted: "+doc.id}catch(e){$("ragWorkspaceResult").textContent=JSON.stringify(e,null,2)}};
+   row.append(details,remove);host.append(row);
+  }
+ }catch(error){$("ragDocumentList").textContent=error.message||String(error)}
+}
+$("ragAddText").onclick=async()=>{
+ const button=$("ragAddText");button.disabled=true;
+ try{const result=await request("/api/rag/text",{title:$("ragTextTitle").value,text:$("ragTextContent").value});$("ragWorkspaceResult").textContent=JSON.stringify(result.result,null,2);$("ragTextContent").value="";await refreshRagDocuments()}
+ catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2)}
+ finally{button.disabled=false}
+};
+$("ragUploadFile").onclick=async()=>{
+ const files=Array.from($("ragFileInput").files);if(!files.length){$("ragWorkspaceResult").textContent="Choose one or more files first.";return}
+ if(files.length>10){$("ragWorkspaceResult").textContent="Upload at most 10 files per batch.";return}
+ const button=$("ragUploadFile");button.disabled=true;const results=[];
+ try{
+  for(const file of files){
+   $("ragWorkspaceResult").textContent="Extracting and indexing "+file.name+"…";
+   const form=new FormData();form.append("file",file,file.name);form.append("ocr_enabled",String($("ragOcrEnabled").checked));form.append("ocr_languages",$("ragOcrLanguages").value);
+   const response=await fetch("/api/rag/upload",{method:"POST",body:form}),data=await response.json();if(!response.ok)throw {filename:file.name,...data};
+   results.push({filename:file.name,result:data.result});
+  }
+  $("ragWorkspaceResult").textContent=JSON.stringify(results,null,2);$("ragFileInput").value="";await refreshRagDocuments();
+ }catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2);await refreshRagDocuments()}
+ finally{button.disabled=false}
+};
+$("ragSeedDemo").onclick=async()=>{
+ const button=$("ragSeedDemo");if(!confirm("Create a persistent sample corpus and download the default multilingual embedding model if it is not cached?"))return;
+ button.disabled=true;$("ragWorkspaceResult").textContent="Preparing model and building the sample vector database…";
+ try{const result=await request("/api/rag/seed",{});$("ragWorkspaceResult").textContent=JSON.stringify(result.result,null,2);$("embeddingStatus").textContent="Active";await refresh();await refreshRagDocuments()}
+ catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2)}
+ finally{button.disabled=false}
+};
+$("ragSearch").onclick=async()=>{
+ const query=$("ragSearchQuery").value.trim();if(!query){$("ragWorkspaceResult").textContent="Enter a search query.";return}
+ const mode=$("ragSearchMode").value,operation=mode==="semantic"?"rag.search_semantic":mode==="hybrid"?"rag.search_hybrid":"rag.search";
+ try{const result=await request("/api/action",{operation,args:{query,limit:10}});$("ragWorkspaceResult").textContent=JSON.stringify(result.result,null,2)}
+ catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2)}
+};
 $("clearChat").onclick=()=>{chatMessages=[];$("chatMessages").replaceChildren();$("chatMessages").textContent="Conversation cleared."; $("chatConnection").textContent="Not connected";$("chatMeta").textContent="Conversation is held in memory only."};
 $("chatInput").addEventListener("keydown",event=>{if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendChatMessage()}});
 async function loadE2EPlayground(){
@@ -1813,7 +1983,7 @@ $("downloadDiagnostics").onclick=async()=>{const d=await request("/api/diagnosti
 $("clearDiagnostics").onclick=async()=>{await request("/api/diagnostics/clear",{});$("diagnostics").textContent="Diagnostics cleared.";};
 $("operation").onchange=loadExample;$("refresh").onclick=refresh;
 $("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);sendClientDiagnostic("invalid_operation_json",{message:e.message});return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","learning.retract_rule","learning.resolve_rule_conflict","rag.cutover_embedding_space","rag.rollback_embedding_space"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true)||(op==="rag.migrate_embedding_space"&&args.dry_run===false);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false;await refreshDiagnostics()}};
-(async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh();await refreshDiagnostics();await loadE2EPlayground()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
+(async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh();await refreshDiagnostics();await loadE2EPlayground();await refreshRagDocuments()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
 </script></body></html>"""
 
 
@@ -1908,6 +2078,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, features)
         elif self.path == "/api/diagnostics":
             self._send(200, self.server.state.diagnostics())
+        elif self.path == "/api/rag/documents":
+            self._send(200, {"documents": self.server.state.list_rag_documents()})
         elif self.path == "/api/e2e/catalog":
             self._send(200, {
                 "execution": "browser_http_real_core_api_isolated_sqlite",
@@ -1929,7 +2101,50 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.state.clear_diagnostics()
             self._send(200, {"ok": True, "cleared": True})
             return
-        if self.path not in {"/api/action", "/api/diagnostics/client", "/api/e2e/run"}:
+        if self.path == "/api/rag/upload":
+            if self.headers.get_content_type() != "multipart/form-data":
+                self._send(415, {"error": "multipart/form-data required"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send(400, {"error": "invalid content length"})
+                return
+            if length <= 0 or length > _MAX_UPLOAD_BODY:
+                self._send(413, {"error": "upload exceeds the 25 MiB limit"})
+                return
+            request_id = self.headers.get("X-Request-ID") or str(uuid4())
+            try:
+                raw = self.rfile.read(length)
+                mime_header = ("Content-Type: " + self.headers.get("Content-Type", "") + "\r\nMIME-Version: 1.0\r\n\r\n").encode("ascii")
+                message = BytesParser(policy=email_policy).parsebytes(mime_header + raw)
+                parts = [part for part in message.iter_parts() if part.get_content_disposition() == "form-data"]
+                files = [part for part in parts if part.get_filename()]
+                if len(files) != 1:
+                    raise ValueError("exactly one file must be uploaded per request")
+                file_part = files[0]
+                filename = file_part.get_filename()
+                file_bytes = file_part.get_payload(decode=True) or b""
+                fields = {part.get_param("name", header="content-disposition"): part.get_content() for part in parts if not part.get_filename()}
+                result = self.server.state.add_rag_file(
+                    filename, file_bytes,
+                    ocr_enabled=fields.get("ocr_enabled", "true").casefold() != "false",
+                    ocr_languages=fields.get("ocr_languages", "tur+eng"),
+                )
+                self.server.state.record_diagnostic(
+                    layer="api", event="rag_file_ingested", request_id=request_id,
+                    details={"filename": filename, "document_id": result["report"].document_id},
+                )
+                self._send(200, {"ok": True, "result": _jsonable(result)}, request_id=request_id)
+            except Exception as exc:
+                self.server.state.record_diagnostic(
+                    layer="python", event="rag_file_ingest_failed", request_id=request_id,
+                    details={"error": type(exc).__name__, "message": exc},
+                )
+                self._send(400, {"ok": False, "error": type(exc).__name__,
+                                 "message": ConsoleState._redact_diagnostic_text(exc)}, request_id=request_id)
+            return
+        if self.path not in {"/api/action", "/api/diagnostics/client", "/api/e2e/run", "/api/rag/text", "/api/rag/seed"}:
             self._send(404, {"error": "not found"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -1948,6 +2163,14 @@ class _Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise TypeError("JSON body must be an object")
+            if self.path == "/api/rag/text":
+                result = self.server.state.add_rag_text(payload.get("title", ""), payload.get("text", ""))
+                self._send(200, {"ok": True, "result": _jsonable(result)}, request_id=request_id)
+                return
+            if self.path == "/api/rag/seed":
+                result = self.server.state.seed_sample_vector_database()
+                self._send(200, {"ok": True, "result": _jsonable(result)}, request_id=request_id)
+                return
             if self.path == "/api/e2e/run":
                 scenario = payload.get("scenario")
                 if not isinstance(scenario, str):

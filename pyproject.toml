@@ -19,6 +19,16 @@ selfmemo-web = "selfmemo.web_console:main"
 dev = ["coverage>=7"]
 vector-numpy = ["numpy>=1.26"]
 fastembed = ["fastembed>=0.8"]
+local-rag = [
+    "fastembed>=0.8",
+    "pypdf>=5.0",
+    "pypdfium2>=5.0",
+    "python-docx>=1.1",
+    "python-pptx>=1.0",
+    "openpyxl>=3.1",
+    "Pillow>=10",
+    "pytesseract>=0.3.13",
+]
 sql-postgresql = ["pg8000>=1.31.1"]
 sql-mysql = ["PyMySQL>=1.1.1"]
 sql-all = ["pg8000>=1.31.1", "PyMySQL>=1.1.1"]
