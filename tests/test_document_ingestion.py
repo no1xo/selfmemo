@@ -1,5 +1,6 @@
 from __future__ import annotations
 import io
+import importlib.util
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,6 +34,7 @@ class DocumentIngestionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "25 MiB"):
             extract_document("large.txt", b"x" * (MAX_FILE_BYTES + 1))
 
+    @unittest.skipUnless(importlib.util.find_spec("fitz"), "PyMuPDF extra is not installed")
     def test_pdf_native_text_has_page_provenance(self):
         import fitz
         pdf = fitz.open()
@@ -45,6 +47,7 @@ class DocumentIngestionTests(unittest.TestCase):
         self.assertIn("native PDF text extraction", result.text)
         self.assertEqual(result.metadata["page_count"], 1)
 
+    @unittest.skipUnless(importlib.util.find_spec("fitz") and importlib.util.find_spec("PIL"), "PDF/OCR extras are not installed")
     def test_scanned_pdf_routes_page_to_ocr(self):
         import fitz
         pdf = fitz.open()
@@ -57,6 +60,7 @@ class DocumentIngestionTests(unittest.TestCase):
         self.assertEqual(result.metadata["ocr_pages"], [1])
         self.assertEqual(result.metadata["extraction_method"], "ocr")
 
+    @unittest.skipUnless(importlib.util.find_spec("docx"), "python-docx extra is not installed")
     def test_docx_paragraphs_and_tables(self):
         from docx import Document
         doc = Document()
@@ -70,6 +74,7 @@ class DocumentIngestionTests(unittest.TestCase):
         self.assertIn("Project specification paragraph", result.text)
         self.assertIn("field | value", result.text)
 
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow extra is not installed")
     def test_image_ocr(self):
         from PIL import Image
         buffer = io.BytesIO()
