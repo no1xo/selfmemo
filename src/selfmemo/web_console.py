@@ -1645,6 +1645,19 @@ pre{
 <label for="embeddingCache">Local model cache directory</label><input id="embeddingCache" value="~/.cache/fastembed" autocomplete="off">
 <div class="actions"><button class="run" id="installEmbedding">Install &amp; activate model</button><button id="loadCachedEmbedding" type="button">Load cached model</button><span class="meta" id="embeddingInstallResult">No embedding model loaded.</span></div>
 </div>
+<div class="panel" id="ragWorkspacePanel">
+<div class="actions"><strong>RAG Knowledge Workspace</strong><span class="meta">Local SQLite · source metadata · OCR</span></div>
+<p class="meta">Add text or upload a document. PDF, DOCX, PPTX, XLSX, CSV, TXT, Markdown, HTML and common image formats are supported. Scanned PDFs and images use local Tesseract OCR. Files are processed locally and are not sent to an external service.</p>
+<label for="ragTextTitle">Text/document title</label><input id="ragTextTitle" maxlength="240" value="My knowledge note" autocomplete="off">
+<label for="ragTextContent">Paste text</label><textarea id="ragTextContent" style="min-height:120px" placeholder="Paste knowledge, notes, specifications or source text here…"></textarea>
+<div class="actions"><button class="run" id="ragAddText" type="button">Add text to RAG</button></div>
+<label for="ragFileInput">Upload a document (one file per upload)</label><input id="ragFileInput" type="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.markdown,.html,.htm,.json,.yaml,.yml,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp">
+<div class="actions"><label style="margin:0"><input id="ragOcrEnabled" type="checkbox" checked> OCR scanned PDF/image pages</label><label for="ragOcrLanguages" style="margin:0 0 0 12px">OCR languages</label><select id="ragOcrLanguages" style="width:auto"><option value="tur+eng">Turkish + English</option><option value="eng">English</option><option value="deu+eng">German + English</option></select><button id="ragUploadFile" type="button">Upload and index</button></div>
+<div class="actions"><button class="run" id="ragSeedDemo" type="button">Install sample vector database</button><span class="meta">Creates a persistent 5-document demo corpus and real vectors. If no model is active, this explicit action downloads the default multilingual MiniLM model first.</span></div>
+<div class="actions"><div style="flex:1"><label for="ragSearchQuery">Search your knowledge base</label><input id="ragSearchQuery" placeholder="Ask a question or search for a concept"></div><div><label for="ragSearchMode">Retrieval mode</label><select id="ragSearchMode"><option value="hybrid">Hybrid</option><option value="semantic">Semantic</option><option value="lexical">Lexical</option></select></div><button class="run" id="ragSearch" type="button">Search</button></div>
+<pre id="ragWorkspaceResult">No document operation performed.</pre>
+<strong>Indexed documents</strong><div id="ragDocumentList" class="meta">Loading documents…</div>
+</div>
 <div class="panel" id="e2ePanel">
 <div class="actions"><strong>Browser E2E Playground</strong><span class="meta">Real Selfmemo APIs · isolated temporary SQLite · no fixture success</span></div>
 <p class="meta">Each scenario starts from an isolated database, executes a complete core workflow, checks explicit assertions, and removes its temporary data. External model, hardware, and independent human-review checks are not represented as passed.</p>
@@ -1844,6 +1857,51 @@ $("installEmbedding").onclick=async()=>{
   }catch(error){$("embeddingStatus").textContent="Install failed";$("embeddingInstallResult").textContent=JSON.stringify(error,null,2);sendClientDiagnostic("embedding_install_failed",{message:error.message||String(error)});await refreshDiagnostics();}
   finally{button.disabled=false}
 };
+
+async function refreshRagDocuments(){
+ try{
+  const data=await request("/api/rag/documents"),host=$("ragDocumentList");host.replaceChildren();
+  if(!data.documents.length){host.textContent="No documents indexed yet.";return}
+  for(const doc of data.documents){
+   const row=document.createElement("div");row.style.cssText="display:flex;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid #e2e7ec;padding:9px 0";
+   const details=document.createElement("div");details.style.minWidth="0";
+   const name=document.createElement("strong");name.textContent=doc.metadata?.source_name||doc.id;details.append(name);
+   const meta=document.createElement("div");meta.textContent=doc.character_count+" chars · "+doc.chunk_count+" chunks · "+(doc.metadata?.extraction_method||"text");details.append(meta);
+   if(doc.metadata?.ocr_pages?.length){const ocr=document.createElement("div");ocr.textContent="OCR pages: "+doc.metadata.ocr_pages.join(", ");details.append(ocr)}
+   const remove=document.createElement("button");remove.type="button";remove.textContent="Delete";remove.onclick=async()=>{if(!confirm("Delete this document and its indexed vectors?"))return;try{await request("/api/action",{operation:"rag.delete_document",args:{document_id:doc.id}});await refreshRagDocuments();$("ragWorkspaceResult").textContent="Document deleted: "+doc.id}catch(e){$("ragWorkspaceResult").textContent=JSON.stringify(e,null,2)}};
+   row.append(details,remove);host.append(row);
+  }
+ }catch(error){$("ragDocumentList").textContent=error.message||String(error)}
+}
+$("ragAddText").onclick=async()=>{
+ const button=$("ragAddText");button.disabled=true;
+ try{const result=await request("/api/rag/text",{title:$("ragTextTitle").value,text:$("ragTextContent").value});$("ragWorkspaceResult").textContent=JSON.stringify(result.result,null,2);$("ragTextContent").value="";await refreshRagDocuments()}
+ catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2)}
+ finally{button.disabled=false}
+};
+$("ragUploadFile").onclick=async()=>{
+ const file=$("ragFileInput").files[0];if(!file){$("ragWorkspaceResult").textContent="Choose a file first.";return}
+ const button=$("ragUploadFile");button.disabled=true;$("ragWorkspaceResult").textContent="Extracting and indexing "+file.name+"…";
+ try{
+  const form=new FormData();form.append("file",file,file.name);form.append("ocr_enabled",String($("ragOcrEnabled").checked));form.append("ocr_languages",$("ragOcrLanguages").value);
+  const response=await fetch("/api/rag/upload",{method:"POST",body:form}),data=await response.json();if(!response.ok)throw data;
+  $("ragWorkspaceResult").textContent=JSON.stringify(data.result,null,2);$("ragFileInput").value="";await refreshRagDocuments();
+ }catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2)}
+ finally{button.disabled=false}
+};
+$("ragSeedDemo").onclick=async()=>{
+ const button=$("ragSeedDemo");if(!confirm("Create a persistent sample corpus and download the default multilingual embedding model if it is not cached?"))return;
+ button.disabled=true;$("ragWorkspaceResult").textContent="Preparing model and building the sample vector database…";
+ try{const result=await request("/api/rag/seed",{});$("ragWorkspaceResult").textContent=JSON.stringify(result.result,null,2);$("embeddingStatus").textContent="Active";await refresh();await refreshRagDocuments()}
+ catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2)}
+ finally{button.disabled=false}
+};
+$("ragSearch").onclick=async()=>{
+ const query=$("ragSearchQuery").value.trim();if(!query){$("ragWorkspaceResult").textContent="Enter a search query.";return}
+ const mode=$("ragSearchMode").value,operation=mode==="semantic"?"rag.search_semantic":mode==="hybrid"?"rag.search_hybrid":"rag.search";
+ try{const result=await request("/api/action",{operation,args:{query,limit:10}});$("ragWorkspaceResult").textContent=JSON.stringify(result.result,null,2)}
+ catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2)}
+};
 $("clearChat").onclick=()=>{chatMessages=[];$("chatMessages").replaceChildren();$("chatMessages").textContent="Conversation cleared."; $("chatConnection").textContent="Not connected";$("chatMeta").textContent="Conversation is held in memory only."};
 $("chatInput").addEventListener("keydown",event=>{if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendChatMessage()}});
 async function loadE2EPlayground(){
@@ -1877,7 +1935,7 @@ $("downloadDiagnostics").onclick=async()=>{const d=await request("/api/diagnosti
 $("clearDiagnostics").onclick=async()=>{await request("/api/diagnostics/clear",{});$("diagnostics").textContent="Diagnostics cleared.";};
 $("operation").onchange=loadExample;$("refresh").onclick=refresh;
 $("execute").onclick=async()=>{let args;try{args=JSON.parse($("args").value)}catch(e){$("result").textContent=String(e);sendClientDiagnostic("invalid_operation_json",{message:e.message});return}const op=$("operation").value;const destructive=["memory.forget","memory.prune_expired","rag.delete_document","vector.delete_document","learning.retract_rule","learning.resolve_rule_conflict","rag.cutover_embedding_space","rag.rollback_embedding_space"].includes(op)||(op==="rag.audit_vector_consistency"&&args.repair===true)||(op==="rag.migrate_embedding_space"&&args.dry_run===false);if(destructive&&!window.confirm("This operation mutates or deletes local test data. Continue?"))return;const b=$("execute");b.disabled=true;try{const out=await request("/api/action",{operation:op,args});$("result").textContent=JSON.stringify(out,null,2)}catch(e){$("result").textContent=JSON.stringify(e,null,2)}finally{b.disabled=false;await refreshDiagnostics()}};
-(async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh();await refreshDiagnostics();await loadE2EPlayground()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
+(async()=>{try{features=await request("/api/features");selected=features[0].id;renderNav();selectFeature(selected);await refresh();await refreshDiagnostics();await loadE2EPlayground();await refreshRagDocuments()}catch(e){$("status").textContent=JSON.stringify(e,null,2)}})();
 </script></body></html>"""
 
 
