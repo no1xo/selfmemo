@@ -11,6 +11,8 @@ import hashlib
 from html.parser import HTMLParser
 import io
 from pathlib import PurePath
+import re
+import zipfile
 from typing import Any
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -54,6 +56,24 @@ class _VisibleHTML(HTMLParser):
             self.parts.append(data.strip())
 
 
+def _validate_office_archive(payload: bytes) -> None:
+    """Reject suspiciously large or highly compressed OOXML archives."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            entries = archive.infolist()
+            if len(entries) > 10_000:
+                raise ValueError("office document contains too many archive entries")
+            expanded = sum(item.file_size for item in entries)
+            if expanded > 200 * 1024 * 1024:
+                raise ValueError("office document expands beyond the 200 MiB safety limit")
+            if any(item.file_size > 1_000_000 and item.compress_size == 0 for item in entries):
+                raise ValueError("office document contains an invalid compressed entry")
+            if any(item.compress_size and item.file_size / item.compress_size > 1_000 for item in entries):
+                raise ValueError("office document contains a suspicious compression ratio")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("office document is not a valid OOXML archive") from exc
+
+
 def _bounded(text: str) -> str:
     text = text.strip()
     if len(text) > MAX_EXTRACTED_CHARS:
@@ -82,6 +102,8 @@ def _ocr_image(image: Any, languages: str) -> str:
             "Tesseract OCR is unavailable; install tesseract-ocr and the requested language packs"
         ) from exc
     requested = [item.strip() for item in languages.split("+") if item.strip()]
+    if not requested or len(requested) > 5 or any(not re.fullmatch(r"[A-Za-z0-9_]{2,16}", item) for item in requested):
+        raise ValueError("OCR languages must be valid Tesseract language codes")
     missing = sorted(set(requested) - available)
     if missing:
         raise RuntimeError("Tesseract language packs are missing: " + ", ".join(missing))
@@ -113,6 +135,8 @@ def extract_document(
     ocr_pages: list[int] = []
     native_pages = False
     chunks: list[str] = []
+    slide_count = 0
+    sheet_count = 0
 
     if suffix == ".pdf":
         try:
@@ -130,6 +154,9 @@ def extract_document(
                 if len(text) >= 30:
                     native_pages = True
                 if len(text) < 30 and ocr_enabled:
+                    estimated_pixels = (page.rect.width * 200 / 72) * (page.rect.height * 200 / 72)
+                    if estimated_pixels > 40_000_000:
+                        raise ValueError(f"PDF page {index + 1} exceeds the 40-megapixel OCR safety limit")
                     pixmap = page.get_pixmap(dpi=200, alpha=False)
                     from PIL import Image
                     image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
@@ -150,12 +177,15 @@ def extract_document(
         except ImportError as exc:
             raise RuntimeError("image OCR requires Pillow; install selfmemo[local-rag]") from exc
         with Image.open(io.BytesIO(payload)) as image:
+            if image.width * image.height > 40_000_000:
+                raise ValueError("image exceeds the 40-megapixel OCR safety limit")
             image.load()
             chunks.append(_ocr_image(image.convert("RGB"), ocr_languages))
         method = "ocr"
         page_count = 1
         ocr_pages = [1]
     elif suffix == ".docx":
+        _validate_office_archive(payload)
         from docx import Document as DocxDocument
         doc = DocxDocument(io.BytesIO(payload))
         chunks.extend(p.text for p in doc.paragraphs if p.text.strip())
@@ -164,6 +194,7 @@ def extract_document(
                 chunks.append(" | ".join(cell.text.strip() for cell in row.cells))
         method = "docx_text"
     elif suffix == ".pptx":
+        _validate_office_archive(payload)
         from pptx import Presentation
         presentation = Presentation(io.BytesIO(payload))
         page_count = 0
@@ -182,6 +213,7 @@ def extract_document(
                 chunks.append(f"[Slide {slide_index}]\n" + "\n".join(values))
         method = "pptx_text"
     elif suffix == ".xlsx":
+        _validate_office_archive(payload)
         from openpyxl import load_workbook
         workbook = load_workbook(io.BytesIO(payload), read_only=True, data_only=True)
         try:

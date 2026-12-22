@@ -51,7 +51,7 @@ jobs:
       - name: Install complete local RAG dependencies
         run: python -m pip install -e ".[local-rag]"
       - name: Test document extraction, OCR routing, workspace and sample vectors
-        run: python -m unittest tests.test_document_ingestion -v
+        run: python -m unittest discover -s tests -p 'test_document_ingestion.py' -v
 
   sqlite-numpy-cache:
     runs-on: ubuntu-latest
