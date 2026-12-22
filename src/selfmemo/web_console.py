@@ -1471,7 +1471,9 @@ function chatArgs(){
   const base_url=$("chatBaseUrl").value.trim();
   const model=$("chatModel").value.trim();
   if(!base_url||!model)throw new Error("API Base URL and Model ID are required.");
-  const temperature=Number($("chatTemperature").value),max_tokens=Number($("chatMaxTokens").value);\n  if(!Number.isFinite(temperature)||temperature<0||temperature>2||!Number.isInteger(max_tokens)||max_tokens<1)throw new Error("Temperature must be 0–2 and Max Tokens must be a positive integer.");\n  return {base_url,model,api_key:$("chatApiKey").value,system_prompt:$("chatSystem").value||null,temperature,max_tokens};
+  const temperature=Number($("chatTemperature").value),max_tokens=Number($("chatMaxTokens").value);
+  if(!Number.isFinite(temperature)||temperature<0||temperature>2||!Number.isInteger(max_tokens)||max_tokens<1)throw new Error("Temperature must be 0–2 and Max Tokens must be a positive integer.");
+  return {base_url,model,api_key:$("chatApiKey").value,system_prompt:$("chatSystem").value||null,temperature,max_tokens};
 }
 async function sendChatMessage(){
   const input=$("chatInput"),content=input.value.trim();
