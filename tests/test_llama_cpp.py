@@ -10,6 +10,7 @@ class ServerState:
     def __init__(self):
         self.requests = []
         self.status = 200
+        self.models = {"object": "list", "data": [{"id": "test-model"}]}
         self.body = {
             "object": "chat.completion",
             "model": "test-model",
@@ -20,6 +21,15 @@ class ServerState:
 
 class Handler(BaseHTTPRequestHandler):
     state = None
+
+    def do_GET(self):
+        self.state.requests.append((self.path, self.headers, None))
+        body = json.dumps(self.state.models).encode()
+        self.send_response(self.state.status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -55,6 +65,7 @@ class LlamaCppGenerationProviderTests(unittest.TestCase):
     def setUp(self):
         self.state.requests.clear()
         self.state.status = 200
+        self.state.models = {"object": "list", "data": [{"id": "test-model"}]}
         self.state.body = {
             "object": "chat.completion", "model": "test-model",
             "choices": [{"message": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"}],
@@ -73,6 +84,13 @@ class LlamaCppGenerationProviderTests(unittest.TestCase):
         self.assertEqual(response.model, "test-model")
         self.assertEqual(response.usage["total_tokens"], 5)
         self.assertEqual(self.state.requests[0][0], "/v1/chat/completions")
+
+    def test_lists_models_and_authenticates_connection_probe(self):
+        provider = self.provider(base_url=self.url + "/v1", api_key="test-secret")
+        self.assertEqual(provider.list_models(), ("test-model",))
+        path, headers, _payload = self.state.requests[0]
+        self.assertEqual(path, "/v1/models")
+        self.assertEqual(headers.get("Authorization"), "Bearer test-secret")
 
     def test_maps_multi_turn_messages_and_v1_base_url(self):
         provider = self.provider(base_url=self.url + "/v1", model="configured-model")
