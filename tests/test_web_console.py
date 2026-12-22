@@ -1043,10 +1043,11 @@ class BrowserE2EPlaygroundTests(unittest.TestCase):
                     )
                     context_messages = [
                         item["content"] for item in request["payload"]["messages"]
-                        if item["role"] == "user"
+                        if item["role"] == "system"
                     ]
                     context_payload = json.loads(
-                        next(item for item in context_messages if '"retrieved_context"' in item)
+                        next(item.split("\\n", 1)[1] for item in context_messages
+                             if '"retrieved_context"' in item)
                     )
                     self.assertTrue(any(
                         record["source"] == "learned_guidance"
