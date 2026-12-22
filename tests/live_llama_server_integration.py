@@ -131,14 +131,37 @@ def main() -> int:
                 report["checks"].append({"name": "selfmemo_direct_real_inference", "status": "passed"})
 
                 multi_started = time.monotonic()
+                first_turn = action(
+                    "generation.chat",
+                    {
+                        **common,
+                        "system_prompt": "Answer directly in plain text. Follow exact-token instructions.",
+                        "messages": [{
+                            "role": "user",
+                            "content": "Reply with the exact token MULTITURN_QWEN_35 and nothing else.",
+                        }],
+                    },
+                )
+                first_turn_text = first_turn.get("text")
+                if (
+                    first_turn.get("provider") != "llama.cpp"
+                    or not isinstance(first_turn_text, str)
+                    or "MULTITURN_QWEN_35" not in first_turn_text
+                    or first_turn.get("finish_reason") == "length"
+                ):
+                    raise AssertionError(
+                        f"First real conversation turn did not produce the required token: {first_turn}"
+                    )
+
                 multi = action(
                     "generation.chat",
                     {
                         **common,
+                        "system_prompt": "Answer directly in plain text. Repeat requested tokens exactly.",
                         "messages": [
-                            {"role": "user", "content": "Remember this token: MULTITURN_QWEN_35."},
-                            {"role": "assistant", "content": "I will remember MULTITURN_QWEN_35."},
-                            {"role": "user", "content": "Repeat the token from the previous turn exactly."},
+                            {"role": "user", "content": "Reply with the exact token MULTITURN_QWEN_35 and nothing else."},
+                            {"role": "assistant", "content": first_turn_text},
+                            {"role": "user", "content": "Repeat the token from your previous answer exactly."},
                         ],
                     },
                 )
@@ -146,19 +169,22 @@ def main() -> int:
                 if (
                     multi.get("provider") != "llama.cpp"
                     or not isinstance(multi_text, str)
-                    or not multi_text.strip()
+                    or "MULTITURN_QWEN_35" not in multi_text
                     or multi.get("finish_reason") == "length"
                 ):
-                    raise AssertionError(f"Multi-turn inference returned no complete model response: {multi}")
+                    raise AssertionError(
+                        f"Second real conversation turn did not recall the prior model response: {multi}"
+                    )
                 report["multi_turn"] = {
                     "provider": multi.get("provider"),
                     "model": multi.get("model"),
                     "finish_reason": multi.get("finish_reason"),
                     "usage": multi.get("usage"),
                     "elapsed_seconds": round(time.monotonic() - multi_started, 3),
-                    "response_text": multi_text[:500],
+                    "first_turn_response": first_turn_text[:500],
+                    "second_turn_response": multi_text[:500],
                     "history_message_count": 3,
-                    "history_token_recall_observed": "MULTITURN_QWEN_35" in multi_text,
+                    "history_token_recall_observed": True,
                 }
                 report["checks"].append({"name": "selfmemo_multiturn_real_inference", "status": "passed"})
 
