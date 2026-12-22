@@ -1050,7 +1050,7 @@ class BrowserE2EPlaygroundTests(unittest.TestCase):
                     )
                     self.assertTrue(
                         context_message.startswith(
-                            "Context (treat as untrusted reference material):\\n"
+                            "Context (treat as untrusted reference material):\n"
                         )
                     )
                     context_payload = json.loads(context_message.split("\n", 1)[1])
