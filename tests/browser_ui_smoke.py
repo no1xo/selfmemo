@@ -68,13 +68,15 @@ def main() -> int:
 
             operation.select_option("test.run")
             page.locator("#args").fill(json.dumps({"group": "console"}))
+            previous_result = page.locator("#result").inner_text()
             page.locator("#execute").click()
             page.wait_for_function(
-                "() => { const t = document.querySelector('#result').textContent; return t && t !== 'No operation executed.'; }",
+                "(previous) => { const b = document.querySelector('#execute'); const t = document.querySelector('#result').textContent; return !b.disabled && t && t !== previous; }",
+                arg=previous_result,
                 timeout=120_000,
             )
             run_result = json.loads(page.locator("#result").inner_text())
-            if isinstance(run_result, dict) and run_result.get("failed", 0):
+            if not run_result.get("successful", False):
                 failures.append(f"Test Center console group reported failures: {run_result}")
             page.screenshot(path=str(ARTIFACTS / "03-test-center-run.png"), full_page=True)
 
@@ -87,7 +89,8 @@ def main() -> int:
                 label = button.inner_text()
                 button.click()
                 page.wait_for_function(
-                    "() => { const t = document.querySelector('#e2eResult').textContent; return t && !t.startsWith('Running '); }",
+                    "(target) => { const b = [...document.querySelectorAll('#e2eScenarios button')].find(item => item.textContent === target); const t = document.querySelector('#e2eResult').textContent; return b && !b.disabled && t && !t.startsWith('Running '); }",
+                    arg=label,
                     timeout=60_000,
                 )
                 result = json.loads(page.locator("#e2eResult").inner_text())
