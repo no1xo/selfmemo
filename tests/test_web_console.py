@@ -353,7 +353,7 @@ class WebConsoleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             state = ConsoleState(Path(directory))
             try:
-                task = "write parser tests malformed input"
+                task = "parser tests malformed input"
                 experience = state.dispatch("learning.observe", {
                     "task": task,
                     "input_text": "Create parser tests.",
