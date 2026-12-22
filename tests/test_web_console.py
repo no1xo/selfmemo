@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from selfmemo.web_console import ConsoleState, _FEATURES, _loopback_host
+from selfmemo.web_console import ConsoleState, _FEATURES, _loopback_host, _run_e2e_scenario
 
 
 class WebConsoleTests(unittest.TestCase):
@@ -636,6 +636,41 @@ class WebConsoleTests(unittest.TestCase):
                 self.assertEqual(state.embedding_provider.space.version, "1")
             finally:
                 state.close()
+
+
+
+
+
+class BrowserE2EPlaygroundTests(unittest.TestCase):
+    def test_learning_feedback_persists_across_sqlite_reopen(self) -> None:
+        result = _run_e2e_scenario("learning_feedback_persistence")
+        self.assertEqual(result["status"], "passed", result)
+        self.assertEqual(len(result["assertions"]), 1)
+
+    def test_memory_persistence_and_recall(self) -> None:
+        result = _run_e2e_scenario("memory_persistence")
+        self.assertEqual(result["status"], "passed", result)
+        self.assertEqual(len(result["assertions"]), 2)
+
+    def test_rag_ingestion_and_retrieval_uses_real_core_api(self) -> None:
+        result = _run_e2e_scenario("rag_ingest_retrieve")
+        self.assertEqual(result["status"], "passed", result)
+        self.assertEqual(len(result["assertions"]), 2)
+
+    def test_evidence_gate_abstains_without_verified_evidence(self) -> None:
+        result = _run_e2e_scenario("evidence_abstention")
+        self.assertEqual(result["status"], "passed", result)
+        self.assertEqual(len(result["assertions"]), 2)
+
+    def test_all_core_scenarios_are_isolated_and_pass(self) -> None:
+        result = _run_e2e_scenario("all_core")
+        self.assertEqual(result["status"], "passed", result)
+        self.assertEqual(result["summary"], {"scenarios": 4, "passed": 4, "failed": 0})
+
+    def test_unknown_scenario_fails_closed(self) -> None:
+        result = _run_e2e_scenario("../../arbitrary")
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["error"], "unknown E2E scenario")
 
 
 
