@@ -345,6 +345,101 @@ class WebConsoleTests(unittest.TestCase):
             finally:
                 state.close()
 
+    def test_augmented_chat_integrates_persistent_learning_memory_and_rag(self) -> None:
+        from selfmemo.llama_cpp import LlamaCppGenerationProvider
+        from selfmemo.runtime import GenerationResponse
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                task = "write parser tests malformed input"
+                experience = state.dispatch("learning.observe", {
+                    "task": task,
+                    "input_text": "Create parser tests.",
+                    "output_text": "Initial tests cover only valid input.",
+                    "provider": "fixture",
+                    "model": "fixture-model",
+                })
+                state.dispatch("learning.feedback", {
+                    "experience_id": experience.id,
+                    "score": -1.0,
+                    "correction": "Include malformed-input and boundary cases.",
+                })
+                state.dispatch("memory.remember", {
+                    "id": "parser-memory",
+                    "content": "Parser tests should cover malformed input.",
+                    "memory_type": "procedural",
+                })
+                state.dispatch("rag.add_document", {
+                    "id": "parser-guidance",
+                    "text": "Parser tests should cover malformed input and edge cases.",
+                })
+                messages = [
+                    {"role": "user", "content": "Earlier request"},
+                    {"role": "assistant", "content": "Earlier response"},
+                    {"role": "user", "content": task},
+                ]
+                response = GenerationResponse(
+                    text="I will cover malformed input and boundaries.",
+                    provider="llama.cpp",
+                    model="fixture-model",
+                )
+                with patch.object(LlamaCppGenerationProvider, "__init__", return_value=None), patch.object(
+                    LlamaCppGenerationProvider, "generate", return_value=response
+                ) as generate:
+                    result = state.dispatch("generation.chat_augmented", {
+                        "base_url": "http://192.168.1.25:8080/v1",
+                        "model": "fixture-model",
+                        "messages": messages,
+                        "allow_guidance_only": True,
+                    })
+                self.assertFalse(result.abstained)
+                request = generate.call_args.args[0]
+                self.assertEqual(request.messages, tuple(messages))
+                envelope = json.loads(request.context[0])
+                self.assertTrue(any(
+                    item["source"] == "learned_guidance"
+                    for item in envelope["records"]
+                ))
+                self.assertEqual(
+                    envelope["retrieved_context"]["memory"][0]["id"],
+                    "parser-memory",
+                )
+                self.assertEqual(
+                    envelope["retrieved_context"]["rag"][0]["document_id"],
+                    "parser-guidance",
+                )
+                self.assertEqual(
+                    envelope["retrieved_context"]["memory"][0]["trust"],
+                    "unverified_memory",
+                )
+                self.assertEqual(
+                    envelope["retrieved_context"]["rag"][0]["trust"],
+                    "unverified_retrieval",
+                )
+            finally:
+                state.close()
+
+    def test_augmented_chat_fails_closed_without_admissible_context(self) -> None:
+        from selfmemo.llama_cpp import LlamaCppGenerationProvider
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                with patch.object(LlamaCppGenerationProvider, "__init__", return_value=None), patch.object(
+                    LlamaCppGenerationProvider, "generate"
+                ) as generate:
+                    result = state.dispatch("generation.chat_augmented", {
+                        "base_url": "http://192.168.1.25:8080/v1",
+                        "model": "fixture-model",
+                        "messages": [{"role": "user", "content": "Unsupported factual question"}],
+                    })
+                self.assertTrue(result.abstained)
+                self.assertIsNone(result.response)
+                generate.assert_not_called()
+            finally:
+                state.close()
+
     def test_generation_models_dispatch_uses_user_endpoint_and_api_key(self) -> None:
         from selfmemo.llama_cpp import LlamaCppGenerationProvider
 
