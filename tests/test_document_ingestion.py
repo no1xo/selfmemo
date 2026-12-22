@@ -1,6 +1,7 @@
 from __future__ import annotations
 import io
 import importlib.util
+import shutil
 import tempfile
 from pathlib import Path
 import unittest
@@ -76,6 +77,12 @@ class DocumentIngestionTests(unittest.TestCase):
         self.assertIn("field | value", result.text)
 
     @unittest.skipUnless(importlib.util.find_spec("PIL"), "Pillow extra is not installed")
+    @unittest.skipUnless(importlib.util.find_spec("pytesseract") and shutil.which("tesseract"), "Tesseract OCR runtime is not installed")
+    def test_tesseract_turkish_and_english_language_packs_are_available(self):
+        import pytesseract
+        languages = set(pytesseract.get_languages(config=""))
+        self.assertTrue({"tur", "eng"}.issubset(languages), languages)
+
     def test_image_ocr(self):
         from PIL import Image
         buffer = io.BytesIO()
