@@ -90,7 +90,7 @@ def main() -> int:
                         f"Console navigation returned HTTP {None if response is None else response.status}"
                     )
                 page.get_by_text("Selfmemo / Test Console").wait_for(state="visible", timeout=15_000)
-                page.screenshot(path=str(ARTIFACTS / "01-console-overview.png"), full_page=True)
+                page.screenshot(path=str(ARTIFACTS / "01-console-overview.png"), full_page=False)
 
                 page.get_by_role("button", name="Test Center", exact=True).click()
                 operation = page.locator("#operation")
@@ -101,7 +101,7 @@ def main() -> int:
                 )
                 catalog_text = page.locator("#result").inner_text()
                 json.loads(catalog_text)
-                page.screenshot(path=str(ARTIFACTS / "02-test-center-catalog.png"), full_page=True)
+                page.screenshot(path=str(ARTIFACTS / "02-test-center-catalog.png"), full_page=False)
 
                 operation.select_option("test.run")
                 page.locator("#args").fill(json.dumps({"group": "console"}))
@@ -116,7 +116,7 @@ def main() -> int:
                 group_result = run_result.get("result", {})
                 if not run_result.get("ok") or not group_result.get("successful", False):
                     failures.append(f"Test Center console group reported failures: {run_result}")
-                page.screenshot(path=str(ARTIFACTS / "03-test-center-run.png"), full_page=True)
+                page.screenshot(path=str(ARTIFACTS / "03-test-center-run.png"), full_page=False)
 
                 scenario_buttons = page.locator("#e2eScenarios button")
                 scenario_count = scenario_buttons.count()
@@ -139,7 +139,7 @@ def main() -> int:
                     ).strip("-")
                     page.screenshot(
                         path=str(ARTIFACTS / f"04-e2e-{index + 1}-{safe_label}.png"),
-                        full_page=True,
+                        full_page=False,
                     )
             except Exception as exc:
                 failures.append(f"Browser UI smoke failed: {type(exc).__name__}: {exc}")
@@ -155,7 +155,7 @@ def main() -> int:
                     try:
                         page.screenshot(
                             path=str(ARTIFACTS / "99-failure-state.png"),
-                            full_page=True,
+                            full_page=False,
                         )
                     except Exception:
                         pass
