@@ -149,6 +149,12 @@ def main() -> int:
                 page.locator("#loadCachedEmbedding").wait_for(state="visible", timeout=5_000)
                 if page.locator("#promptGreeting").count() != 1 or page.locator("#promptFactual").count() != 1:
                     failures.append("Live Chat test prompt presets are missing.")
+                page.locator("#promptFactual").click()
+                if not page.locator("#chatAugmented").is_checked():
+                    failures.append("Factual test prompt should enable evidence-gated augmented mode.")
+                page.locator("#promptGreeting").click()
+                if page.locator("#chatAugmented").is_checked():
+                    failures.append("Greeting test prompt should use ordinary chat mode.")
                 page.wait_for_function(
                     "() => document.querySelector('#connection')?.textContent.trim() === 'API connected'",
                     timeout=20_000,

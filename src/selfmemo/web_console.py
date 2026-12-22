@@ -387,7 +387,7 @@ def _run_e2e_scenario(scenario: str, *, embedding_provider: Any | None = None) -
                     sample = "Parser validation must cover valid input, malformed input, empty values, boundary lengths, and invalid encodings. A robust parser test suite includes negative and edge-case tests."
                     ingest = step("Embed and index sample document", lambda: state.dispatch("rag.add_document", {"id": document_id, "text": sample}))
                     check("Semantic vectors were persisted", "vector" in ingest.succeeded, ingest.succeeded)
-                    results = step("Retrieve by semantic query", lambda: state.dispatch("rag.search_semantic", {"query": "How should parser edge cases be tested?", "limit": 5}))
+                    results = step("Retrieve by semantic query", lambda: state.dispatch("rag.search_semantic", {"query": "What guidance should I follow when testing a parser?", "limit": 5}))
                     check("Semantic retrieval returns the embedded document", any(item.document_id == document_id for item in results), [item.document_id for item in results])
 
                 elif scenario == "learning_feedback_persistence":
@@ -1763,9 +1763,9 @@ async function sendChatMessage(){
   }finally{button.disabled=false}
 }
 $("sendChat").onclick=sendChatMessage;
-$("promptGreeting").onclick=()=>$("chatInput").value="Selam!";
-$("promptFactual").onclick=()=>$("chatInput").value="Türkiye’nin en büyük beş şehrini nüfuslarına göre sıralayıp kaynaklarını belirt.";
-$("promptLearning").onclick=()=>$("chatInput").value="Daha önce kaydettiğim öğrenme düzeltmelerini kullanarak parser testleri için kontrol listesi hazırla.";
+$("promptGreeting").onclick=()=>{$("chatAugmented").checked=false;$("chatAugmented").dispatchEvent(new Event("change"));$("chatInput").value="Selam!";};
+$("promptFactual").onclick=()=>{$("chatAugmented").checked=true;$("chatAugmented").dispatchEvent(new Event("change"));$("chatInput").value="Türkiye’nin en büyük beş şehrini nüfuslarına göre sıralayıp kaynaklarını belirt.";};
+$("promptLearning").onclick=()=>{$("chatAugmented").checked=true;$("chatAugmented").dispatchEvent(new Event("change"));$("chatInput").value="Daha önce kaydettiğim öğrenme düzeltmelerini kullanarak parser testleri için kontrol listesi hazırla.";};
 $("loadCachedEmbedding").onclick=async()=>{
   const button=$("loadCachedEmbedding");button.disabled=true;$("embeddingInstallResult").textContent="Loading model from local cache…";
   try{const result=await request("/api/action",{operation:"rag.configure_fastembed",args:{model_name:$("embeddingModel").value,cache_dir:$("embeddingCache").value.trim()||"~/.cache/fastembed"}});$("embeddingStatus").textContent="Active";$("embeddingInstallResult").textContent=JSON.stringify(result.result,null,2);await refresh();}
