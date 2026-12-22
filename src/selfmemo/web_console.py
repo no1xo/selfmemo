@@ -1318,7 +1318,7 @@ class ConsoleState:
                 for name, limit in (("memory_limit", memory_limit), ("rag_limit", rag_limit)):
                     if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 10:
                         raise ValueError(f"{name} must be an integer between 0 and 10")
-                if retrieval_mode not in {"lexical", "semantic", "hybrid"}:
+                if not isinstance(retrieval_mode, str) or retrieval_mode not in {"lexical", "semantic", "hybrid"}:
                     raise ValueError("retrieval_mode must be lexical, semantic, or hybrid")
                 budget = TokenBudget(context_budget)
                 assembler = LearningContextAssembler(
