@@ -119,7 +119,7 @@ _FEATURES = [
         "id": "generation",
         "label": "Local generation",
         "status": "adapter_required",
-        "operations": ["generation.llama_cpp", "generation.learning_augmented", "generation.chat", "generation.models"],
+        "operations": ["generation.llama_cpp", "generation.learning_augmented", "generation.chat", "generation.chat_augmented", "generation.models"],
         "note": "Connects to a separately running OpenAI-compatible chat-completions endpoint using a user-entered base URL, optional API key, and model ID. No model is downloaded or started by this console.",
     },
     {
@@ -1259,7 +1259,7 @@ class ConsoleState:
         if op == "rag.vector_sync_status":
             return self.rag.vector_sync_status()
 
-        if op in {"generation.llama_cpp", "generation.learning_augmented", "generation.chat", "generation.models"}:
+        if op in {"generation.llama_cpp", "generation.learning_augmented", "generation.chat", "generation.chat_augmented", "generation.models"}:
             from .llama_cpp import LlamaCppGenerationProvider
             base_url = _required(a, "base_url")
             parsed = urlsplit(base_url)
@@ -1286,23 +1286,81 @@ class ConsoleState:
                 temperature=a.get("temperature", 0.2), top_p=a.get("top_p", 1.0),
                 max_tokens=a.get("max_tokens", 512), seed=a.get("seed"),
             )
-            if op == "generation.chat":
+            if op in {"generation.chat", "generation.chat_augmented"}:
                 messages = a.get("messages")
                 if not isinstance(messages, list) or not messages:
                     raise ValueError("messages must be a non-empty array")
-                user_messages = [
-                    item for item in messages
-                    if isinstance(item, dict) and item.get("role") == "user"
-                    and isinstance(item.get("content"), str) and item["content"].strip()
-                ]
+                if len(messages) > 40:
+                    raise ValueError("messages must not exceed 40 entries")
+                if any(
+                    not isinstance(item, dict)
+                    or item.get("role") not in {"system", "user", "assistant"}
+                    or not isinstance(item.get("content"), str)
+                    or not item["content"].strip()
+                    for item in messages
+                ):
+                    raise ValueError("each message must have a valid role and non-empty content")
+                user_messages = [item for item in messages if item["role"] == "user"]
                 if not user_messages:
                     raise ValueError("messages must contain a non-empty user message")
-                return provider.generate(GenerationRequest(
-                    prompt=user_messages[-1]["content"],
-                    messages=tuple(messages),
-                    config=config,
+                prompt = user_messages[-1]["content"]
+                if op == "generation.chat":
+                    return provider.generate(GenerationRequest(
+                        prompt=prompt,
+                        messages=tuple(messages),
+                        config=config,
+                        system_prompt=a.get("system_prompt") or None,
+                    ))
+
+                assembler = LearningContextAssembler(
+                    self.learning, self.knowledge, abstention_policy=self.abstention
+                )
+                packet = assembler.assemble(
+                    prompt,
+                    TokenBudget(a.get("context_budget", 4096)),
+                    claim_confidences=a.get("claim_confidences"),
+                    scope=a.get("scope", "global"),
+                    max_rules=a.get("max_rules", 5),
+                    max_claims=a.get("max_claims", 10),
+                    allow_guidance_only=a.get("allow_guidance_only", False),
+                )
+                supplemental: dict[str, list[dict[str, Any]]] = {}
+                if not packet.abstention_required:
+                    memory_limit = a.get("memory_limit", 5)
+                    rag_limit = a.get("rag_limit", 5)
+                    for name, limit in (("memory_limit", memory_limit), ("rag_limit", rag_limit)):
+                        if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 10:
+                            raise ValueError(f"{name} must be an integer between 0 and 10")
+                    if memory_limit:
+                        supplemental["memory"] = [
+                            {
+                                "id": hit.memory.id,
+                                "content": hit.memory.content,
+                                "memory_type": hit.memory.memory_type,
+                                "score": hit.score,
+                                "trust": "unverified_memory",
+                            }
+                            for hit in self.memory.recall(prompt, limit=memory_limit)
+                        ]
+                    if rag_limit:
+                        supplemental["rag"] = [
+                            {
+                                "document_id": hit.document_id,
+                                "chunk_id": hit.chunk_id,
+                                "text": hit.text,
+                                "score": hit.score,
+                                "source": hit.source,
+                                "metadata": hit.metadata,
+                                "trust": "unverified_retrieval",
+                            }
+                            for hit in self.rag.search(prompt, limit=rag_limit)
+                        ]
+                return LearningAugmentedGenerator().generate(
+                    provider, prompt, packet, config=config,
                     system_prompt=a.get("system_prompt") or None,
-                ))
+                    messages=tuple(messages),
+                    supplemental_context=supplemental,
+                )
             prompt = _required(a, "prompt")
             if op == "generation.llama_cpp":
                 return provider.generate(GenerationRequest(
