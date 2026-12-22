@@ -1294,16 +1294,15 @@ class ConsoleState:
                     raise ValueError("messages must not exceed 40 entries")
                 if any(
                     not isinstance(item, dict)
-                    or item.get("role") not in {"system", "user", "assistant"}
+                    or item.get("role") not in {"user", "assistant"}
                     or not isinstance(item.get("content"), str)
                     or not item["content"].strip()
                     for item in messages
                 ):
-                    raise ValueError("each message must have a valid role and non-empty content")
-                user_messages = [item for item in messages if item["role"] == "user"]
-                if not user_messages:
-                    raise ValueError("messages must contain a non-empty user message")
-                prompt = user_messages[-1]["content"]
+                    raise ValueError("each chat message must have a user/assistant role and non-empty content")
+                if messages[-1]["role"] != "user":
+                    raise ValueError("the final chat message must be from the user")
+                prompt = messages[-1]["content"]
                 if op == "generation.chat":
                     return provider.generate(GenerationRequest(
                         prompt=prompt,
