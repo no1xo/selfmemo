@@ -121,7 +121,7 @@ def main() -> int:
                     "console",
                     lambda message: (
                         expected_console_errors.append(message.text)
-                        if expected_http_failures and "status of a 400" in message.text
+                        if expecting_connection_failure and "status of a 400" in message.text
                         else console_errors.append(message.text)
                     ) if message.type == "error" else None,
                 )
@@ -256,6 +256,8 @@ def main() -> int:
                 expecting_connection_failure = False
                 if len(expected_http_failures) != 1:
                     failures.append(f"Expected one handled connection-probe HTTP 400, got {expected_http_failures}")
+                if len(expected_console_errors) != 1:
+                    failures.append(f"Expected one classified connection-probe console error, got {expected_console_errors}")
             except Exception as exc:
                 failures.append(f"Browser UI smoke failed: {type(exc).__name__}: {exc}")
                 if context is not None and tracing_started:
