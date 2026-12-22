@@ -334,156 +334,156 @@ def _run_e2e_scenario(scenario: str) -> dict[str, Any]:
 
     steps: list[dict[str, Any]] = []
     assertions: list[dict[str, Any]] = []
-    state = None
     try:
         with tempfile.TemporaryDirectory(prefix="selfmemo-e2e-") as temporary:
             data_dir = Path(temporary) / "sqlite"
-
-            def step(name: str, operation: Any) -> Any:
-                step_started = time.monotonic()
-                value = operation()
-                steps.append({
-                    "name": name,
-                    "status": "passed",
-                    "duration_ms": round((time.monotonic() - step_started) * 1000, 2),
-                })
-                return value
-
-            def check(name: str, condition: bool, actual: Any = None) -> None:
-                passed = bool(condition)
-                assertions.append({
-                    "name": name,
-                    "status": "passed" if passed else "failed",
-                    "actual": _jsonable(actual),
-                })
-                if not passed:
-                    raise AssertionError(f"{name} failed; actual={actual!r}")
-
             state = ConsoleState(data_dir, test_root=data_dir / "tests-not-present")
+            try:
+                def step(name: str, operation: Any) -> Any:
+                    step_started = time.monotonic()
+                    value = operation()
+                    steps.append({
+                        "name": name,
+                        "status": "passed",
+                        "duration_ms": round((time.monotonic() - step_started) * 1000, 2),
+                    })
+                    return value
 
-            if scenario == "learning_feedback_persistence":
-                task = "e2e durable correction workflow"
-                experience = step("Record experience", lambda: state.dispatch(
-                    "learning.observe", {
-                        "task": task,
-                        "input_text": "A parser accepts malformed input.",
-                        "output_text": "The first implementation checks only valid input.",
-                        "provider": "e2e-local",
-                        "model": "test-workflow",
-                    }
-                ))
-                step("Record explicit correction", lambda: state.dispatch(
-                    "learning.feedback", {
-                        "experience_id": experience.id,
-                        "score": -1.0,
-                        "correction": "Test malformed input and boundary conditions.",
-                    }
-                ))
-                step("Close and reopen SQLite stores", state.close)
-                state = ConsoleState(data_dir, test_root=data_dir / "tests-not-present")
-                recalled = step("Recall persisted guidance", lambda: state.dispatch(
-                    "learning.recall", {"task": task, "limit": 5}
-                ))
-                check(
-                    "Correction survives SQLite close/reopen",
-                    any(
-                        item.guidance == "Test malformed input and boundary conditions."
-                        for item in recalled
-                    ),
-                    [item.guidance for item in recalled],
-                )
+                def check(name: str, condition: bool, actual: Any = None) -> None:
+                    passed = bool(condition)
+                    assertions.append({
+                        "name": name,
+                        "status": "passed" if passed else "failed",
+                        "actual": _jsonable(actual),
+                    })
+                    if not passed:
+                        raise AssertionError(f"{name} failed; actual={actual!r}")
 
-            elif scenario == "memory_persistence":
-                memory = step("Persist memory", lambda: state.dispatch(
-                    "memory.remember", {
-                        "id": "e2e-memory-persistence",
-                        "content": "Selfmemo E2E verifies durable SQLite memory.",
-                        "memory_type": "semantic",
-                        "importance": 0.8,
-                        "confidence": 1.0,
-                    }
-                ))
-                step("Close and reopen SQLite stores", state.close)
-                state = ConsoleState(data_dir, test_root=data_dir / "tests-not-present")
-                restored = step("Read persisted memory", lambda: state.dispatch(
-                    "memory.get", {"memory_id": memory.id}
-                ))
-                check(
-                    "Memory content survives SQLite close/reopen",
-                    restored.content == "Selfmemo E2E verifies durable SQLite memory.",
-                    restored.content,
-                )
-                recalled = step("Recall memory through search API", lambda: state.dispatch(
-                    "memory.recall", {"query": "durable SQLite memory", "limit": 5}
-                ))
-                check(
-                    "Memory recall returns the persisted record",
-                    any(item.id == memory.id for item in recalled),
-                    [item.id for item in recalled],
-                )
-
-            elif scenario == "rag_ingest_retrieve":
-                document_id = "e2e-rag-document"
-                ingest = step("Ingest document into SQLite/FTS", lambda: state.dispatch(
-                    "rag.add_document", {
-                        "id": document_id,
-                        "text": (
-                            "Selfmemo end-to-end validation checks real lexical "
-                            "retrieval from the SQLite FTS document index."
+                if scenario == "learning_feedback_persistence":
+                    task = "e2e durable correction workflow"
+                    experience = step("Record experience", lambda: state.dispatch(
+                        "learning.observe", {
+                            "task": task,
+                            "input_text": "A parser accepts malformed input.",
+                            "output_text": "The first implementation checks only valid input.",
+                            "provider": "e2e-local",
+                            "model": "test-workflow",
+                        }
+                    ))
+                    step("Record explicit correction", lambda: state.dispatch(
+                        "learning.feedback", {
+                            "experience_id": experience.id,
+                            "score": -1.0,
+                            "correction": "Test malformed input and boundary conditions.",
+                        }
+                    ))
+                    step("Close and reopen SQLite stores", state.close)
+                    state = ConsoleState(data_dir, test_root=data_dir / "tests-not-present")
+                    recalled = step("Recall persisted guidance", lambda: state.dispatch(
+                        "learning.recall", {"task": task, "limit": 5}
+                    ))
+                    check(
+                        "Correction survives SQLite close/reopen",
+                        any(
+                            item.guidance == "Test malformed input and boundary conditions."
+                            for item in recalled
                         ),
-                    }
-                ))
-                check("Document was chunked and indexed", ingest.chunk_count > 0, ingest.chunk_count)
-                results = step("Search through the real RAG API", lambda: state.dispatch(
-                    "rag.search", {
-                        "query": "SQLite FTS lexical retrieval",
-                        "limit": 5,
-                    }
-                ))
-                check(
-                    "RAG returns the ingested document",
-                    any(item.document_id == document_id for item in results),
-                    [item.document_id for item in results],
-                )
+                        [item.guidance for item in recalled],
+                    )
 
-            elif scenario == "evidence_abstention":
-                evidence = step("Persist source evidence", lambda: state.dispatch(
-                    "knowledge.add_evidence", {
-                        "source_uri": "local-e2e://evidence/specification",
-                        "source_type": "operator_supplied_test_evidence",
-                        "content": "The example protocol requires signed requests.",
-                    }
-                ))
-                claim = step("Create an unverified evidence-linked claim", lambda: state.dispatch(
-                    "knowledge.add_claim", {
-                        "id": "e2e-unverified-claim",
-                        "statement": "The example protocol requires signed requests.",
-                        "proposition_key": "e2e protocol signed requests",
-                        "polarity": True,
-                        "evidence_ids": [evidence.id],
-                    }
-                ))
-                verification = step("Check claim verification state", lambda: state.dispatch(
-                    "knowledge.verify_claim", {"claim_id": claim.id}
-                ))
-                check(
-                    "New claim remains unverified without assessment",
-                    verification.status == "unverified",
-                    verification.status,
-                )
-                decision = step("Evaluate abstention gate", lambda: state.dispatch(
-                    "confidence.decide", {
-                        "confidence": 0.99,
-                        "evidence_verified": False,
-                        "contradiction_free": True,
-                        "scope": "e2e",
-                    }
-                ))
-                check(
-                    "Gate abstains when evidence is not verified",
-                    not decision.allowed and decision.reason == "evidence_not_verified",
-                    {"allowed": decision.allowed, "reason": decision.reason},
-                )
+                elif scenario == "memory_persistence":
+                    memory = step("Persist memory", lambda: state.dispatch(
+                        "memory.remember", {
+                            "id": "e2e-memory-persistence",
+                            "content": "Selfmemo E2E verifies durable SQLite memory.",
+                            "memory_type": "semantic",
+                            "importance": 0.8,
+                            "confidence": 1.0,
+                        }
+                    ))
+                    step("Close and reopen SQLite stores", state.close)
+                    state = ConsoleState(data_dir, test_root=data_dir / "tests-not-present")
+                    restored = step("Read persisted memory", lambda: state.dispatch(
+                        "memory.get", {"memory_id": memory.id}
+                    ))
+                    check(
+                        "Memory content survives SQLite close/reopen",
+                        restored.content == "Selfmemo E2E verifies durable SQLite memory.",
+                        restored.content,
+                    )
+                    recalled = step("Recall memory through search API", lambda: state.dispatch(
+                        "memory.recall", {"query": "durable SQLite memory", "limit": 5}
+                    ))
+                    check(
+                        "Memory recall returns the persisted record",
+                        any(item.id == memory.id for item in recalled),
+                        [item.id for item in recalled],
+                    )
+
+                elif scenario == "rag_ingest_retrieve":
+                    document_id = "e2e-rag-document"
+                    ingest = step("Ingest document into SQLite/FTS", lambda: state.dispatch(
+                        "rag.add_document", {
+                            "id": document_id,
+                            "text": (
+                                "Selfmemo end-to-end validation checks real lexical "
+                                "retrieval from the SQLite FTS document index."
+                            ),
+                        }
+                    ))
+                    check("Document was chunked and indexed", ingest.chunk_count > 0, ingest.chunk_count)
+                    results = step("Search through the real RAG API", lambda: state.dispatch(
+                        "rag.search", {
+                            "query": "SQLite FTS lexical retrieval",
+                            "limit": 5,
+                        }
+                    ))
+                    check(
+                        "RAG returns the ingested document",
+                        any(item.document_id == document_id for item in results),
+                        [item.document_id for item in results],
+                    )
+
+                elif scenario == "evidence_abstention":
+                    evidence = step("Persist source evidence", lambda: state.dispatch(
+                        "knowledge.add_evidence", {
+                            "source_uri": "local-e2e://evidence/specification",
+                            "source_type": "operator_supplied_test_evidence",
+                            "content": "The example protocol requires signed requests.",
+                        }
+                    ))
+                    claim = step("Create an unverified evidence-linked claim", lambda: state.dispatch(
+                        "knowledge.add_claim", {
+                            "id": "e2e-unverified-claim",
+                            "statement": "The example protocol requires signed requests.",
+                            "proposition_key": "e2e protocol signed requests",
+                            "polarity": True,
+                            "evidence_ids": [evidence.id],
+                        }
+                    ))
+                    verification = step("Check claim verification state", lambda: state.dispatch(
+                        "knowledge.verify_claim", {"claim_id": claim.id}
+                    ))
+                    check(
+                        "New claim remains unverified without assessment",
+                        verification.status == "unverified",
+                        verification.status,
+                    )
+                    decision = step("Evaluate abstention gate", lambda: state.dispatch(
+                        "confidence.decide", {
+                            "confidence": 0.99,
+                            "evidence_verified": False,
+                            "contradiction_free": True,
+                            "scope": "e2e",
+                        }
+                    ))
+                    check(
+                        "Gate abstains when evidence is not verified",
+                        not decision.allowed and decision.reason == "evidence_not_verified",
+                        {"allowed": decision.allowed, "reason": decision.reason},
+                    )
+            finally:
+                state.close()
 
         return {
             "scenario": scenario,
@@ -506,13 +506,6 @@ def _run_e2e_scenario(scenario: str) -> dict[str, Any]:
             "traceback": ConsoleState._redact_diagnostic_text(traceback.format_exc(limit=10)),
             "execution": "browser_http_real_core_api_isolated_sqlite",
         }
-    finally:
-        if state is not None:
-            try:
-                state.close()
-            except Exception:
-                pass
-
 
 
 def _required(args: dict[str, Any], key: str, *, kind: type = str) -> Any:
