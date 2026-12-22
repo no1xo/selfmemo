@@ -93,8 +93,11 @@ def main() -> int:
     failures: list[str] = []
     page_errors: list[str] = []
     console_errors: list[str] = []
+    expected_console_errors: list[str] = []
     failed_requests: list[str] = []
     http_failures: list[str] = []
+    expected_http_failures: list[str] = []
+    expecting_connection_failure = False
     trace_artifacts: list[str] = []
     page = None
     browser = None
@@ -116,8 +119,11 @@ def main() -> int:
                 page.on("pageerror", lambda error: page_errors.append(str(error)))
                 page.on(
                     "console",
-                    lambda message: console_errors.append(message.text)
-                    if message.type == "error" else None,
+                    lambda message: (
+                        expected_console_errors.append(message.text)
+                        if expected_http_failures and "status of a 400" in message.text
+                        else console_errors.append(message.text)
+                    ) if message.type == "error" else None,
                 )
                 page.on(
                     "requestfailed",
@@ -127,8 +133,10 @@ def main() -> int:
                 )
                 page.on(
                     "response",
-                    lambda response: http_failures.append(
-                        f"{response.status} {response.request.method} {response.url}"
+                    lambda response: (
+                        expected_http_failures.append(f"{response.status} {response.url}")
+                        if expecting_connection_failure and response.status == 400 and response.url.endswith("/api/action")
+                        else http_failures.append(f"{response.status} {response.request.method} {response.url}")
                     ) if response.status >= 400 else None,
                 )
                 response = page.goto(BASE_URL, wait_until="domcontentloaded", timeout=20_000)
@@ -217,6 +225,9 @@ def main() -> int:
 
                 page.locator("#chatAugmented").check()
                 page.locator("#chatAugmentedOptions").wait_for(state="visible")
+                page.locator("#chatRetrievalMode").select_option("hybrid")
+                if page.locator("#chatRetrievalMode").input_value() != "hybrid":
+                    failures.append("Hybrid retrieval mode was not selectable")
                 page.locator("#chatRetrievalMode").select_option("lexical")
                 page.locator("#chatMemoryLimit").fill("0")
                 page.locator("#chatRagLimit").fill("0")
@@ -235,6 +246,16 @@ def main() -> int:
                     failures.append("Clear conversation did not reset the chat transcript")
                 if page.locator("#chatConnection").inner_text() != "Not connected":
                     failures.append("Clear conversation did not reset connection status")
+
+                page.locator("#chatBaseUrl").fill("http://127.0.0.1:1/v1")
+                expecting_connection_failure = True
+                page.locator("#testChatConnection").click()
+                page.get_by_text("Connection failed", exact=True).wait_for(timeout=10_000)
+                if "could not connect" not in page.locator("#chatProbeResult").inner_text().lower():
+                    failures.append("Connection failure did not expose a useful diagnostic")
+                expecting_connection_failure = False
+                if len(expected_http_failures) != 1:
+                    failures.append(f"Expected one handled connection-probe HTTP 400, got {expected_http_failures}")
             except Exception as exc:
                 failures.append(f"Browser UI smoke failed: {type(exc).__name__}: {exc}")
                 if context is not None and tracing_started:
@@ -275,8 +296,10 @@ def main() -> int:
             "e2e_scenarios": scenario_count,
             "browser_errors": page_errors,
             "console_errors": console_errors,
+            "expected_console_errors": expected_console_errors,
             "failed_requests": failed_requests,
             "http_failures": http_failures,
+            "expected_http_failures": expected_http_failures,
             "trace_artifacts": trace_artifacts,
             "failures": failures,
             "screenshots": sorted(path.name for path in ARTIFACTS.glob("*.png")),
