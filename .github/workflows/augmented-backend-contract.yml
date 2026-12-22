@@ -1,17 +1,6 @@
 name: augmented-backend-contract
 
 on:
-  push:
-    branches: ["feat/**"]
-    paths:
-      - ".github/workflows/augmented-backend-contract.yml"
-      - "src/selfmemo/generation_learning.py"
-      - "src/selfmemo/llama_cpp.py"
-      - "src/selfmemo/runtime.py"
-      - "src/selfmemo/web_console.py"
-      - "tests/test_generation_learning.py"
-      - "tests/test_llama_cpp.py"
-      - "tests/test_web_console.py"
   pull_request:
     paths:
       - ".github/workflows/augmented-backend-contract.yml"
