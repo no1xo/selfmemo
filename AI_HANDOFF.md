@@ -626,3 +626,14 @@ This section supersedes earlier current-state snapshots; prior sections remain h
 - Post-merge GitHub-hosted main CI run #50934068473 was created for the exact main SHA above. At checkpoint time it is still queued/in progress; do not report post-merge CI as passed until its conclusion is successful.
 - No further assistant-owned Selfmemo core or test-console feature gap is currently evidenced. The console's authorized scope is implemented; Stage 3 is closed. The remaining acceptance tasks require owner-controlled exact local model/runtime validation and independently authenticated human review. Stages 4 and 5 must not be modified here.
 - Exact next action: verify main CI run #50934068473 on the exact SHA above. If successful, stop software changes and report the owner-controlled acceptance prerequisites; do not invent new software work to replace them.
+
+
+## Current checkpoint — PR #215 local embedding model and operator test playground (2026-12-22)
+
+- Active PR: [#215](https://github.com/no1xo/selfmemo/pull/215), branch `feat/local-embedding-model-playground`, current head `bd68661dff1b52a61ca8b10a77f87c49bb4d0011`; base `main` is `40bdbdab8143e1aa7444cb890178aa4fcebbd283`.
+- The existing `fastembed` optional dependency remains optional; the Web Console now has an explicit Install & activate action for the Apache-2.0 multilingual `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` model, plus a cached-only activation action for subsequent starts. No model download occurs on import or startup.
+- Semantic E2E uses the currently activated embedding provider and an isolated temporary SQLite workspace. It is deliberately excluded from `all_core` and offline browser smoke; it requires an explicit model installation/activation first.
+- Scenario cards include test prompts and sample content; Live Chat has greeting, factual-query, and learning-recall prompt presets. The model-backed retrieval scenario tests semantic retrieval only and is not factuality evidence.
+- Packaging remains dependency-light: install the core normally, or use `python -m pip install ".[fastembed]"` to add the optional embedding runtime. The LLM remains a separately managed llama.cpp/OpenAI-compatible server; model weights are not bundled into the wheel.
+- Focused tests cover explicit-download vs cached-only behavior and scenario metadata; browser smoke checks the new controls and skips the real-model scenario. GitHub-hosted CI for the current head is pending. No local model download, real-device test, factuality score, or human review has been claimed.
+- Next action: wait for all required GitHub-hosted checks on the exact PR head, fix any failures, merge only after success, then verify post-merge main CI. Do not change owner-controlled Stages 4/5.
