@@ -122,3 +122,15 @@ After activation, ingest documents through `rag.add_document` and use `rag.searc
 The E2E Playground includes deterministic learning, memory, lexical RAG, and evidence-abstention scenarios, plus a separate real-model semantic retrieval scenario. Each card includes its test prompt/content and runs only when its button is pressed. The real-model scenario requires the FastEmbed model to be installed first. It is a retrieval integration test, not a factuality benchmark.
 
 The local LLM remains a separately managed llama.cpp/OpenAI-compatible server. Selfmemo does not bundle multi-gigabyte LLM weights or start an inference server automatically.
+
+
+## Local RAG document workspace
+
+Install Python dependencies and system OCR tools:
+
+```bash
+python -m pip install -e ".[local-rag]"
+sudo bash scripts/install-local-rag-deps.sh
+```
+
+Start `selfmemo-web` and open **RAG Knowledge Workspace**. Paste text or upload PDF/DOCX/PPTX/XLSX/CSV/TXT/Markdown/HTML and common images. Scanned PDFs and images use local Tesseract OCR (Turkish + English by default). Click **Install sample vector database** to activate the multilingual text embedding model if needed and seed a persistent five-document SQLite vector corpus. See [Local RAG document workspace](local-rag-workspace.md) for limits, model modality analysis, and evidence boundaries.
