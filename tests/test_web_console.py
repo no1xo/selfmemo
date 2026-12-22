@@ -1008,12 +1008,12 @@ class BrowserE2EPlaygroundTests(unittest.TestCase):
                     })
                     state.dispatch("memory.remember", {
                         "id": "e2e-memory",
-                        "content": "The parser test suite must include malformed input.",
+                        "content": "Parser tests should cover malformed input.",
                         "memory_type": "procedural",
                     })
                     state.dispatch("rag.add_document", {
                         "id": "e2e-rag",
-                        "text": "Boundary tests should cover empty and oversized parser input.",
+                        "text": "Parser tests should cover malformed input and edge cases.",
                     })
                     messages = [
                         {"role": "user", "content": "Earlier request"},
