@@ -93,7 +93,11 @@ def main() -> int:
     failures: list[str] = []
     page_errors: list[str] = []
     console_errors: list[str] = []
+    expected_console_errors: list[str] = []
     failed_requests: list[str] = []
+    http_failures: list[str] = []
+    expected_http_failures: list[str] = []
+    expecting_connection_failure = False
     screenshots: list[str] = []
     browser = context = page = None
     tracing = False
@@ -106,8 +110,23 @@ def main() -> int:
             tracing = True
             page = context.new_page()
             page.on("pageerror", lambda error: page_errors.append(str(error)))
-            page.on("console", lambda message: console_errors.append(message.text) if message.type == "error" else None)
+            page.on(
+                "console",
+                lambda message: (
+                    expected_console_errors.append(message.text)
+                    if expecting_connection_failure and "status of a 400" in message.text
+                    else console_errors.append(message.text)
+                ) if message.type == "error" else None,
+            )
             page.on("requestfailed", lambda request: failed_requests.append(f"{request.method} {request.url}: {request.failure}"))
+            page.on(
+                "response",
+                lambda response: (
+                    expected_http_failures.append(f"{response.status} {response.url}")
+                    if expecting_connection_failure and response.status == 400 and response.url.endswith("/api/action")
+                    else http_failures.append(f"{response.status} {response.url}")
+                ) if response.status >= 400 else None,
+            )
             response = page.goto(CONSOLE_URL, wait_until="domcontentloaded", timeout=20_000)
             assert response is not None and response.status == 200
             page.get_by_text("Selfmemo / Test Console").wait_for(state="visible")
@@ -165,9 +184,12 @@ def main() -> int:
 
             page.locator("#chatAugmented").uncheck()
             page.locator("#chatBaseUrl").fill("http://127.0.0.1:1/v1")
+            expecting_connection_failure = True
             page.locator("#testChatConnection").click()
             page.get_by_text("Connection failed", exact=True).wait_for(timeout=10_000)
             assert "could not connect" in page.locator("#chatProbeResult").inner_text().lower()
+            expecting_connection_failure = False
+            assert len(expected_http_failures) == 1, expected_http_failures
             page.screenshot(path=str(ARTIFACTS / "06-connection-error.png"), full_page=True)
             screenshots.append("06-connection-error.png")
 
@@ -198,7 +220,10 @@ def main() -> int:
             "model_requests": len(MODEL_REQUESTS),
             "page_errors": page_errors,
             "console_errors": console_errors,
+            "expected_console_errors": expected_console_errors,
             "failed_requests": failed_requests,
+            "http_failures": http_failures,
+            "expected_http_failures": expected_http_failures,
             "failures": failures,
             "screenshots": screenshots,
         }
