@@ -39,7 +39,7 @@ from .models import (
 )
 from .rag import RAGEngine
 from .runtime import GenerationConfig, GenerationRequest
-from .context import TokenBudget
+from .context import ContextCandidate, ContextFormatter, TokenBudget
 from .learning_context import LearningContextAssembler
 from .generation_learning import LearningAugmentedGenerator
 from .sqlite_store import SQLiteStore
@@ -119,8 +119,8 @@ _FEATURES = [
         "id": "generation",
         "label": "Local generation",
         "status": "adapter_required",
-        "operations": ["generation.llama_cpp", "generation.learning_augmented"],
-        "note": "Requires a separately running loopback llama.cpp server. No model is downloaded or started by this console.",
+        "operations": ["generation.llama_cpp", "generation.learning_augmented", "generation.chat", "generation.chat_augmented", "generation.models"],
+        "note": "Connects to a separately running OpenAI-compatible chat-completions endpoint using a user-entered base URL, optional API key, and model ID. No model is downloaded or started by this console.",
     },
     {
         "id": "semantic_retrieval",
@@ -1259,26 +1259,127 @@ class ConsoleState:
         if op == "rag.vector_sync_status":
             return self.rag.vector_sync_status()
 
-        if op in {"generation.llama_cpp", "generation.learning_augmented"}:
+        if op in {"generation.llama_cpp", "generation.learning_augmented", "generation.chat", "generation.chat_augmented", "generation.models"}:
             from .llama_cpp import LlamaCppGenerationProvider
             base_url = _required(a, "base_url")
             parsed = urlsplit(base_url)
-            if parsed.scheme != "http" or parsed.username or parsed.password or not parsed.hostname:
-                raise ValueError("generation endpoint must be an unauthenticated loopback http URL")
-            host = parsed.hostname.casefold()
+            if (
+                parsed.scheme not in ("http", "https")
+                or parsed.username or parsed.password or not parsed.hostname
+                or parsed.query or parsed.fragment
+                or parsed.path not in ("", "/", "/v1")
+            ):
+                raise ValueError("generation endpoint must be an HTTP(S) base URL with optional /v1 path")
             try:
-                loopback = ipaddress.ip_address(host).is_loopback
                 port = parsed.port
-            except ValueError:
-                loopback = False
-                port = None
-            if not loopback or (port is not None and not 1 <= port <= 65535) or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
-                raise ValueError("generation endpoint must be a loopback IP URL without path, query, or fragment")
-            provider = LlamaCppGenerationProvider(base_url, model=a.get("model", "local-model"))
+            except ValueError as exc:
+                raise ValueError("generation endpoint port must be between 1 and 65535") from exc
+            if port is not None and not 1 <= port <= 65535:
+                raise ValueError("generation endpoint port must be between 1 and 65535")
+            provider = LlamaCppGenerationProvider(
+                base_url, model=a.get("model", "local-model"),
+                api_key=a.get("api_key") or None,
+            )
+            if op == "generation.models":
+                return {"models": list(provider.list_models())}
             config = GenerationConfig(
                 temperature=a.get("temperature", 0.2), top_p=a.get("top_p", 1.0),
                 max_tokens=a.get("max_tokens", 512), seed=a.get("seed"),
             )
+            if op in {"generation.chat", "generation.chat_augmented"}:
+                messages = a.get("messages")
+                if not isinstance(messages, list) or not messages:
+                    raise ValueError("messages must be a non-empty array")
+                if len(messages) > 40:
+                    raise ValueError("messages must not exceed 40 entries")
+                if any(
+                    not isinstance(item, dict)
+                    or item.get("role") not in {"user", "assistant"}
+                    or not isinstance(item.get("content"), str)
+                    or not item["content"].strip()
+                    for item in messages
+                ):
+                    raise ValueError("each chat message must have a user/assistant role and non-empty content")
+                if messages[-1]["role"] != "user":
+                    raise ValueError("the final chat message must be from the user")
+                prompt = messages[-1]["content"]
+                if op == "generation.chat":
+                    return provider.generate(GenerationRequest(
+                        prompt=prompt,
+                        messages=tuple(messages),
+                        config=config,
+                        system_prompt=a.get("system_prompt") or None,
+                    ))
+
+                context_budget = a.get("context_budget", 4096)
+                memory_limit = a.get("memory_limit", 5)
+                rag_limit = a.get("rag_limit", 5)
+                retrieval_mode = a.get("retrieval_mode", "lexical")
+                for name, limit in (("memory_limit", memory_limit), ("rag_limit", rag_limit)):
+                    if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 10:
+                        raise ValueError(f"{name} must be an integer between 0 and 10")
+                if not isinstance(retrieval_mode, str) or retrieval_mode not in {"lexical", "semantic", "hybrid"}:
+                    raise ValueError("retrieval_mode must be lexical, semantic, or hybrid")
+                budget = TokenBudget(context_budget)
+                assembler = LearningContextAssembler(
+                    self.learning, self.knowledge, abstention_policy=self.abstention
+                )
+                packet = assembler.assemble(
+                    prompt,
+                    budget,
+                    claim_confidences=a.get("claim_confidences"),
+                    scope=a.get("scope", "global"),
+                    max_rules=a.get("max_rules", 5),
+                    max_claims=a.get("max_claims", 10),
+                    allow_guidance_only=a.get("allow_guidance_only", False),
+                )
+                supplemental: dict[str, list[dict[str, Any]]] = {}
+                if not packet.abstention_required:
+                    candidates: list[ContextCandidate] = []
+                    if memory_limit:
+                        candidates.extend(
+                            ContextCandidate.from_memory_recall(hit)
+                            for hit in self.memory.recall(prompt, limit=memory_limit)
+                        )
+                    if rag_limit:
+                        if retrieval_mode == "semantic":
+                            rag_hits = self.rag.search_semantic(prompt, limit=rag_limit)
+                        elif retrieval_mode == "hybrid":
+                            rag_hits = self.rag.search_hybrid(prompt, limit=rag_limit)
+                        else:
+                            rag_hits = self.rag.search(prompt, limit=rag_limit)
+                        candidates.extend(
+                            ContextCandidate.from_search_result(hit) for hit in rag_hits
+                        )
+                    remaining_budget = max(0, budget.max_tokens - packet.token_count)
+                    minimum_envelope_budget = (
+                        assembler.context_assembler.counter.count_tokens(
+                            ContextFormatter.format(())
+                        )
+                    )
+                    if candidates and remaining_budget >= minimum_envelope_budget:
+                        retrieved = assembler.context_assembler.assemble(
+                            candidates, TokenBudget(remaining_budget)
+                        )
+                        for item in retrieved.selected:
+                            record = {
+                                "id": item.id,
+                                "content": item.content,
+                                "source": item.source,
+                                "metadata": dict(item.metadata),
+                                "provenance": dict(item.provenance),
+                                "trust": (
+                                    "unverified_memory" if item.source == "memory"
+                                    else "unverified_retrieval"
+                                ),
+                            }
+                            supplemental.setdefault(item.source, []).append(record)
+                return LearningAugmentedGenerator().generate(
+                    provider, prompt, packet, config=config,
+                    system_prompt=a.get("system_prompt") or None,
+                    messages=tuple(messages),
+                    supplemental_context=supplemental,
+                )
             prompt = _required(a, "prompt")
             if op == "generation.llama_cpp":
                 return provider.generate(GenerationRequest(
@@ -1355,6 +1456,27 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#171d24;color:#dce5ee
 <pre id="e2eResult">No E2E scenario executed.</pre>
 </div>
 
+<div class="panel" id="chatPanel">
+<div class="actions"><strong>Live Model Chat</strong><span class="status" id="chatConnection">Not connected</span></div>
+<p class="meta">Connects directly to an OpenAI-compatible chat-completions endpoint. Endpoint credentials and conversation history remain in this browser session; they are not written to SQLite.</p>
+<label for="chatBaseUrl">API Base URL</label><input id="chatBaseUrl" type="url" value="http://127.0.0.1:8080/v1" placeholder="http://127.0.0.1:8080/v1">
+<label for="chatApiKey">API Key (optional)</label><input id="chatApiKey" type="password" autocomplete="off" placeholder="Bearer token">
+<label for="chatModel">Model ID</label><input id="chatModel" value="local-model" placeholder="Model identifier exposed by the server">
+<label for="chatSystem">System Prompt (optional)</label><textarea id="chatSystem" style="min-height:76px" placeholder="Optional system instructions"></textarea>
+<label><input id="chatAugmented" type="checkbox" style="width:auto;margin-right:7px">Use learning-augmented chat</label>
+<div id="chatAugmentedOptions" hidden style="border:1px solid #dfe3e8;border-radius:6px;padding:12px;margin:8px 0">
+<p class="meta">Augmented mode applies evidence gates and adds retrieved memory/RAG as unverified reference context. Retrieved content is sent to the configured model endpoint. Unverified retrieval is never treated as factual proof.</p>
+<label for="chatRetrievalMode">RAG retrieval mode</label><select id="chatRetrievalMode"><option value="lexical">Lexical</option><option value="semantic">Semantic (requires configured local embeddings)</option><option value="hybrid">Hybrid (requires configured local embeddings)</option></select>
+<div class="actions"><div style="flex:1;min-width:110px"><label for="chatMemoryLimit">Memory results (0–10)</label><input id="chatMemoryLimit" type="number" min="0" max="10" step="1" value="5"></div><div style="flex:1;min-width:110px"><label for="chatRagLimit">RAG results (0–10)</label><input id="chatRagLimit" type="number" min="0" max="10" step="1" value="5"></div><div style="flex:1;min-width:130px"><label for="chatContextBudget">Context budget (tokens)</label><input id="chatContextBudget" type="number" min="1" max="32768" step="1" value="4096"></div></div>
+<label><input id="chatAllowGuidanceOnly" type="checkbox" style="width:auto;margin-right:7px">Allow guidance-only generation (explicit non-factual tasks only)</label>
+</div>
+<div class="actions"><div style="flex:1;min-width:120px"><label for="chatTemperature">Temperature</label><input id="chatTemperature" type="number" min="0" max="2" step="0.1" value="0.2"></div><div style="flex:1;min-width:120px"><label for="chatMaxTokens">Max Tokens</label><input id="chatMaxTokens" type="number" min="1" max="32768" step="1" value="1024"></div></div>
+<p class="meta">Security: use HTTPS when sending an API key to a non-local network endpoint. HTTP does not encrypt credentials.</p>
+<div class="actions"><button id="testChatConnection">Test Connection</button><span class="meta" id="chatProbeResult">Connection not tested.</span></div>
+<div id="chatMessages" aria-live="polite" style="border:1px solid #dfe3e8;border-radius:6px;padding:12px;min-height:180px;max-height:420px;overflow:auto;margin-top:14px"><span class="meta">No messages yet. Configure the endpoint and send a message.</span></div>
+<label for="chatInput">Message</label><textarea id="chatInput" style="min-height:84px" placeholder="Write a message…"></textarea>
+<div class="actions"><button class="run" id="sendChat">Send message</button><button id="clearChat">Clear conversation</button><span class="meta" id="chatMeta">Conversation is held in memory only.</span></div>
+</div>
 <div class="panel"><strong>Result / exception</strong><pre id="result">No operation executed.</pre></div>
 <div class="panel">
 <div class="actions"><strong>Session diagnostics</strong><span class="meta">Memory only · max 250 entries · secrets redacted</span><button id="refreshDiagnostics">Refresh</button><button id="copyDiagnostics">Copy JSON</button><button id="downloadDiagnostics">Download JSON</button><button id="clearDiagnostics">Clear</button></div>
@@ -1423,6 +1545,92 @@ async function request(path,body){const requestId=crypto.randomUUID?crypto.rando
 async function refresh(){try{const d=await request("/api/status");$("connection").textContent="API connected";$("status").textContent=JSON.stringify(d,null,2)}catch(e){$("connection").textContent="API unavailable";$("status").textContent=JSON.stringify(e,null,2)}}
 async function refreshDiagnostics(){try{const d=await request("/api/diagnostics");$("diagnostics").textContent=JSON.stringify(d,null,2)}catch(e){$("diagnostics").textContent=JSON.stringify(e,null,2)}}
 
+let chatMessages=[];
+function appendChatMessage(role,content,label){
+  const host=$("chatMessages");
+  if(chatMessages.length===0)host.replaceChildren();
+  const item=document.createElement("div");
+  item.style.cssText="margin:8px 0;padding:9px 11px;border-radius:6px;background:"+(role==="user"?"#edf3f8":"#f4f5f6");
+  const heading=document.createElement("strong");heading.textContent=label||(role==="user"?"You":role==="assistant"?"Model":"Selfmemo");
+  const body=document.createElement("div");body.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px";body.textContent=content;
+  item.append(heading,body);host.append(item);host.scrollTop=host.scrollHeight;
+}
+function chatArgs(){
+  const base_url=$("chatBaseUrl").value.trim();
+  const model=$("chatModel").value.trim();
+  if(!base_url||!model)throw new Error("API Base URL and Model ID are required.");
+  const temperature=Number($("chatTemperature").value),max_tokens=Number($("chatMaxTokens").value);
+  if(!Number.isFinite(temperature)||temperature<0||temperature>2||!Number.isInteger(max_tokens)||max_tokens<1)throw new Error("Temperature must be 0–2 and Max Tokens must be a positive integer.");
+  const config={base_url,model,api_key:$("chatApiKey").value,system_prompt:$("chatSystem").value||null,temperature,max_tokens};
+  if($("chatAugmented").checked){
+    const memory_limit=Number($("chatMemoryLimit").value),rag_limit=Number($("chatRagLimit").value),context_budget=Number($("chatContextBudget").value);
+    if(!Number.isInteger(memory_limit)||memory_limit<0||memory_limit>10||!Number.isInteger(rag_limit)||rag_limit<0||rag_limit>10||!Number.isInteger(context_budget)||context_budget<1||context_budget>32768)throw new Error("Memory/RAG limits must be 0–10 and context budget must be 1–32768 tokens.");
+    Object.assign(config,{retrieval_mode:$("chatRetrievalMode").value,memory_limit,rag_limit,context_budget,allow_guidance_only:$("chatAllowGuidanceOnly").checked});
+  }
+  return config;
+}
+$("chatAugmented").addEventListener("change",()=>{$("chatAugmentedOptions").hidden=!$("chatAugmented").checked;});
+async function testChatConnection(){
+  let config;try{config=chatArgs()}catch(error){$("chatProbeResult").textContent=error.message;return}
+  const button=$("testChatConnection");button.disabled=true;$("chatProbeResult").textContent="Checking endpoint…";
+  try{
+    const result=await request("/api/action",{operation:"generation.models",args:{base_url:config.base_url,api_key:config.api_key,model:config.model}});
+    const models=result.result?.models;
+    if(!Array.isArray(models)||!models.length)throw new Error("Server did not return any model IDs.");
+    const selected=models.includes(config.model);
+    $("chatProbeResult").textContent="Connected · "+models.join(", ")+(selected?" · selected model found":" · entered model ID not listed");
+    $("chatConnection").textContent="Connected";
+  }catch(error){
+    $("chatProbeResult").textContent=error.message||"Connection test failed.";
+    $("chatConnection").textContent="Connection failed";
+    sendClientDiagnostic("chat_connection_test_failed",{message:error.message||String(error)});
+    await refreshDiagnostics();
+  }finally{button.disabled=false}
+}
+$("testChatConnection").onclick=testChatConnection;
+async function sendChatMessage(){
+  const input=$("chatInput"),content=input.value.trim();
+  if(!content)return;
+  let config;try{config=chatArgs()}catch(error){$("chatMeta").textContent=error.message;return}
+  const pendingMessages=chatMessages.concat([{role:"user",content}]).slice(-40);
+  appendChatMessage("user",content);input.value="";
+  const button=$("sendChat");button.disabled=true;$("chatConnection").textContent="Connecting…";
+  $("chatMeta").textContent="Waiting for model response…";
+  try{
+    const augmented=$("chatAugmented").checked;
+    const result=await request("/api/action",{operation:augmented?"generation.chat_augmented":"generation.chat",args:{...config,messages:pendingMessages}});
+    const envelope=result.result;
+    if(augmented&&envelope?.abstained){
+      chatMessages=pendingMessages;
+      const reasons=Array.isArray(envelope.abstention_reasons)?envelope.abstention_reasons:[];
+      appendChatMessage("system","No model response was generated because the evidence gate required abstention."+(reasons.length?"\nReasons: "+reasons.join("; "):""),"Selfmemo · abstained");
+      $("chatConnection").textContent="Evidence gate · abstained";
+      $("chatMeta").textContent="No provider inference was performed. Add admissible evidence or revise the request.";
+      return;
+    }
+    const response=augmented?envelope?.response:envelope;
+    if(!response||typeof response.text!=="string")throw new Error("Provider returned an invalid chat response.");
+    chatMessages=pendingMessages.concat([{role:"assistant",content:response.text}]).slice(-40);
+    appendChatMessage("assistant",response.text);
+    $("chatConnection").textContent="Connected";
+    if(augmented){
+      const packet=envelope.context_packet||{};
+      const verified=Array.isArray(packet.claims)?packet.claims.length:0;
+      const guidance=Array.isArray(packet.rules)?packet.rules.length:0;
+      $("chatMeta").textContent=(response.model||config.model)+" · augmented · "+verified+" verified knowledge claim(s), "+guidance+" learned guidance rule(s). Memory/RAG results remain unverified.";
+    }else{
+      $("chatMeta").textContent=(response.model||config.model)+" · "+(response.usage?.total_tokens??"token usage unavailable")+" tokens";
+    }
+  }catch(error){
+    $("chatConnection").textContent="Connection failed";
+    $("chatMeta").textContent=error.message||error.error||"Model request failed.";
+    sendClientDiagnostic("chat_generation_failed",{message:error.message||String(error)});
+    await refreshDiagnostics();
+  }finally{button.disabled=false}
+}
+$("sendChat").onclick=sendChatMessage;
+$("clearChat").onclick=()=>{chatMessages=[];$("chatMessages").replaceChildren();$("chatMessages").textContent="Conversation cleared."; $("chatConnection").textContent="Not connected";$("chatMeta").textContent="Conversation is held in memory only."};
+$("chatInput").addEventListener("keydown",event=>{if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendChatMessage()}});
 async function loadE2EPlayground(){
   const catalog=await request("/api/e2e/catalog");
   const host=$("e2eScenarios");host.replaceChildren();

@@ -1,0 +1,44 @@
+name: augmented-backend-contract
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/augmented-backend-contract.yml"
+      - "src/selfmemo/generation_learning.py"
+      - "src/selfmemo/llama_cpp.py"
+      - "src/selfmemo/runtime.py"
+      - "src/selfmemo/web_console.py"
+      - "tests/test_generation_learning.py"
+      - "tests/test_llama_cpp.py"
+      - "tests/test_web_console.py"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  augmented-backend-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Selfmemo
+        run: python -m pip install -e .
+      - name: Test learning-augmented generation contracts
+        run: python -m unittest discover -s tests -p 'test_generation_learning.py' -v
+      - name: Test OpenAI-compatible llama.cpp transport
+        run: python -m unittest discover -s tests -p 'test_llama_cpp.py' -v
+      - name: Test web-console backend and synthetic HTTP E2E
+        run: python -m unittest discover -s tests -p 'test_web_console.py' -v

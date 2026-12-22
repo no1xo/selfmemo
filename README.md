@@ -516,6 +516,20 @@ The adapter maps generation settings to `/v1/chat/completions`, supports an opti
 
 Tests use a local mock HTTP server and do not require a running model. This adapter provides text generation only; it is not an OCR, speech, or vision integration.
 
+### Interactive model chat in the local test console
+
+Start the console from the repository checkout:
+
+```bash
+selfmemo-web --host 127.0.0.1 --port 8765 --data-dir ~/.local/share/selfmemo
+```
+
+Open `http://127.0.0.1:8765` and use **Live Model Chat**. Enter an OpenAI-compatible API base URL (for example `http://127.0.0.1:8080/v1`), an optional API key, and the model ID exposed by the server. The console sends multi-turn messages to `/v1/chat/completions`; the API key and conversation history are held in the browser/server process memory for the session and are not written to the Selfmemo SQLite stores. Clear the conversation to discard the browser-side history.
+
+The console also exposes the backend operation `generation.chat_augmented`. It preserves conversation history, assembles learned guidance and evidence-gated knowledge, and retrieves matching persistent memories plus lexical, semantic, or hybrid RAG chunks (`retrieval_mode`; lexical is the default). Learning and retrieved context share the configured context budget; retrieved memory/RAG records are explicitly marked unverified and are never promoted to factual evidence. Semantic and hybrid retrieval require a configured local embedding provider. The factual path abstains unless verified claims pass the configured confidence policy; guidance-only generation requires explicit opt-in and an applicable learned rule. When this operation is invoked, selected memory/RAG snippets are sent to the configured model endpoint. Chat transcripts and API keys are not automatically persisted; durable correction learning remains an explicit feedback operation.
+
+The direct chat panel validates model connectivity and multi-turn text generation. The augmented operation composes existing backend stores and safety gates; neither path, by itself, establishes empirical hallucination reduction.
+
 
 ## Optional FastEmbed backend (Phase 1.10)
 
