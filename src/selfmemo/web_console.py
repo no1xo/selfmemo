@@ -1377,6 +1377,17 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#171d24;color:#dce5ee
 <pre id="e2eResult">No E2E scenario executed.</pre>
 </div>
 
+<div class="panel" id="chatPanel">
+<div class="actions"><strong>Live Model Chat</strong><span class="status" id="chatConnection">Not connected</span></div>
+<p class="meta">Connects directly to an OpenAI-compatible chat-completions endpoint. Endpoint credentials and conversation history remain in this browser session; they are not written to SQLite.</p>
+<label for="chatBaseUrl">API Base URL</label><input id="chatBaseUrl" type="url" value="http://127.0.0.1:8080/v1" placeholder="http://127.0.0.1:8080/v1">
+<label for="chatApiKey">API Key (optional)</label><input id="chatApiKey" type="password" autocomplete="off" placeholder="Bearer token">
+<label for="chatModel">Model ID</label><input id="chatModel" value="local-model" placeholder="Model identifier exposed by the server">
+<label for="chatSystem">System Prompt (optional)</label><textarea id="chatSystem" style="min-height:76px" placeholder="Optional system instructions"></textarea>
+<div id="chatMessages" aria-live="polite" style="border:1px solid #dfe3e8;border-radius:6px;padding:12px;min-height:180px;max-height:420px;overflow:auto;margin-top:14px"><span class="meta">No messages yet. Configure the endpoint and send a message.</span></div>
+<label for="chatInput">Message</label><textarea id="chatInput" style="min-height:84px" placeholder="Write a message…"></textarea>
+<div class="actions"><button class="run" id="sendChat">Send message</button><button id="clearChat">Clear conversation</button><span class="meta" id="chatMeta">Conversation is held in memory only.</span></div>
+</div>
 <div class="panel"><strong>Result / exception</strong><pre id="result">No operation executed.</pre></div>
 <div class="panel">
 <div class="actions"><strong>Session diagnostics</strong><span class="meta">Memory only · max 250 entries · secrets redacted</span><button id="refreshDiagnostics">Refresh</button><button id="copyDiagnostics">Copy JSON</button><button id="downloadDiagnostics">Download JSON</button><button id="clearDiagnostics">Clear</button></div>
@@ -1445,6 +1456,48 @@ async function request(path,body){const requestId=crypto.randomUUID?crypto.rando
 async function refresh(){try{const d=await request("/api/status");$("connection").textContent="API connected";$("status").textContent=JSON.stringify(d,null,2)}catch(e){$("connection").textContent="API unavailable";$("status").textContent=JSON.stringify(e,null,2)}}
 async function refreshDiagnostics(){try{const d=await request("/api/diagnostics");$("diagnostics").textContent=JSON.stringify(d,null,2)}catch(e){$("diagnostics").textContent=JSON.stringify(e,null,2)}}
 
+let chatMessages=[];
+function appendChatMessage(role,content){
+  const host=$("chatMessages");
+  if(chatMessages.length===0)host.replaceChildren();
+  const item=document.createElement("div");
+  item.style.cssText="margin:8px 0;padding:9px 11px;border-radius:6px;background:"+(role==="user"?"#edf3f8":"#f4f5f6");
+  const label=document.createElement("strong");label.textContent=role==="user"?"You":"Model";
+  const body=document.createElement("div");body.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px";body.textContent=content;
+  item.append(label,body);host.append(item);host.scrollTop=host.scrollHeight;
+}
+function chatArgs(){
+  const base_url=$("chatBaseUrl").value.trim();
+  const model=$("chatModel").value.trim();
+  if(!base_url||!model)throw new Error("API Base URL and Model ID are required.");
+  return {base_url,model,api_key:$("chatApiKey").value,system_prompt:$("chatSystem").value||null,temperature:0.2,max_tokens:1024};
+}
+async function sendChatMessage(){
+  const input=$("chatInput"),content=input.value.trim();
+  if(!content)return;
+  let config;try{config=chatArgs()}catch(error){$("chatMeta").textContent=error.message;return}
+  chatMessages.push({role:"user",content});
+  appendChatMessage("user",content);input.value="";
+  const button=$("sendChat");button.disabled=true;$("chatConnection").textContent="Connecting…";
+  $("chatMeta").textContent="Waiting for model response…";
+  try{
+    const result=await request("/api/action",{operation:"generation.chat",args:{...config,messages:chatMessages}});
+    const response=result.result;
+    if(!response||typeof response.text!=="string")throw new Error("Provider returned an invalid chat response.");
+    chatMessages.push({role:"assistant",content:response.text});
+    appendChatMessage("assistant",response.text);
+    $("chatConnection").textContent="Connected";
+    $("chatMeta").textContent=(response.model||config.model)+" · "+(response.usage?.total_tokens??"token usage unavailable")+" tokens";
+  }catch(error){
+    $("chatConnection").textContent="Connection failed";
+    $("chatMeta").textContent=error.message||error.error||"Model request failed.";
+    sendClientDiagnostic("chat_generation_failed",{message:error.message||String(error)});
+    await refreshDiagnostics();
+  }finally{button.disabled=false}
+}
+$("sendChat").onclick=sendChatMessage;
+$("clearChat").onclick=()=>{chatMessages=[];$("chatMessages").replaceChildren();$("chatMessages").textContent="Conversation cleared."; $("chatConnection").textContent="Not connected";$("chatMeta").textContent="Conversation is held in memory only."};
+$("chatInput").addEventListener("keydown",event=>{if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)){event.preventDefault();sendChatMessage()}});
 async function loadE2EPlayground(){
   const catalog=await request("/api/e2e/catalog");
   const host=$("e2eScenarios");host.replaceChildren();
