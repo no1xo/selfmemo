@@ -179,6 +179,36 @@ def main() -> int:
                     failures.append("Runtime details disclosure did not collapse after activation")
                 page.screenshot(path=str(ARTIFACTS / "01-console-overview.png"), full_page=False)
 
+                # Exercise operator text entry, multipart file upload, and lexical retrieval.
+                page.locator("#ragTextTitle").fill("Browser RAG text note")
+                page.locator("#ragTextContent").fill("Distinctive browser RAG content for local lexical search.")
+                page.locator("#ragAddText").click()
+                page.wait_for_function(
+                    "() => document.querySelector('#ragWorkspaceResult').textContent.includes('Browser RAG text note')"
+                )
+                if "Browser RAG text note" not in page.locator("#ragDocumentList").inner_text():
+                    failures.append("Pasted text was not added to the indexed document list.")
+                page.locator("#ragFileInput").set_input_files({
+                    "name": "browser-upload.txt",
+                    "mimeType": "text/plain",
+                    "buffer": b"Multipart browser upload contains a distinctive local indexing phrase.",
+                })
+                page.locator("#ragUploadFile").click()
+                page.wait_for_function(
+                    "() => !document.querySelector('#ragUploadFile').disabled && document.querySelector('#ragWorkspaceResult').textContent.includes('browser-upload.txt')",
+                    timeout=20_000,
+                )
+                if "browser-upload.txt" not in page.locator("#ragDocumentList").inner_text():
+                    failures.append("Uploaded source file was not added to the indexed document list.")
+                page.locator("#ragSearchMode").select_option("lexical")
+                page.locator("#ragSearchQuery").fill("distinctive local indexing phrase")
+                page.locator("#ragSearch").click()
+                page.wait_for_function(
+                    "() => document.querySelector('#ragWorkspaceResult').textContent.includes('distinctive local indexing phrase')",
+                    timeout=10_000,
+                )
+                page.screenshot(path=str(ARTIFACTS / "02-rag-document-workspace.png"), full_page=False)
+
                 page.get_by_role("button", name="Test Center", exact=True).click()
                 operation = page.locator("#operation")
                 operation.select_option("test.catalog")
