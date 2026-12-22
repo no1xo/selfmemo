@@ -1741,6 +1741,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, _HTML, "text/html; charset=utf-8")
         elif self.path == "/api/status":
             self._send(200, self.server.state.status())
+        elif self.path == "/favicon.ico":
+            self._send(204, "", "image/x-icon")
         elif self.path == "/api/features":
             features = [dict(feature) for feature in _FEATURES]
             if self.server.state.test_root is None:
