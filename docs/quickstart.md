@@ -129,7 +129,7 @@ The local LLM remains a separately managed llama.cpp/OpenAI-compatible server. S
 Install Python dependencies and system OCR tools:
 
 ```bash
-python -m pip install -e ".[local-rag]"
+python -m pip install -e ".[local-rag]"  # pypdf, pypdfium2, FastEmbed, office/image parsers, Tesseract Python binding
 sudo bash scripts/install-local-rag-deps.sh
 ```
 

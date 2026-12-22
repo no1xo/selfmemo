@@ -9,7 +9,7 @@ python -m pip install -e ".[local-rag]"
 sudo bash scripts/install-local-rag-deps.sh
 ```
 
-The installer targets Debian/Kali/Ubuntu and installs the Tesseract executable plus Turkish and English language data. Tesseract is an OS package, not a Python wheel; other operating systems must install the binary and equivalent language packs with their package manager.
+The Python extra uses permissively licensed `pypdf` for PDF text extraction and `pypdfium2` (PDFium) for page rendering, alongside the office/image parsers. This avoids adding PyMuPDF's AGPL/commercial licensing requirement to the proprietary Selfmemo distribution. The installer targets Debian/Kali/Ubuntu and installs the Tesseract executable plus Turkish and English language data. Tesseract is an OS package, not a Python wheel; other operating systems must install the binary and equivalent language packs with their package manager.
 
 Start the console:
 
@@ -34,7 +34,7 @@ Open `http://127.0.0.1:8766` and use **RAG Knowledge Workspace**.
 
 Upload limit is 25 MiB per file; PDFs are limited to 500 pages; extracted text is limited to 2,000,000 characters. Encrypted PDFs, unsupported formats, empty extraction results, and unavailable OCR language packs fail explicitly. OCR defaults to Turkish + English (`tur+eng`).
 
-Each indexed document retains source filename, SHA-256 digest, extraction method, page count, OCR page numbers, and OCR language metadata. Chunk metadata carries this provenance. OCR output is machine-extracted text, not a verified transcript; inspect the original document when precision matters.
+Each indexed document retains source filename, SHA-256 digest, extraction method, page count, OCR page numbers, and OCR language metadata. The original uploaded binary is also preserved under `<data-dir>/uploads/` and is removed when the document is deleted. Chunk metadata carries this provenance. OCR output is machine-extracted text, not a verified transcript; inspect the original document when precision matters.
 
 ## Example vector database
 

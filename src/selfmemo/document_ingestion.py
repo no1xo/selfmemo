@@ -142,31 +142,49 @@ def extract_document(
 
     if suffix == ".pdf":
         try:
-            import fitz
+            from pypdf import PdfReader
         except ImportError as exc:
-            raise RuntimeError("PDF extraction requires PyMuPDF; install selfmemo[local-rag]") from exc
-        with fitz.open(stream=payload, filetype="pdf") as pdf:
-            if pdf.is_encrypted:
-                raise ValueError("encrypted PDFs are not supported")
-            page_count = len(pdf)
-            if page_count > 500:
-                raise ValueError("PDF exceeds the 500-page ingestion limit")
-            for index, page in enumerate(pdf):
-                text = page.get_text("text").strip()
+            raise RuntimeError("PDF text extraction requires pypdf; install selfmemo[local-rag]") from exc
+        reader = PdfReader(io.BytesIO(payload), strict=False)
+        if reader.is_encrypted:
+            raise ValueError("encrypted PDFs are not supported")
+        page_count = len(reader.pages)
+        if page_count > 500:
+            raise ValueError("PDF exceeds the 500-page ingestion limit")
+        render_document = None
+        try:
+            for index, page in enumerate(reader.pages):
+                text = (page.extract_text() or "").strip()
                 if len(text) >= 30:
                     native_pages = True
                 if len(text) < 30 and ocr_enabled:
-                    estimated_pixels = (page.rect.width * 200 / 72) * (page.rect.height * 200 / 72)
+                    width = float(page.mediabox.width)
+                    height = float(page.mediabox.height)
+                    estimated_pixels = (width * 200 / 72) * (height * 200 / 72)
                     if estimated_pixels > 40_000_000:
                         raise ValueError(f"PDF page {index + 1} exceeds the 40-megapixel OCR safety limit")
-                    pixmap = page.get_pixmap(dpi=200, alpha=False)
-                    from PIL import Image
-                    image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
-                    text = _ocr_image(image, ocr_languages).strip()
+                    try:
+                        import pypdfium2 as pdfium
+                        from PIL import Image
+                    except ImportError as exc:
+                        raise RuntimeError(
+                            "scanned PDF OCR requires pypdfium2 and Pillow; install selfmemo[local-rag]"
+                        ) from exc
+                    if render_document is None:
+                        render_document = pdfium.PdfDocument(payload)
+                    render_page = render_document[index]
+                    bitmap = render_page.render(scale=200 / 72)
+                    image = bitmap.to_pil()
+                    text = _ocr_image(image if isinstance(image, Image.Image) else image.convert("RGB"), ocr_languages).strip()
+                    bitmap.close()
+                    render_page.close()
                     if text:
                         ocr_pages.append(index + 1)
                 if text:
-                    chunks.append(f"[Page {index + 1}]\n{text}")
+                    chunks.append(f"[Page {index + 1}]\\n{text}")
+        finally:
+            if render_document is not None:
+                render_document.close()
         if ocr_pages:
             method = "native_text+ocr" if native_pages else "ocr"
         if not chunks:

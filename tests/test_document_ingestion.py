@@ -9,6 +9,32 @@ from unittest.mock import patch
 from selfmemo.document_ingestion import extract_document, MAX_FILE_BYTES
 from selfmemo.web_console import ConsoleState
 
+def _pdf_bytes(text: str | None = None) -> bytes:
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    if text:
+        font = DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        })
+        resources = DictionaryObject({
+            NameObject("/Font"): DictionaryObject({
+                NameObject("/F1"): writer._add_object(font),
+            }),
+        })
+        stream = DecodedStreamObject()
+        stream.set_data(f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode())
+        page[NameObject("/Resources")] = resources
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
 class DocumentIngestionTests(unittest.TestCase):
     def test_plain_text_and_source_digest(self):
         result = extract_document("notes.txt", b"Turkish RAG document\nwith two lines")
@@ -36,26 +62,17 @@ class DocumentIngestionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "25 MiB"):
             extract_document("large.txt", b"x" * (MAX_FILE_BYTES + 1))
 
-    @unittest.skipUnless(importlib.util.find_spec("fitz"), "PyMuPDF extra is not installed")
+    @unittest.skipUnless(importlib.util.find_spec("pypdf"), "pypdf extra is not installed")
     def test_pdf_native_text_has_page_provenance(self):
-        import fitz
-        pdf = fitz.open()
-        page = pdf.new_page()
-        page.insert_text((72, 72), "Selfmemo native PDF text extraction is available.")
-        payload = pdf.tobytes()
-        pdf.close()
+        payload = _pdf_bytes("Selfmemo native PDF text extraction is available.")
         result = extract_document("spec.pdf", payload, ocr_enabled=False)
         self.assertIn("[Page 1]", result.text)
         self.assertIn("native PDF text extraction", result.text)
         self.assertEqual(result.metadata["page_count"], 1)
 
-    @unittest.skipUnless(importlib.util.find_spec("fitz") and importlib.util.find_spec("PIL"), "PDF/OCR extras are not installed")
+    @unittest.skipUnless(importlib.util.find_spec("pypdf") and importlib.util.find_spec("pypdfium2") and importlib.util.find_spec("PIL"), "PDF/OCR extras are not installed")
     def test_scanned_pdf_routes_page_to_ocr(self):
-        import fitz
-        pdf = fitz.open()
-        pdf.new_page()
-        payload = pdf.tobytes()
-        pdf.close()
+        payload = _pdf_bytes()
         with patch("selfmemo.document_ingestion._ocr_image", return_value="Recognized Turkish text"):
             result = extract_document("scan.pdf", payload, ocr_enabled=True)
         self.assertIn("Recognized Turkish text", result.text)
