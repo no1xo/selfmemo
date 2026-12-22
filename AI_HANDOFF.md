@@ -637,3 +637,16 @@ This section supersedes earlier current-state snapshots; prior sections remain h
 - Packaging remains dependency-light: install the core normally, or use `python -m pip install ".[fastembed]"` to add the optional embedding runtime. The LLM remains a separately managed llama.cpp/OpenAI-compatible server; model weights are not bundled into the wheel.
 - Focused tests cover explicit-download vs cached-only behavior and scenario metadata; browser smoke checks the new controls, both model choices, prompt-mode boundaries, and skips the real-model scenario. GitHub-hosted CI for the current head is pending. No local model download, real-device test, factuality score, or human review has been claimed.
 - Next action: wait for all required GitHub-hosted checks on the exact PR head, fix any failures, merge only after success, then verify post-merge main CI. Do not change owner-controlled Stages 4/5.
+
+
+## Current checkpoint — PR #215 merged (2026-12-22)
+
+- PR #215 is merged. Merge commit on `main`: `035ac52d5cdfeda25d604f9d03703f5e462bcf05`. Source branch head: `76ce8932f6db686fa5f2aac84d8edeb30a6d0d57`. This checkpoint supersedes the earlier “Active PR #215” note above.
+- The Web Console provides explicit install/activate and cached-only load actions for the multilingual FastEmbed MiniLM L12 (384d) and MPNet Base (768d) models. `fastembed` remains an optional package extra; no model is downloaded at import or startup.
+- E2E scenario cards include prompts and sample content with per-scenario buttons. The model-backed semantic retrieval scenario uses the active provider in an isolated temporary SQLite workspace and is excluded from deterministic `all_core` and offline browser smoke.
+- Live Chat prompt presets set explicit modes: greeting → ordinary chat; factual query → strict evidence-gated augmented chat; learning recall → guidance-only augmented chat.
+- PR-head validation on `76ce8932f6db686fa5f2aac84d8edeb30a6d0d57`: unit tests Python 3.10–3.13 passed; augmented backend contract 3.10–3.13 passed; real FastEmbed semantic E2E passed; Chromium UI smoke passed; package-install smoke passed; SQL/vector integration and license audit passed. Long benchmarks were intentionally skipped.
+- The separate `llama-server ↔ Qwen3.5-0.8B` live integration run `51059397744` was still building llama.cpp at the time of this checkpoint; do not claim it passed until its run concludes successfully.
+- Post-merge `main` CI run `51060300894` is queued on merge SHA `035ac52d5cdfeda25d604f9d03703f5e462bcf05`. Verify it before declaring post-merge validation complete.
+- Install instructions: from the repository root, run `python -m pip install -e ".[fastembed]"`; start `selfmemo-web` on loopback; click Install & activate (or Load cached model after restart), then click the semantic E2E scenario. Existing documents indexed without embeddings need re-ingestion or the documented embedding-space migration before semantic retrieval.
+- The llama.cpp/OpenAI-compatible LLM server remains separately managed; LLM weights are not bundled into the Selfmemo Python wheel. This work does not establish hallucination reduction or independent factuality validation, and does not alter owner-controlled Stages 4/5.
