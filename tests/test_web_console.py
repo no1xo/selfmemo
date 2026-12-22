@@ -1069,5 +1069,90 @@ class BrowserE2EPlaygroundTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+
+    def test_augmented_chat_enforces_context_and_retrieval_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                base = {
+                    "base_url": "http://127.0.0.1:8080/v1",
+                    "model": "fixture-model",
+                    "messages": [{"role": "user", "content": "A bounded test task"}],
+                }
+                invalid_arguments = (
+                    {"context_budget": True},
+                    {"context_budget": 0},
+                    {"memory_limit": True},
+                    {"memory_limit": -1},
+                    {"memory_limit": 11},
+                    {"rag_limit": True},
+                    {"rag_limit": -1},
+                    {"rag_limit": 11},
+                )
+                for invalid in invalid_arguments:
+                    with self.subTest(arguments=invalid), self.assertRaises(ValueError):
+                        state.dispatch("generation.chat_augmented", {**base, **invalid})
+            finally:
+                state.close()
+
+    def test_augmented_chat_shares_context_budget_with_memory_and_rag(self) -> None:
+        from selfmemo.llama_cpp import LlamaCppGenerationProvider
+        from selfmemo.runtime import GenerationResponse
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                task = "parser test design boundaries"
+                experience = state.dispatch("learning.observe", {
+                    "task": task,
+                    "input_text": "Create parser tests.",
+                    "output_text": "Initial tests cover only valid input.",
+                    "provider": "fixture",
+                    "model": "fixture-model",
+                })
+                state.dispatch("learning.feedback", {
+                    "experience_id": experience.id,
+                    "score": -1.0,
+                    "correction": "Cover malformed input and boundary conditions.",
+                })
+                state.dispatch("memory.remember", {
+                    "id": "long-memory",
+                    "content": "memory " * 200,
+                    "memory_type": "procedural",
+                })
+                state.dispatch("rag.add_document", {
+                    "id": "long-rag",
+                    "text": "retrieval " * 200,
+                })
+                packet = state.dispatch("learning.context_assemble", {
+                    "task": task,
+                    "context_budget": 4096,
+                    "allow_guidance_only": True,
+                })
+                budget = packet.token_count + 32
+                response = GenerationResponse(
+                    text="I will cover malformed input and boundary conditions.",
+                    provider="llama.cpp",
+                    model="fixture-model",
+                )
+                with patch.object(LlamaCppGenerationProvider, "__init__", return_value=None), patch.object(
+                    LlamaCppGenerationProvider, "generate", return_value=response
+                ) as generate:
+                    result = state.dispatch("generation.chat_augmented", {
+                        "base_url": "http://127.0.0.1:8080/v1",
+                        "model": "fixture-model",
+                        "messages": [{"role": "user", "content": task}],
+                        "allow_guidance_only": True,
+                        "context_budget": budget,
+                        "memory_limit": 1,
+                        "rag_limit": 1,
+                    })
+                self.assertFalse(result.abstained)
+                envelope = json.loads(generate.call_args.args[0].context[0])
+                self.assertNotIn("retrieved_context", envelope)
+                self.assertLessEqual(packet.token_count, budget)
+            finally:
+                state.close()
+
 if __name__ == "__main__":
     unittest.main()
