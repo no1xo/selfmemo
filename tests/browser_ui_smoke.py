@@ -165,6 +165,10 @@ def main() -> int:
                     failures.append(f"Test Center console group reported failures: {run_result}")
                 page.screenshot(path=str(ARTIFACTS / "03-test-center-run.png"), full_page=True)
 
+                page.wait_for_function(
+                    "() => document.querySelectorAll('#e2eScenarios button').length > 0",
+                    timeout=20_000,
+                )
                 scenario_buttons = page.locator("#e2eScenarios button")
                 scenario_count = scenario_buttons.count()
                 if scenario_count < 4:
