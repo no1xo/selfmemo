@@ -345,6 +345,26 @@ class WebConsoleTests(unittest.TestCase):
             finally:
                 state.close()
 
+    def test_generation_models_dispatch_uses_user_endpoint_and_api_key(self) -> None:
+        from selfmemo.llama_cpp import LlamaCppGenerationProvider
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                with patch.object(LlamaCppGenerationProvider, "__init__", return_value=None) as init, patch.object(
+                    LlamaCppGenerationProvider, "list_models", return_value=("llama-test",)
+                ):
+                    result = state.dispatch("generation.models", {
+                        "base_url": "https://192.168.1.25:8080/v1",
+                        "model": "llama-test",
+                        "api_key": "test-secret",
+                    })
+                self.assertEqual(result, {"models": ["llama-test"]})
+                self.assertEqual(init.call_args.args[0], "https://192.168.1.25:8080/v1")
+                self.assertEqual(init.call_args.kwargs["api_key"], "test-secret")
+            finally:
+                state.close()
+
     def test_generation_chat_rejects_invalid_base_urls(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state = ConsoleState(Path(directory))
