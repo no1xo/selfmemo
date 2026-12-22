@@ -638,6 +638,8 @@ class ConsoleState:
         )
         self.test_root = candidate_test_root if candidate_test_root.is_dir() else None
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.upload_dir = self.data_dir / "uploads"
+        self.upload_dir.mkdir(parents=True, exist_ok=True)
         self.learning_store = SQLiteLearningStore(self.data_dir / "learning.sqlite3")
         self.learning = LearningEngine(self.learning_store)
         self.memory_store = SQLiteMemoryStore(self.data_dir / "memory.sqlite3")
@@ -1297,7 +1299,16 @@ class ConsoleState:
         if op == "rag.search":
             return self.rag.search(_required(a, "query"), limit=a.get("limit", 5))
         if op == "rag.delete_document":
-            return {"deleted": self.rag.delete_document(_required(a, "document_id"))}
+            document_id = _required(a, "document_id")
+            document = self.document_store.get_document(document_id)
+            deleted = self.rag.delete_document(document_id)
+            if deleted and document is not None:
+                stored_file = document.metadata.get("stored_file")
+                if isinstance(stored_file, str):
+                    candidate = (self.data_dir / stored_file).resolve()
+                    if candidate.parent == self.upload_dir.resolve():
+                        candidate.unlink(missing_ok=True)
+            return {"deleted": deleted}
         if op == "rag.vector_sync_status":
             return self.rag.vector_sync_status()
 
@@ -1468,10 +1479,20 @@ class ConsoleState:
                      ocr_languages: str = "tur+eng") -> dict[str, Any]:
         extracted = extract_document(filename, payload, ocr_enabled=ocr_enabled,
                                       ocr_languages=ocr_languages)
-        report = self.dispatch("rag.add_document", {
-            "id": str(uuid4()), "text": extracted.text, "metadata": extracted.metadata,
-        })
-        return {"report": report, "metadata": extracted.metadata,
+        document_id = str(uuid4())
+        stored_name = document_id + Path(filename).suffix.casefold()
+        stored_path = self.upload_dir / stored_name
+        stored_path.write_bytes(payload)
+        metadata = dict(extracted.metadata)
+        metadata["stored_file"] = "uploads/" + stored_name
+        try:
+            report = self.dispatch("rag.add_document", {
+                "id": document_id, "text": extracted.text, "metadata": metadata,
+            })
+        except Exception:
+            stored_path.unlink(missing_ok=True)
+            raise
+        return {"report": report, "metadata": metadata,
                 "text_preview": extracted.text[:1200]}
 
     def seed_sample_vector_database(self) -> dict[str, Any]:

@@ -96,6 +96,10 @@ class RAGWorkspaceTests(unittest.TestCase):
                 self.assertEqual(documents[0]["metadata"]["source_type"], "uploaded_file")
                 self.assertEqual(documents[1]["metadata"]["source_type"], "operator_text")
                 self.assertTrue(all(item["chunk_count"] >= 1 for item in documents))
+                stored_file = Path(directory) / documents[0]["metadata"]["stored_file"]
+                self.assertTrue(stored_file.is_file())
+                state.dispatch("rag.delete_document", {"document_id": documents[0]["id"]})
+                self.assertFalse(stored_file.exists())
             finally:
                 state.close()
 
