@@ -421,6 +421,57 @@ class WebConsoleTests(unittest.TestCase):
             finally:
                 state.close()
 
+    def test_augmented_chat_supports_configured_semantic_and_hybrid_rag(self) -> None:
+        from selfmemo.llama_cpp import LlamaCppGenerationProvider
+        from selfmemo.runtime import GenerationResponse
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory))
+            try:
+                task = "parser tests malformed input"
+                experience = state.dispatch("learning.observe", {
+                    "task": task,
+                    "input_text": "Create parser tests.",
+                    "output_text": "Initial tests cover only valid input.",
+                    "provider": "fixture",
+                    "model": "fixture-model",
+                })
+                state.dispatch("learning.feedback", {
+                    "experience_id": experience.id,
+                    "score": -1.0,
+                    "correction": "Add malformed input and boundary tests.",
+                })
+                state.dispatch("rag.configure_fixture_embeddings", {
+                    "version": "1", "dimensions": 16,
+                })
+                state.dispatch("rag.add_document", {
+                    "id": "parser-semantic-doc",
+                    "text": "Parser tests malformed input and boundary cases.",
+                })
+                response = GenerationResponse(
+                    text="I will include malformed input and boundary tests.",
+                    provider="llama.cpp",
+                    model="fixture-model",
+                )
+                for mode in ("semantic", "hybrid"):
+                    with self.subTest(retrieval_mode=mode), patch.object(
+                        LlamaCppGenerationProvider, "__init__", return_value=None
+                    ), patch.object(
+                        LlamaCppGenerationProvider, "generate", return_value=response
+                    ) as generate:
+                        result = state.dispatch("generation.chat_augmented", {
+                            "base_url": "http://192.168.1.25:8080/v1",
+                            "model": "fixture-model",
+                            "messages": [{"role": "user", "content": task}],
+                            "allow_guidance_only": True,
+                            "retrieval_mode": mode,
+                        })
+                        self.assertFalse(result.abstained)
+                        envelope = json.loads(generate.call_args.args[0].context[0])
+                        self.assertTrue(envelope["retrieved_context"]["rag"])
+            finally:
+                state.close()
+
     def test_augmented_chat_rejects_unknown_retrieval_mode(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             state = ConsoleState(Path(directory))
