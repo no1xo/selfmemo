@@ -2030,6 +2030,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, features)
         elif self.path == "/api/diagnostics":
             self._send(200, self.server.state.diagnostics())
+        elif self.path == "/api/rag/documents":
+            self._send(200, {"documents": self.server.state.list_rag_documents()})
         elif self.path == "/api/e2e/catalog":
             self._send(200, {
                 "execution": "browser_http_real_core_api_isolated_sqlite",
@@ -2051,7 +2053,50 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.state.clear_diagnostics()
             self._send(200, {"ok": True, "cleared": True})
             return
-        if self.path not in {"/api/action", "/api/diagnostics/client", "/api/e2e/run"}:
+        if self.path == "/api/rag/upload":
+            if self.headers.get_content_type() != "multipart/form-data":
+                self._send(415, {"error": "multipart/form-data required"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send(400, {"error": "invalid content length"})
+                return
+            if length <= 0 or length > _MAX_UPLOAD_BODY:
+                self._send(413, {"error": "upload exceeds the 25 MiB limit"})
+                return
+            request_id = self.headers.get("X-Request-ID") or str(uuid4())
+            try:
+                raw = self.rfile.read(length)
+                mime_header = ("Content-Type: " + self.headers.get("Content-Type", "") + "\r\nMIME-Version: 1.0\r\n\r\n").encode("ascii")
+                message = BytesParser(policy=email_policy).parsebytes(mime_header + raw)
+                parts = [part for part in message.iter_parts() if part.get_content_disposition() == "form-data"]
+                files = [part for part in parts if part.get_filename()]
+                if len(files) != 1:
+                    raise ValueError("exactly one file must be uploaded per request")
+                file_part = files[0]
+                filename = file_part.get_filename()
+                file_bytes = file_part.get_payload(decode=True) or b""
+                fields = {part.get_param("name", header="content-disposition"): part.get_content() for part in parts if not part.get_filename()}
+                result = self.server.state.add_rag_file(
+                    filename, file_bytes,
+                    ocr_enabled=fields.get("ocr_enabled", "true").casefold() != "false",
+                    ocr_languages=fields.get("ocr_languages", "tur+eng"),
+                )
+                self.server.state.record_diagnostic(
+                    layer="api", event="rag_file_ingested", request_id=request_id,
+                    details={"filename": filename, "document_id": result["report"].document_id},
+                )
+                self._send(200, {"ok": True, "result": _jsonable(result)}, request_id=request_id)
+            except Exception as exc:
+                self.server.state.record_diagnostic(
+                    layer="python", event="rag_file_ingest_failed", request_id=request_id,
+                    details={"error": type(exc).__name__, "message": exc},
+                )
+                self._send(400, {"ok": False, "error": type(exc).__name__,
+                                 "message": ConsoleState._redact_diagnostic_text(exc)}, request_id=request_id)
+            return
+        if self.path not in {"/api/action", "/api/diagnostics/client", "/api/e2e/run", "/api/rag/text", "/api/rag/seed"}:
             self._send(404, {"error": "not found"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -2070,6 +2115,14 @@ class _Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise TypeError("JSON body must be an object")
+            if self.path == "/api/rag/text":
+                result = self.server.state.add_rag_text(payload.get("title", ""), payload.get("text", ""))
+                self._send(200, {"ok": True, "result": _jsonable(result)}, request_id=request_id)
+                return
+            if self.path == "/api/rag/seed":
+                result = self.server.state.seed_sample_vector_database()
+                self._send(200, {"ok": True, "result": _jsonable(result)}, request_id=request_id)
+                return
             if self.path == "/api/e2e/run":
                 scenario = payload.get("scenario")
                 if not isinstance(scenario, str):
