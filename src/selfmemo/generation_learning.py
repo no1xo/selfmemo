@@ -59,11 +59,29 @@ class LearningAugmentedGenerator:
             raise TypeError("metadata must be a mapping")
         if system_prompt is not None and not isinstance(system_prompt, str):
             raise TypeError("system_prompt must be a string when supplied")
+        normalized_messages: tuple[dict[str, str], ...] = ()
         if messages is not None:
             if isinstance(messages, (str, bytes)) or not isinstance(messages, Sequence):
                 raise TypeError("messages must be a sequence of role/content mappings")
             if not messages:
                 raise ValueError("messages must not be empty when supplied")
+            validated_messages: list[dict[str, str]] = []
+            for item in messages:
+                if not isinstance(item, Mapping):
+                    raise TypeError("each chat message must be a mapping")
+                role, content = item.get("role"), item.get("content")
+                if role not in {"user", "assistant"}:
+                    raise ValueError("augmented chat messages may only use user/assistant roles")
+                if not isinstance(content, str) or not content.strip():
+                    raise ValueError("chat message content must be a non-empty string")
+                validated_messages.append({"role": role, "content": content})
+            if validated_messages[0]["role"] != "user":
+                raise ValueError("chat history must start with a user message")
+            if validated_messages[-1]["role"] != "user":
+                raise ValueError("the final chat message must be from the user")
+            if validated_messages[-1]["content"] != prompt:
+                raise ValueError("prompt must match the final user message")
+            normalized_messages = tuple(validated_messages)
         if supplemental_context is not None:
             if not isinstance(supplemental_context, Mapping):
                 raise TypeError("supplemental_context must be a mapping")
@@ -126,7 +144,7 @@ class LearningAugmentedGenerator:
             system_prompt=combined_system,
             context=(context_text,),
             metadata=request_metadata,
-            messages=tuple(messages or ()),
+            messages=normalized_messages,
         )
         response = provider.generate(request)
         if not isinstance(response, GenerationResponse):
