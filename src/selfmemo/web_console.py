@@ -386,7 +386,7 @@ def _run_e2e_scenario(scenario: str, *, embedding_provider: Any | None = None) -
                     document_id = "e2e-semantic-document"
                     sample = "Parser validation must cover valid input, malformed input, empty values, boundary lengths, and invalid encodings. A robust parser test suite includes negative and edge-case tests."
                     ingest = step("Embed and index sample document", lambda: state.dispatch("rag.add_document", {"id": document_id, "text": sample}))
-                    check("Semantic vectors were persisted", "vector" in ingest.succeeded, ingest.succeeded)
+                    check("Semantic vectors were persisted", "vector" in ingest.providers_succeeded, ingest.providers_succeeded)
                     results = step("Retrieve by semantic query", lambda: state.dispatch("rag.search_semantic", {"query": "What guidance should I follow when testing a parser?", "limit": 5}))
                     check("Semantic retrieval returns the embedded document", any(item.document_id == document_id for item in results), [item.document_id for item in results])
 
