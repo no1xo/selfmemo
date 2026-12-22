@@ -111,6 +111,7 @@ def extract_document(
     method = "native_text"
     page_count = 0
     ocr_pages: list[int] = []
+    native_pages = False
     chunks: list[str] = []
 
     if suffix == ".pdf":
@@ -126,6 +127,8 @@ def extract_document(
                 raise ValueError("PDF exceeds the 500-page ingestion limit")
             for index, page in enumerate(pdf):
                 text = page.get_text("text").strip()
+                if len(text) >= 30:
+                    native_pages = True
                 if len(text) < 30 and ocr_enabled:
                     pixmap = page.get_pixmap(dpi=200, alpha=False)
                     from PIL import Image
@@ -133,11 +136,10 @@ def extract_document(
                     text = _ocr_image(image, ocr_languages).strip()
                     if text:
                         ocr_pages.append(index + 1)
-                        method = "native_text+ocr" if any(
-                            len(item) >= 30 for item in chunks
-                        ) else "ocr"
                 if text:
                     chunks.append(f"[Page {index + 1}]\n{text}")
+        if ocr_pages:
+            method = "native_text+ocr" if native_pages else "ocr"
         if not chunks:
             raise ValueError("PDF contains no extractable text; enable OCR or inspect the file")
     elif suffix in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}:
@@ -160,12 +162,12 @@ def extract_document(
         for table_index, table in enumerate(doc.tables, 1):
             for row in table.rows:
                 chunks.append(" | ".join(cell.text.strip() for cell in row.cells))
-        page_count = 1
         method = "docx_text"
     elif suffix == ".pptx":
         from pptx import Presentation
         presentation = Presentation(io.BytesIO(payload))
-        page_count = len(presentation.slides)
+        page_count = 0
+        slide_count = len(presentation.slides)
         for slide_index, slide in enumerate(presentation.slides, 1):
             values = []
             for shape in slide.shapes:
@@ -195,7 +197,8 @@ def extract_document(
                             raise ValueError("spreadsheet exceeds the 100,000-cell ingestion limit")
                 if values:
                     chunks.append(f"[Sheet {sheet.title}]\n" + "\n".join(values))
-            page_count = len(workbook.worksheets)
+            page_count = 0
+            sheet_count = len(workbook.worksheets)
         finally:
             workbook.close()
         method = "xlsx_text"
@@ -222,6 +225,8 @@ def extract_document(
             "source_sha256": hashlib.sha256(payload).hexdigest(),
             "extraction_method": method,
             "page_count": page_count,
+            "slide_count": locals().get("slide_count", 0),
+            "sheet_count": locals().get("sheet_count", 0),
             "ocr_pages": ocr_pages,
             "ocr_languages": ocr_languages if ocr_pages else None,
             "source_type": "uploaded_file",

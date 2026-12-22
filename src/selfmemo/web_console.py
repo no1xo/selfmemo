@@ -1651,8 +1651,8 @@ pre{
 <label for="ragTextTitle">Text/document title</label><input id="ragTextTitle" maxlength="240" value="My knowledge note" autocomplete="off">
 <label for="ragTextContent">Paste text</label><textarea id="ragTextContent" style="min-height:120px" placeholder="Paste knowledge, notes, specifications or source text here…"></textarea>
 <div class="actions"><button class="run" id="ragAddText" type="button">Add text to RAG</button></div>
-<label for="ragFileInput">Upload a document (one file per upload)</label><input id="ragFileInput" type="file" accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.markdown,.html,.htm,.json,.yaml,.yml,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp">
-<div class="actions"><label style="margin:0"><input id="ragOcrEnabled" type="checkbox" checked> OCR scanned PDF/image pages</label><label for="ragOcrLanguages" style="margin:0 0 0 12px">OCR languages</label><select id="ragOcrLanguages" style="width:auto"><option value="tur+eng">Turkish + English</option><option value="eng">English</option><option value="deu+eng">German + English</option></select><button id="ragUploadFile" type="button">Upload and index</button></div>
+<label for="ragFileInput">Upload documents (up to 10 files)</label><input id="ragFileInput" type="file" multiple accept=".pdf,.docx,.pptx,.xlsx,.csv,.txt,.md,.markdown,.html,.htm,.json,.yaml,.yml,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp">
+<div class="actions"><label style="margin:0"><input id="ragOcrEnabled" type="checkbox" checked> OCR scanned PDF/image pages</label><label for="ragOcrLanguages" style="margin:0 0 0 12px">OCR languages</label><select id="ragOcrLanguages" style="width:auto"><option value="tur+eng">Turkish + English</option><option value="eng">English</option></select><button id="ragUploadFile" type="button">Upload and index</button></div>
 <div class="actions"><button class="run" id="ragSeedDemo" type="button">Install sample vector database</button><span class="meta">Creates a persistent 5-document demo corpus and real vectors. If no model is active, this explicit action downloads the default multilingual MiniLM model first.</span></div>
 <div class="actions"><div style="flex:1"><label for="ragSearchQuery">Search your knowledge base</label><input id="ragSearchQuery" placeholder="Ask a question or search for a concept"></div><div><label for="ragSearchMode">Retrieval mode</label><select id="ragSearchMode"><option value="hybrid">Hybrid</option><option value="semantic">Semantic</option><option value="lexical">Lexical</option></select></div><button class="run" id="ragSearch" type="button">Search</button></div>
 <pre id="ragWorkspaceResult">No document operation performed.</pre>
@@ -1880,13 +1880,18 @@ $("ragAddText").onclick=async()=>{
  finally{button.disabled=false}
 };
 $("ragUploadFile").onclick=async()=>{
- const file=$("ragFileInput").files[0];if(!file){$("ragWorkspaceResult").textContent="Choose a file first.";return}
- const button=$("ragUploadFile");button.disabled=true;$("ragWorkspaceResult").textContent="Extracting and indexing "+file.name+"…";
+ const files=Array.from($("ragFileInput").files);if(!files.length){$("ragWorkspaceResult").textContent="Choose one or more files first.";return}
+ if(files.length>10){$("ragWorkspaceResult").textContent="Upload at most 10 files per batch.";return}
+ const button=$("ragUploadFile");button.disabled=true;const results=[];
  try{
-  const form=new FormData();form.append("file",file,file.name);form.append("ocr_enabled",String($("ragOcrEnabled").checked));form.append("ocr_languages",$("ragOcrLanguages").value);
-  const response=await fetch("/api/rag/upload",{method:"POST",body:form}),data=await response.json();if(!response.ok)throw data;
-  $("ragWorkspaceResult").textContent=JSON.stringify(data.result,null,2);$("ragFileInput").value="";await refreshRagDocuments();
- }catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2)}
+  for(const file of files){
+   $("ragWorkspaceResult").textContent="Extracting and indexing "+file.name+"…";
+   const form=new FormData();form.append("file",file,file.name);form.append("ocr_enabled",String($("ragOcrEnabled").checked));form.append("ocr_languages",$("ragOcrLanguages").value);
+   const response=await fetch("/api/rag/upload",{method:"POST",body:form}),data=await response.json();if(!response.ok)throw {filename:file.name,...data};
+   results.push({filename:file.name,result:data.result});
+  }
+  $("ragWorkspaceResult").textContent=JSON.stringify(results,null,2);$("ragFileInput").value="";await refreshRagDocuments();
+ }catch(error){$("ragWorkspaceResult").textContent=JSON.stringify(error,null,2);await refreshRagDocuments()}
  finally{button.disabled=false}
 };
 $("ragSeedDemo").onclick=async()=>{
