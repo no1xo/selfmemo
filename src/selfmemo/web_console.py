@@ -1384,6 +1384,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#171d24;color:#dce5ee
 <label for="chatApiKey">API Key (optional)</label><input id="chatApiKey" type="password" autocomplete="off" placeholder="Bearer token">
 <label for="chatModel">Model ID</label><input id="chatModel" value="local-model" placeholder="Model identifier exposed by the server">
 <label for="chatSystem">System Prompt (optional)</label><textarea id="chatSystem" style="min-height:76px" placeholder="Optional system instructions"></textarea>
+<div class="actions"><div style="flex:1;min-width:120px"><label for="chatTemperature">Temperature</label><input id="chatTemperature" type="number" min="0" max="2" step="0.1" value="0.2"></div><div style="flex:1;min-width:120px"><label for="chatMaxTokens">Max Tokens</label><input id="chatMaxTokens" type="number" min="1" max="32768" step="1" value="1024"></div></div>
 <div id="chatMessages" aria-live="polite" style="border:1px solid #dfe3e8;border-radius:6px;padding:12px;min-height:180px;max-height:420px;overflow:auto;margin-top:14px"><span class="meta">No messages yet. Configure the endpoint and send a message.</span></div>
 <label for="chatInput">Message</label><textarea id="chatInput" style="min-height:84px" placeholder="Write a message…"></textarea>
 <div class="actions"><button class="run" id="sendChat">Send message</button><button id="clearChat">Clear conversation</button><span class="meta" id="chatMeta">Conversation is held in memory only.</span></div>
@@ -1470,7 +1471,7 @@ function chatArgs(){
   const base_url=$("chatBaseUrl").value.trim();
   const model=$("chatModel").value.trim();
   if(!base_url||!model)throw new Error("API Base URL and Model ID are required.");
-  return {base_url,model,api_key:$("chatApiKey").value,system_prompt:$("chatSystem").value||null,temperature:0.2,max_tokens:1024};
+  const temperature=Number($("chatTemperature").value),max_tokens=Number($("chatMaxTokens").value);\n  if(!Number.isFinite(temperature)||temperature<0||temperature>2||!Number.isInteger(max_tokens)||max_tokens<1)throw new Error("Temperature must be 0–2 and Max Tokens must be a positive integer.");\n  return {base_url,model,api_key:$("chatApiKey").value,system_prompt:$("chatSystem").value||null,temperature,max_tokens};
 }
 async function sendChatMessage(){
   const input=$("chatInput"),content=input.value.trim();
