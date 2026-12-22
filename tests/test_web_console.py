@@ -1046,7 +1046,7 @@ class BrowserE2EPlaygroundTests(unittest.TestCase):
                         if item["role"] == "system"
                     ]
                     context_payload = json.loads(
-                        next(item.split("\\n", 1)[1] for item in context_messages
+                        next(item.split("\n", 1)[1] for item in context_messages
                              if '"retrieved_context"' in item)
                     )
                     self.assertTrue(any(
