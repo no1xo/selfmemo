@@ -416,8 +416,8 @@ def _run_e2e_scenario(scenario: str) -> dict[str, Any]:
                     ))
                     check(
                         "Memory recall returns the persisted record",
-                        any(item.id == memory.id for item in recalled),
-                        [item.id for item in recalled],
+                        any(item.memory.id == memory.id for item in recalled),
+                        [item.memory.id for item in recalled],
                     )
 
                 elif scenario == "rag_ingest_retrieve":
