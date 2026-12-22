@@ -24,6 +24,10 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 from urllib.parse import urlsplit
+from email.parser import BytesParser
+from email.policy import default as email_policy
+
+from .document_ingestion import extract_document, MAX_FILE_BYTES
 from uuid import uuid4
 
 from .confidence import (
@@ -54,6 +58,7 @@ from .pipeline import MediaPipeline, MediaPipelineRequest
 from .runtime_manifest import ModelRuntimeManifest
 
 _MAX_BODY = 1_048_576
+_MAX_UPLOAD_BODY = MAX_FILE_BYTES + 1_048_576
 
 _FEATURES = [
     {
@@ -101,7 +106,7 @@ _FEATURES = [
     },
     {
         "id": "rag",
-        "label": "Lexical RAG",
+        "label": "RAG workspace",
         "status": "available",
         "operations": [
             "rag.add_document", "rag.search", "rag.search_semantic",
@@ -148,7 +153,7 @@ _FEATURES = [
         "label": "Multimodal pipeline contracts",
         "status": "fixture_only",
         "operations": ["media.pipeline_fixture"],
-        "note": "Uses explicit deterministic fixture providers to test pipeline orchestration and provenance. It does not read, decode, OCR, or transcribe actual media files.",
+        "note": "RAG document workspace extracts common office/PDF/text formats and uses local Tesseract OCR for scanned PDFs and images. Cross-modal image understanding is a separate capability.",
     },
     {
         "id": "providers",
@@ -1437,6 +1442,65 @@ class ConsoleState:
             )
 
         raise KeyError(f"unsupported console operation: {op}")
+
+
+    def list_rag_documents(self, limit: int = 100) -> list[dict[str, Any]]:
+        return self.document_store.list_documents(limit=limit)
+
+    def add_rag_text(self, title: str, text: str) -> dict[str, Any]:
+        if not isinstance(title, str) or not title.strip():
+            raise ValueError("document title must not be empty")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("document text must not be empty")
+        if len(text) > 2_000_000:
+            raise ValueError("document text exceeds the 2,000,000 character limit")
+        metadata = {
+            "source_name": title.strip()[:240], "source_type": "operator_text",
+            "extraction_method": "direct_text",
+            "source_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        }
+        report = self.dispatch("rag.add_document", {
+            "id": str(uuid4()), "text": text, "metadata": metadata,
+        })
+        return {"report": report, "metadata": metadata}
+
+    def add_rag_file(self, filename: str, payload: bytes, *, ocr_enabled: bool = True,
+                     ocr_languages: str = "tur+eng") -> dict[str, Any]:
+        extracted = extract_document(filename, payload, ocr_enabled=ocr_enabled,
+                                      ocr_languages=ocr_languages)
+        report = self.dispatch("rag.add_document", {
+            "id": str(uuid4()), "text": extracted.text, "metadata": extracted.metadata,
+        })
+        return {"report": report, "metadata": extracted.metadata,
+                "text_preview": extracted.text[:1200]}
+
+    def seed_sample_vector_database(self) -> dict[str, Any]:
+        if self.embedding_provider is None:
+            cache_dir = str(Path("~/.cache/fastembed").expanduser())
+            key, provider = self._register_fastembed(
+                "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+                cache_dir, local_files_only=False,
+            )
+            self._activate_embedding_provider(key, provider)
+        samples = (
+            ("demo-rag-01", "Selfmemo yerel RAG çalışma alanı", "Selfmemo RAG belgeleri yerel SQLite veritabanında saklar. Metinler parçalara ayrılır, kaynak metaverisi korunur ve FastEmbed ile vektörler üretilir."),
+            ("demo-rag-02", "Kanıt ve kaynak güvenilirliği", "Bir belgenin yüklenmiş olması içeriğinin doğru olduğunu kanıtlamaz. Kaynak, sayfa, alıntı ve çıkarım yöntemi provenance olarak tutulmalı; doğrulanmamış iddialar kanıt olarak sunulmamalıdır."),
+            ("demo-rag-03", "Türkçe embedding ve semantik arama", "Çok dilli embedding modeli Türkçe sorgular ile Türkçe ve İngilizce belge parçaları arasında anlamsal benzerlik araması yapabilir. Model değiştiğinde embedding space kimliği ve boyutu uyumlu olmalıdır."),
+            ("demo-rag-04", "OCR taranmış PDF belgeleri", "Taranmış PDF sayfaları görsel içerir ve metin katmanı bulunmayabilir. OCR, Tesseract ve Türkçe dil paketi ile sayfa görüntülerindeki karakterleri metne dönüştürür. OCR hataları kaynak metinde ayrıca belirtilmelidir."),
+            ("demo-rag-05", "Vektör veritabanı ve hibrit arama", "SQLite FTS anahtar kelime araması sağlar. Vektör indeksi semantik benzerlik araması sağlar. Hibrit retrieval iki sıralamayı birleştirir; kaynak metin ve doğruluk değerlendirmesi ayrı tutulur."),
+        )
+        reports = []
+        for document_id, title, text in samples:
+            reports.append(self.dispatch("rag.add_document", {
+                "id": document_id, "text": text,
+                "metadata": {"source_name": title, "source_type": "selfmemo_demo_corpus",
+                             "extraction_method": "bundled_sample_text"},
+            }))
+        return {"seeded": len(reports), "document_ids": [item.document_id for item in reports],
+                "embedding_space": self.embedding_provider.space,
+                "vector_database": str(self.vector_store.database),
+                "vectorized": sum("vector" in item.providers_succeeded for item in reports),
+                "note": "Synthetic demo corpus only; not factuality ground truth."}
 
     def close(self) -> None:
         for registration in self.providers.list():

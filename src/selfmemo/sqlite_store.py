@@ -373,6 +373,24 @@ class SQLiteStore:
             return None
         return Document(row["id"], row["text"], json.loads(row["metadata_json"]))
 
+    def list_documents(self, *, limit: int = 100) -> list[dict[str, object]]:
+        """Return bounded document summaries for local operator interfaces."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit must be an integer between 1 and 500")
+        rows = self._connection.execute("""
+            SELECT d.id, d.text, d.metadata_json,
+                   (SELECT COUNT(*) FROM chunks c WHERE c.document_id=d.id) AS chunk_count
+            FROM documents d
+            ORDER BY rowid DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+        return [{
+            "id": row["id"],
+            "character_count": len(row["text"]),
+            "chunk_count": int(row["chunk_count"]),
+            "metadata": json.loads(row["metadata_json"]),
+        } for row in rows]
+
     def delete_document(self, document_id: str) -> bool:
         with self._connection:
             self._connection.execute("DELETE FROM chunks_fts WHERE document_id = ?", (document_id,))
