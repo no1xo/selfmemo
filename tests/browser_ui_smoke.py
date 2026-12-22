@@ -87,7 +87,8 @@ def main() -> int:
                     timeout=120_000,
                 )
                 run_result = json.loads(page.locator("#result").inner_text())
-                if not run_result.get("successful", False):
+                group_result = run_result.get("result", {})
+                if not run_result.get("ok") or not group_result.get("successful", False):
                     failures.append(f"Test Center console group reported failures: {run_result}")
                 page.screenshot(path=str(ARTIFACTS / "03-test-center-run.png"), full_page=True)
 
