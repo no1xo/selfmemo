@@ -3,7 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from selfmemo.web_console import ConsoleState, _FEATURES, _loopback_host, _run_e2e_scenario, _Server
@@ -943,6 +945,128 @@ class BrowserE2EPlaygroundTests(unittest.TestCase):
         self.assertEqual(result["error"], "unknown E2E scenario")
 
 
+
+
+    def test_augmented_chat_runs_end_to_end_through_local_openai_compatible_http(self) -> None:
+        from selfmemo.runtime import GenerationResponse
+
+        received = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length))
+                received.append({
+                    "path": self.path,
+                    "authorization": self.headers.get("Authorization"),
+                    "payload": payload,
+                })
+                body = json.dumps({
+                    "object": "chat.completion",
+                    "model": "synthetic-llama",
+                    "choices": [{
+                        "message": {
+                            "role": "assistant",
+                            "content": "I will include malformed-input and boundary tests.",
+                        },
+                        "finish_reason": "stop",
+                    }],
+                    "usage": {
+                        "prompt_tokens": 100,
+                        "completion_tokens": 12,
+                        "total_tokens": 112,
+                    },
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                state = ConsoleState(Path(directory))
+                try:
+                    task = "parser tests malformed input"
+                    experience = state.dispatch("learning.observe", {
+                        "task": task,
+                        "input_text": "Create parser tests.",
+                        "output_text": "Initial tests cover only valid input.",
+                        "provider": "fixture",
+                        "model": "fixture-model",
+                    })
+                    state.dispatch("learning.feedback", {
+                        "experience_id": experience.id,
+                        "score": -1.0,
+                        "correction": "Include malformed-input and boundary cases.",
+                    })
+                    state.dispatch("memory.remember", {
+                        "id": "e2e-memory",
+                        "content": "The parser test suite must include malformed input.",
+                        "memory_type": "procedural",
+                    })
+                    state.dispatch("rag.add_document", {
+                        "id": "e2e-rag",
+                        "text": "Boundary tests should cover empty and oversized parser input.",
+                    })
+                    messages = [
+                        {"role": "user", "content": "Earlier request"},
+                        {"role": "assistant", "content": "Earlier response"},
+                        {"role": "user", "content": task},
+                    ]
+                    result = state.dispatch("generation.chat_augmented", {
+                        "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+                        "model": "synthetic-llama",
+                        "api_key": "synthetic-test-key",
+                        "messages": messages,
+                        "allow_guidance_only": True,
+                        "context_budget": 4096,
+                        "memory_limit": 5,
+                        "rag_limit": 5,
+                    })
+                    self.assertFalse(result.abstained)
+                    self.assertIsInstance(result.response, GenerationResponse)
+                    self.assertIn("malformed-input", result.response.text)
+                    self.assertEqual(len(received), 1)
+                    request = received[0]
+                    self.assertEqual(request["path"], "/v1/chat/completions")
+                    self.assertEqual(request["authorization"], "Bearer synthetic-test-key")
+                    self.assertEqual(
+                        request["payload"]["messages"][-3:],
+                        messages,
+                    )
+                    context_messages = [
+                        item["content"] for item in request["payload"]["messages"]
+                        if item["role"] == "user"
+                    ]
+                    context_payload = json.loads(
+                        next(item for item in context_messages if '"retrieved_context"' in item)
+                    )
+                    self.assertTrue(any(
+                        record["source"] == "learned_guidance"
+                        for record in context_payload["records"]
+                    ))
+                    self.assertEqual(
+                        context_payload["retrieved_context"]["memory"][0]["trust"],
+                        "unverified_memory",
+                    )
+                    self.assertEqual(
+                        context_payload["retrieved_context"]["rag"][0]["trust"],
+                        "unverified_retrieval",
+                    )
+                    self.assertNotIn("synthetic-test-key", json.dumps(request["payload"]))
+                finally:
+                    state.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
 if __name__ == "__main__":
     unittest.main()
