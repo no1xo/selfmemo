@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from selfmemo.web_console import ConsoleState, _FEATURES, _loopback_host, _run_e2e_scenario
+from selfmemo.web_console import ConsoleState, _FEATURES, _loopback_host, _run_e2e_scenario, _Server
 
 
 class WebConsoleTests(unittest.TestCase):
@@ -642,6 +642,47 @@ class WebConsoleTests(unittest.TestCase):
 
 
 class BrowserE2EPlaygroundTests(unittest.TestCase):
+
+    def test_browser_e2e_http_endpoint_executes_real_scenario(self) -> None:
+        import json
+        from http.client import HTTPConnection
+        from threading import Thread
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(Path(directory), test_root=Path(directory) / "missing-tests")
+            server = _Server(("127.0.0.1", 0), state)
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+            try:
+                connection.request("GET", "/api/e2e/catalog")
+                catalog_response = connection.getresponse()
+                self.assertEqual(catalog_response.status, 200)
+                catalog = json.loads(catalog_response.read())
+                self.assertIn(
+                    "learning_feedback_persistence",
+                    {item["id"] for item in catalog["scenarios"]},
+                )
+
+                body = json.dumps({"scenario": "rag_ingest_retrieve"})
+                connection.request(
+                    "POST", "/api/e2e/run", body=body,
+                    headers={
+                        "Content-Type": "application/json",
+                        "Origin": f"http://127.0.0.1:{server.server_port}",
+                    },
+                )
+                run_response = connection.getresponse()
+                result = json.loads(run_response.read())
+                self.assertEqual(run_response.status, 200, result)
+                self.assertEqual(result["status"], "passed", result)
+            finally:
+                connection.close()
+                server.shutdown()
+                worker.join(timeout=5)
+                server.server_close()
+                state.close()
+
     def test_learning_feedback_persists_across_sqlite_reopen(self) -> None:
         result = _run_e2e_scenario("learning_feedback_persistence")
         self.assertEqual(result["status"], "passed", result)
