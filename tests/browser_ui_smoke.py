@@ -31,7 +31,7 @@ def wait_for_server(process: subprocess.Popen[bytes]) -> None:
 
 
 def main() -> int:
-    data_dir = ARTIFACTS / "sqlite-data"
+    data_dir = ARTIFACTS.parent / "selfmemo-ui-sqlite-data"
     process = subprocess.Popen(
         [
             sys.executable, "-m", "selfmemo.web_console",
