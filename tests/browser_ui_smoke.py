@@ -253,6 +253,14 @@ def main() -> int:
                 page.get_by_text("Connection failed", exact=True).wait_for(timeout=10_000)
                 if "could not connect" not in page.locator("#chatProbeResult").inner_text().lower():
                     failures.append("Connection failure did not expose a useful diagnostic")
+                # The UI status update can precede Chromium's console event for the
+                # same failed fetch. Keep the probe classified as expected until
+                # both browser events have had a bounded chance to arrive.
+                event_deadline = time.monotonic() + 3
+                while time.monotonic() < event_deadline and (
+                    not expected_http_failures or not expected_console_errors
+                ):
+                    time.sleep(0.05)
                 expecting_connection_failure = False
                 if len(expected_http_failures) != 1:
                     failures.append(f"Expected one handled connection-probe HTTP 400, got {expected_http_failures}")
