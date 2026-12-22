@@ -122,6 +122,8 @@ def extract_document(
         raise ValueError("filename must not be empty")
     # Ignore client path components; only the suffix and display basename are used.
     basename = PurePath(filename.replace("\\", "/")).name
+    if len(basename) > 255:
+        raise ValueError("filename must not exceed 255 characters")
     suffix = PurePath(basename).suffix.casefold()
     if suffix not in SUPPORTED_EXTENSIONS:
         raise ValueError("unsupported file type: " + (suffix or "(no extension)"))
@@ -257,8 +259,8 @@ def extract_document(
             "source_sha256": hashlib.sha256(payload).hexdigest(),
             "extraction_method": method,
             "page_count": page_count,
-            "slide_count": locals().get("slide_count", 0),
-            "sheet_count": locals().get("sheet_count", 0),
+            "slide_count": slide_count,
+            "sheet_count": sheet_count,
             "ocr_pages": ocr_pages,
             "ocr_languages": ocr_languages if ocr_pages else None,
             "source_type": "uploaded_file",

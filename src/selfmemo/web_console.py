@@ -1511,12 +1511,23 @@ class ConsoleState:
             ("demo-rag-05", "Vektör veritabanı ve hibrit arama", "SQLite FTS anahtar kelime araması sağlar. Vektör indeksi semantik benzerlik araması sağlar. Hibrit retrieval iki sıralamayı birleştirir; kaynak metin ve doğruluk değerlendirmesi ayrı tutulur."),
         )
         reports = []
-        for document_id, title, text in samples:
-            reports.append(self.dispatch("rag.add_document", {
-                "id": document_id, "text": text,
-                "metadata": {"source_name": title, "source_type": "selfmemo_demo_corpus",
-                             "extraction_method": "bundled_sample_text"},
-            }))
+        try:
+            for document_id, title, text in samples:
+                report = self.dispatch("rag.add_document", {
+                    "id": document_id, "text": text,
+                    "metadata": {"source_name": title, "source_type": "selfmemo_demo_corpus",
+                                 "extraction_method": "bundled_sample_text"},
+                })
+                if "vector" not in report.providers_succeeded:
+                    raise RuntimeError(
+                        f"sample document {document_id} was stored lexically but vector indexing failed: "
+                        f"{report.provider_errors.get('embedding') or report.provider_errors.get('vector')}"
+                    )
+                reports.append(report)
+        except Exception:
+            for document_id, _, _ in samples:
+                self.rag.delete_document(document_id)
+            raise
         return {"seeded": len(reports), "document_ids": [item.document_id for item in reports],
                 "embedding_space": self.embedding_provider.space,
                 "vector_database": str(self.vector_store.database),
