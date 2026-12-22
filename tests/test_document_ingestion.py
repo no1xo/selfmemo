@@ -104,6 +104,27 @@ class RAGWorkspaceTests(unittest.TestCase):
             finally:
                 state.close()
 
+    def test_delete_after_restart_removes_vectors_from_prior_embedding_spaces(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(directory)
+            key, provider = state._register_fixture_embedding("delete-test", 64)
+            state._activate_embedding_provider(key, provider)
+            added = state.add_rag_file("persistent.txt", b"Persistent source content for vector cleanup.")
+            document_id = added["report"].document_id
+            state.close()
+
+            reopened = ConsoleState(directory)
+            try:
+                deleted = reopened.dispatch("rag.delete_document", {"document_id": document_id})
+                self.assertTrue(deleted["deleted"])
+                query_vector = provider.embed(["persistent source content"])[0]
+                remaining = reopened.vector_store.search_vectors(
+                    query_vector, space=provider.space, limit=10,
+                )
+                self.assertFalse(any(item.document_id == document_id for item in remaining))
+            finally:
+                reopened.close()
+
     def test_loopback_http_upload_and_document_listing(self):
         import json
         from http.client import HTTPConnection

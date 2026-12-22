@@ -1302,6 +1302,17 @@ class ConsoleState:
             document_id = _required(a, "document_id")
             document = self.document_store.get_document(document_id)
             deleted = self.rag.delete_document(document_id)
+            if deleted:
+                try:
+                    # A restarted console has no active embedding provider, so
+                    # RAGEngine cannot infer which persisted vector spaces to clean.
+                    # Delete this document across all local embedding spaces.
+                    self.vector_store.delete_document(document_id)
+                except Exception as exc:
+                    self.record_diagnostic(
+                        layer="api", event="rag_vector_cleanup_failed",
+                        details={"document_id": document_id, "error": type(exc).__name__, "message": exc},
+                    )
             if deleted and document is not None:
                 stored_file = document.metadata.get("stored_file")
                 if isinstance(stored_file, str):
