@@ -320,7 +320,7 @@ _E2E_SCENARIOS = (
 )
 
 
-def _run_e2e_scenario(scenario: str) -> dict[str, Any]:
+def _run_e2e_scenario(scenario: str, *, embedding_provider: Any | None = None) -> dict[str, Any]:
     """Run one fixed, isolated end-to-end scenario against real Selfmemo APIs."""
     started = time.monotonic()
     if scenario == "all_core":
@@ -379,9 +379,10 @@ def _run_e2e_scenario(scenario: str) -> dict[str, Any]:
                         raise AssertionError(f"{name} failed; actual={actual!r}")
 
                 if scenario == "semantic_embedding_retrieval":
-                    model_name = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-                    key, provider = step("Load cached multilingual FastEmbed model", lambda: state._register_fastembed(model_name, "~/.cache/fastembed", local_files_only=True))
-                    step("Activate real embedding provider", lambda: state._activate_embedding_provider(key, provider))
+                    if embedding_provider is None:
+                        raise RuntimeError("Install & activate or load the cached embedding model before running this scenario.")
+                    key = "fastembed:" + embedding_provider.space.model
+                    step("Activate configured real embedding provider", lambda: state._activate_embedding_provider(key, embedding_provider))
                     document_id = "e2e-semantic-document"
                     sample = "Parser validation must cover valid input, malformed input, empty values, boundary lengths, and invalid encodings. A robust parser test suite includes negative and edge-case tests."
                     ingest = step("Embed and index sample document", lambda: state.dispatch("rag.add_document", {"id": document_id, "text": sample}))
@@ -1951,7 +1952,9 @@ class _Handler(BaseHTTPRequestHandler):
                 scenario = payload.get("scenario")
                 if not isinstance(scenario, str):
                     raise TypeError("scenario must be a string")
-                result = _run_e2e_scenario(scenario)
+                result = _run_e2e_scenario(
+                    scenario, embedding_provider=self.server.state.embedding_provider,
+                )
                 self.server.state.record_diagnostic(
                     layer="e2e", event="scenario_" + result.get("status", "unknown"),
                     request_id=request_id,

@@ -145,6 +145,10 @@ def main() -> int:
                         f"Console navigation returned HTTP {None if response is None else response.status}"
                     )
                 page.get_by_text("Selfmemo / Test Console").wait_for(state="visible", timeout=15_000)
+                page.locator("#installEmbedding").wait_for(state="visible", timeout=5_000)
+                page.locator("#loadCachedEmbedding").wait_for(state="visible", timeout=5_000)
+                if page.locator("#promptGreeting").count() != 1 or page.locator("#promptFactual").count() != 1:
+                    failures.append("Live Chat test prompt presets are missing.")
                 page.wait_for_function(
                     "() => document.querySelector('#connection')?.textContent.trim() === 'API connected'",
                     timeout=20_000,
