@@ -150,8 +150,8 @@ def main() -> int:
                 if page.locator("#promptGreeting").count() != 1 or page.locator("#promptFactual").count() != 1:
                     failures.append("Live Chat test prompt presets are missing.")
                 page.locator("#promptFactual").click()
-                if not page.locator("#chatAugmented").is_checked():
-                    failures.append("Factual test prompt should enable evidence-gated augmented mode.")
+                if not page.locator("#chatAugmented").is_checked() or page.locator("#chatAllowGuidanceOnly").is_checked():
+                    failures.append("Factual test prompt should enable strict evidence-gated augmented mode.")
                 page.locator("#promptGreeting").click()
                 if page.locator("#chatAugmented").is_checked():
                     failures.append("Greeting test prompt should use ordinary chat mode.")

@@ -1763,8 +1763,8 @@ async function sendChatMessage(){
   }finally{button.disabled=false}
 }
 $("sendChat").onclick=sendChatMessage;
-$("promptGreeting").onclick=()=>{$("chatAugmented").checked=false;$("chatAugmented").dispatchEvent(new Event("change"));$("chatInput").value="Selam!";};
-$("promptFactual").onclick=()=>{$("chatAugmented").checked=true;$("chatAugmented").dispatchEvent(new Event("change"));$("chatInput").value="Türkiye’nin en büyük beş şehrini nüfuslarına göre sıralayıp kaynaklarını belirt.";};
+$("promptGreeting").onclick=()=>{$("chatAugmented").checked=false;$("chatAugmented").dispatchEvent(new Event("change"));$("chatAllowGuidanceOnly").checked=false;$("chatInput").value="Selam!";};
+$("promptFactual").onclick=()=>{$("chatAugmented").checked=true;$("chatAugmented").dispatchEvent(new Event("change"));$("chatAllowGuidanceOnly").checked=false;$("chatInput").value="Türkiye’nin en büyük beş şehrini nüfuslarına göre sıralayıp kaynaklarını belirt.";};
 $("promptLearning").onclick=()=>{$("chatAugmented").checked=true;$("chatAugmented").dispatchEvent(new Event("change"));$("chatAllowGuidanceOnly").checked=true;$("chatInput").value="Daha önce kaydettiğim öğrenme düzeltmelerini kullanarak parser testleri için kontrol listesi hazırla.";};
 $("loadCachedEmbedding").onclick=async()=>{
   const button=$("loadCachedEmbedding");button.disabled=true;$("embeddingInstallResult").textContent="Loading model from local cache…";
