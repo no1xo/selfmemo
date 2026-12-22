@@ -119,8 +119,8 @@ _FEATURES = [
         "id": "generation",
         "label": "Local generation",
         "status": "adapter_required",
-        "operations": ["generation.llama_cpp", "generation.learning_augmented"],
-        "note": "Requires a separately running loopback llama.cpp server. No model is downloaded or started by this console.",
+        "operations": ["generation.llama_cpp", "generation.learning_augmented", "generation.chat"],
+        "note": "Connects to a separately running OpenAI-compatible chat-completions endpoint using a user-entered base URL, optional API key, and model ID. No model is downloaded or started by this console.",
     },
     {
         "id": "semantic_retrieval",
