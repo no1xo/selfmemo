@@ -153,6 +153,15 @@ def main() -> int:
                     "() => document.querySelectorAll('#e2eScenarios button').length >= 5",
                     timeout=20_000,
                 )
+                runtime_details = page.locator("#runtimeDetails")
+                if runtime_details.get_attribute("open") is not None:
+                    failures.append("Verbose runtime JSON should be collapsed on initial load")
+                page.get_by_text("Runtime details", exact=True).click()
+                if runtime_details.get_attribute("open") is None or not page.locator("#status").is_visible():
+                    failures.append("Runtime details disclosure did not reveal the status payload")
+                page.get_by_text("Runtime details", exact=True).click()
+                if runtime_details.get_attribute("open") is not None:
+                    failures.append("Runtime details disclosure did not collapse after activation")
                 page.screenshot(path=str(ARTIFACTS / "01-console-overview.png"), full_page=False)
 
                 page.get_by_role("button", name="Test Center", exact=True).click()
