@@ -526,7 +526,9 @@ selfmemo-web --host 127.0.0.1 --port 8765 --data-dir ~/.local/share/selfmemo
 
 Open `http://127.0.0.1:8765` and use **Live Model Chat**. Enter an OpenAI-compatible API base URL (for example `http://127.0.0.1:8080/v1`), an optional API key, and the model ID exposed by the server. The console sends multi-turn messages to `/v1/chat/completions`; the API key and conversation history are held in the browser/server process memory for the session and are not written to the Selfmemo SQLite stores. Clear the conversation to discard the browser-side history.
 
-This playground validates direct model connectivity and multi-turn text generation. It does not yet claim persistent memory recall, correction learning, semantic RAG, or factuality improvement from the chat transcript; those require a separate integrated workflow and validation.
+The console also exposes the backend operation `generation.chat_augmented`. It preserves conversation history, assembles learned guidance and evidence-gated knowledge, and retrieves matching persistent memories and lexical RAG chunks. Retrieved memory/RAG records are explicitly marked unverified and are never promoted to factual evidence. The factual path abstains unless verified claims pass the configured confidence policy; guidance-only generation requires explicit opt-in and an applicable learned rule. Chat transcripts and API keys are not automatically persisted; durable correction learning remains an explicit feedback operation.
+
+The direct chat panel validates model connectivity and multi-turn text generation. The augmented operation composes existing backend stores and safety gates; neither path, by itself, establishes empirical hallucination reduction.
 
 
 ## Optional FastEmbed backend (Phase 1.10)
