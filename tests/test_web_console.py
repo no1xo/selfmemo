@@ -282,7 +282,7 @@ class WebConsoleTests(unittest.TestCase):
                 server.server_close()
                 state.close()
 
-    def test_http_server_handles_parallel_keep_alive_browser_requests(self) -> None:
+    def test_http_server_closes_keep_alive_before_next_browser_request(self) -> None:
         from http.client import HTTPConnection
 
         with tempfile.TemporaryDirectory() as directory:
@@ -293,9 +293,10 @@ class WebConsoleTests(unittest.TestCase):
             first = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
             second = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
             try:
-                # Keep the first HTTP/1.1 connection open after its response.
-                # A single-threaded HTTPServer would wait on that socket and
-                # starve the browser's concurrent /api/status request.
+                # The local server is intentionally single-threaded because
+                # ConsoleState owns thread-affine SQLite connections. Explicitly
+                # close each HTTP/1.1 response so an idle keep-alive socket cannot
+                # starve the browser's next request on a separate connection.
                 first.request("GET", "/api/features", headers={
                     "Host": f"127.0.0.1:{server.server_port}",
                 })
@@ -303,6 +304,7 @@ class WebConsoleTests(unittest.TestCase):
                 features = json.loads(features_response.read())
                 self.assertEqual(features_response.status, 200)
                 self.assertTrue(features)
+                self.assertEqual(features_response.getheader("Connection"), "close")
 
                 second.request("GET", "/api/status", headers={
                     "Host": f"127.0.0.1:{server.server_port}",
@@ -311,6 +313,7 @@ class WebConsoleTests(unittest.TestCase):
                 status = json.loads(status_response.read())
                 self.assertEqual(status_response.status, 200)
                 self.assertEqual(status["status"], "ready")
+                self.assertEqual(status_response.getheader("Connection"), "close")
             finally:
                 first.close()
                 second.close()
