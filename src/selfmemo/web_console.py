@@ -1463,6 +1463,13 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#171d24;color:#dce5ee
 <label for="chatApiKey">API Key (optional)</label><input id="chatApiKey" type="password" autocomplete="off" placeholder="Bearer token">
 <label for="chatModel">Model ID</label><input id="chatModel" value="local-model" placeholder="Model identifier exposed by the server">
 <label for="chatSystem">System Prompt (optional)</label><textarea id="chatSystem" style="min-height:76px" placeholder="Optional system instructions"></textarea>
+<label><input id="chatAugmented" type="checkbox" style="width:auto;margin-right:7px">Use learning-augmented chat</label>
+<div id="chatAugmentedOptions" hidden style="border:1px solid #dfe3e8;border-radius:6px;padding:12px;margin:8px 0">
+<p class="meta">Augmented mode applies evidence gates and adds retrieved memory/RAG as unverified reference context. Retrieved content is sent to the configured model endpoint. Unverified retrieval is never treated as factual proof.</p>
+<label for="chatRetrievalMode">RAG retrieval mode</label><select id="chatRetrievalMode"><option value="lexical">Lexical</option><option value="semantic">Semantic (requires configured local embeddings)</option><option value="hybrid">Hybrid (requires configured local embeddings)</option></select>
+<div class="actions"><div style="flex:1;min-width:110px"><label for="chatMemoryLimit">Memory results (0–10)</label><input id="chatMemoryLimit" type="number" min="0" max="10" step="1" value="5"></div><div style="flex:1;min-width:110px"><label for="chatRagLimit">RAG results (0–10)</label><input id="chatRagLimit" type="number" min="0" max="10" step="1" value="5"></div><div style="flex:1;min-width:130px"><label for="chatContextBudget">Context budget (tokens)</label><input id="chatContextBudget" type="number" min="1" max="32768" step="1" value="4096"></div></div>
+<label><input id="chatAllowGuidanceOnly" type="checkbox" style="width:auto;margin-right:7px">Allow guidance-only generation (explicit non-factual tasks only)</label>
+</div>
 <div class="actions"><div style="flex:1;min-width:120px"><label for="chatTemperature">Temperature</label><input id="chatTemperature" type="number" min="0" max="2" step="0.1" value="0.2"></div><div style="flex:1;min-width:120px"><label for="chatMaxTokens">Max Tokens</label><input id="chatMaxTokens" type="number" min="1" max="32768" step="1" value="1024"></div></div>
 <p class="meta">Security: use HTTPS when sending an API key to a non-local network endpoint. HTTP does not encrypt credentials.</p>
 <div class="actions"><button id="testChatConnection">Test Connection</button><span class="meta" id="chatProbeResult">Connection not tested.</span></div>
@@ -1539,14 +1546,14 @@ async function refresh(){try{const d=await request("/api/status");$("connection"
 async function refreshDiagnostics(){try{const d=await request("/api/diagnostics");$("diagnostics").textContent=JSON.stringify(d,null,2)}catch(e){$("diagnostics").textContent=JSON.stringify(e,null,2)}}
 
 let chatMessages=[];
-function appendChatMessage(role,content){
+function appendChatMessage(role,content,label){
   const host=$("chatMessages");
   if(chatMessages.length===0)host.replaceChildren();
   const item=document.createElement("div");
   item.style.cssText="margin:8px 0;padding:9px 11px;border-radius:6px;background:"+(role==="user"?"#edf3f8":"#f4f5f6");
-  const label=document.createElement("strong");label.textContent=role==="user"?"You":"Model";
+  const heading=document.createElement("strong");heading.textContent=label||(role==="user"?"You":role==="assistant"?"Model":"Selfmemo");
   const body=document.createElement("div");body.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px";body.textContent=content;
-  item.append(label,body);host.append(item);host.scrollTop=host.scrollHeight;
+  item.append(heading,body);host.append(item);host.scrollTop=host.scrollHeight;
 }
 function chatArgs(){
   const base_url=$("chatBaseUrl").value.trim();
@@ -1554,8 +1561,15 @@ function chatArgs(){
   if(!base_url||!model)throw new Error("API Base URL and Model ID are required.");
   const temperature=Number($("chatTemperature").value),max_tokens=Number($("chatMaxTokens").value);
   if(!Number.isFinite(temperature)||temperature<0||temperature>2||!Number.isInteger(max_tokens)||max_tokens<1)throw new Error("Temperature must be 0–2 and Max Tokens must be a positive integer.");
-  return {base_url,model,api_key:$("chatApiKey").value,system_prompt:$("chatSystem").value||null,temperature,max_tokens};
+  const config={base_url,model,api_key:$("chatApiKey").value,system_prompt:$("chatSystem").value||null,temperature,max_tokens};
+  if($("chatAugmented").checked){
+    const memory_limit=Number($("chatMemoryLimit").value),rag_limit=Number($("chatRagLimit").value),context_budget=Number($("chatContextBudget").value);
+    if(!Number.isInteger(memory_limit)||memory_limit<0||memory_limit>10||!Number.isInteger(rag_limit)||rag_limit<0||rag_limit>10||!Number.isInteger(context_budget)||context_budget<1||context_budget>32768)throw new Error("Memory/RAG limits must be 0–10 and context budget must be 1–32768 tokens.");
+    Object.assign(config,{retrieval_mode:$("chatRetrievalMode").value,memory_limit,rag_limit,context_budget,allow_guidance_only:$("chatAllowGuidanceOnly").checked});
+  }
+  return config;
 }
+$("chatAugmented").addEventListener("change",()=>{$("chatAugmentedOptions").hidden=!$("chatAugmented").checked;});
 async function testChatConnection(){
   let config;try{config=chatArgs()}catch(error){$("chatProbeResult").textContent=error.message;return}
   const button=$("testChatConnection");button.disabled=true;$("chatProbeResult").textContent="Checking endpoint…";
@@ -1583,13 +1597,30 @@ async function sendChatMessage(){
   const button=$("sendChat");button.disabled=true;$("chatConnection").textContent="Connecting…";
   $("chatMeta").textContent="Waiting for model response…";
   try{
-    const result=await request("/api/action",{operation:"generation.chat",args:{...config,messages:pendingMessages}});
-    const response=result.result;
+    const augmented=$("chatAugmented").checked;
+    const result=await request("/api/action",{operation:augmented?"generation.chat_augmented":"generation.chat",args:{...config,messages:pendingMessages}});
+    const envelope=result.result;
+    if(augmented&&envelope?.abstained){
+      chatMessages=pendingMessages;
+      const reasons=Array.isArray(envelope.abstention_reasons)?envelope.abstention_reasons:[];
+      appendChatMessage("system","No model response was generated because the evidence gate required abstention."+(reasons.length?"\nReasons: "+reasons.join("; "):""),"Selfmemo · abstained");
+      $("chatConnection").textContent="Evidence gate · abstained";
+      $("chatMeta").textContent="No provider inference was performed. Add admissible evidence or revise the request.";
+      return;
+    }
+    const response=augmented?envelope?.response:envelope;
     if(!response||typeof response.text!=="string")throw new Error("Provider returned an invalid chat response.");
     chatMessages=pendingMessages.concat([{role:"assistant",content:response.text}]).slice(-40);
     appendChatMessage("assistant",response.text);
     $("chatConnection").textContent="Connected";
-    $("chatMeta").textContent=(response.model||config.model)+" · "+(response.usage?.total_tokens??"token usage unavailable")+" tokens";
+    if(augmented){
+      const packet=envelope.context_packet||{};
+      const verified=Array.isArray(packet.claims)?packet.claims.length:0;
+      const guidance=Array.isArray(packet.rules)?packet.rules.length:0;
+      $("chatMeta").textContent=(response.model||config.model)+" · augmented · "+verified+" verified knowledge claim(s), "+guidance+" learned guidance rule(s). Memory/RAG results remain unverified.";
+    }else{
+      $("chatMeta").textContent=(response.model||config.model)+" · "+(response.usage?.total_tokens??"token usage unavailable")+" tokens";
+    }
   }catch(error){
     $("chatConnection").textContent="Connection failed";
     $("chatMeta").textContent=error.message||error.error||"Model request failed.";
