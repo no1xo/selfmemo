@@ -54,8 +54,8 @@ class GenerationRequest:
     config: GenerationConfig = field(default_factory=GenerationConfig)
     system_prompt: str | None = None
     context: tuple[str, ...] = ()
-    messages: tuple[Mapping[str, str], ...] = ()
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    messages: tuple[Mapping[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.prompt, str) or not self.prompt.strip():
