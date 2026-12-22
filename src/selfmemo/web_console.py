@@ -1486,7 +1486,7 @@ pre{
  border:1px solid #263541;border-radius:8px;padding:14px;min-height:72px;
  max-height:260px;overflow:auto;font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace
 }
-#status{max-height:190px}
+#runtimeDetails{margin-top:12px}#runtimeDetails summary{width:fit-content;cursor:pointer;color:var(--brand-strong);font-size:13px;font-weight:650;padding:5px 2px}#runtimeDetails summary:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}#status{max-height:190px}
 .meta{font-size:12px;color:var(--muted);line-height:1.5}
 .status{
  display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:999px;
@@ -1530,7 +1530,7 @@ pre{
 <header><strong>Selfmemo / Test Console</strong><span class="meta" style="color:#dce5ee">Local-only · SQLite · No telemetry</span></header>
 <main><nav id="nav" aria-label="Console capabilities"></nav><section aria-label="Selected capability workspace">
 <h1 id="heading">System status</h1><p class="sub" id="description">Directly exercise the installed Selfmemo Python APIs. Results and exceptions are returned without synthetic success states.</p>
-<div class="panel" aria-label="Runtime status"><div class="actions"><span role="status" aria-live="polite" class="status" id="connection">Checking local API…</span><button id="refresh">Refresh status</button></div><pre id="status">Loading…</pre></div>
+<div class="panel" aria-label="Runtime status"><div class="actions"><span role="status" aria-live="polite" class="status" id="connection">Checking local API…</span><button id="refresh">Refresh status</button></div><details id="runtimeDetails"><summary>Runtime details</summary><pre id="status">Loading…</pre></details></div>
 <div class="panel">
 <label for="operation">Operation</label><select id="operation"></select>
 <label for="args">Arguments (JSON)</label><textarea id="args" spellcheck="false">{}</textarea>
