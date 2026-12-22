@@ -104,6 +104,67 @@ class RAGWorkspaceTests(unittest.TestCase):
             finally:
                 state.close()
 
+    def test_loopback_http_upload_and_document_listing(self):
+        import json
+        from http.client import HTTPConnection
+        from threading import Thread
+        from selfmemo.web_console import _Server
+
+        with tempfile.TemporaryDirectory() as directory:
+            state = ConsoleState(directory)
+            server = _Server(("127.0.0.1", 0), state)
+            server.timeout = 3
+            port = server.server_port
+
+            def exchange(method, path, body=None, content_type=None):
+                responses = []
+                def client():
+                    connection = HTTPConnection("127.0.0.1", port, timeout=3)
+                    headers = {"Host": f"127.0.0.1:{port}"}
+                    if content_type:
+                        headers["Content-Type"] = content_type
+                    connection.request(method, path, body=body, headers=headers)
+                    response = connection.getresponse()
+                    raw = response.read()
+                    responses.append((response.status, json.loads(raw) if raw else {}))
+                    connection.close()
+                worker = Thread(target=client)
+                worker.start()
+                server.handle_request()
+                worker.join(timeout=3)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(len(responses), 1)
+                return responses[0]
+
+            try:
+                boundary = "selfmemo-test-boundary"
+                body = (
+                    f"--{boundary}\r\n"
+                    'Content-Disposition: form-data; name="ocr_enabled"\r\n\r\n'
+                    "false\r\n"
+                    f"--{boundary}\r\n"
+                    'Content-Disposition: form-data; name="ocr_languages"\r\n\r\n'
+                    "tur+eng\r\n"
+                    f"--{boundary}\r\n"
+                    'Content-Disposition: form-data; name="file"; filename="api-note.txt"\r\n'
+                    "Content-Type: text/plain\r\n\r\n"
+                    "Multipart upload reaches local RAG ingestion.\r\n"
+                    f"--{boundary}--\r\n"
+                ).encode()
+                status, uploaded = exchange(
+                    "POST", "/api/rag/upload", body,
+                    f"multipart/form-data; boundary={boundary}",
+                )
+                self.assertEqual(status, 200, uploaded)
+                self.assertEqual(uploaded["result"]["metadata"]["source_name"], "api-note.txt")
+                status, listing = exchange("GET", "/api/rag/documents")
+                self.assertEqual(status, 200)
+                self.assertEqual(len(listing["documents"]), 1)
+                self.assertEqual(listing["documents"][0]["metadata"]["source_type"], "uploaded_file")
+            finally:
+                server.server_close()
+                state.close()
+
     def test_sample_vector_database_seeds_real_sqlite_vectors(self):
         with tempfile.TemporaryDirectory() as directory:
             state = ConsoleState(directory)
