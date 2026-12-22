@@ -145,6 +145,14 @@ def main() -> int:
                         f"Console navigation returned HTTP {None if response is None else response.status}"
                     )
                 page.get_by_text("Selfmemo / Test Console").wait_for(state="visible", timeout=15_000)
+                page.wait_for_function(
+                    "() => document.querySelector('#connection')?.textContent.trim() === 'API connected'",
+                    timeout=20_000,
+                )
+                page.wait_for_function(
+                    "() => document.querySelectorAll('#e2eScenarios button').length >= 5",
+                    timeout=20_000,
+                )
                 page.screenshot(path=str(ARTIFACTS / "01-console-overview.png"), full_page=False)
 
                 page.get_by_role("button", name="Test Center", exact=True).click()
