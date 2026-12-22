@@ -236,8 +236,8 @@ def main() -> int:
                     )
 
                 # Restore ordinary chat after validating the preset toggles, then exercise the fixture endpoint.
-                page.locator("#chatAugmented").uncheck()
                 page.locator("#chatAllowGuidanceOnly").uncheck()
+                page.locator("#chatAugmented").uncheck()
                 # Exercise the Live Model Chat UI against a deterministic local OpenAI-compatible fixture.
                 page.locator("#chatBaseUrl").fill("http://127.0.0.1:8766/v1")
                 page.locator("#chatApiKey").fill("browser-fixture-secret")
