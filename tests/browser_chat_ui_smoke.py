@@ -36,13 +36,13 @@ class ModelHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self) -> None:
-        if self.path == "/v1/models":
+        if self.path in {"/models", "/v1/models"}:
             self._send(200, {"object": "list", "data": [{"id": "fixture-model", "object": "model"}]})
         else:
             self._send(404, {"error": {"message": "not found"}})
 
     def do_POST(self) -> None:
-        if self.path != "/v1/chat/completions":
+        if self.path not in {"/chat/completions", "/v1/chat/completions"}:
             self._send(404, {"error": {"message": "not found"}})
             return
         length = int(self.headers.get("Content-Length", "0"))
