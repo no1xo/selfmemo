@@ -54,6 +54,7 @@ class GenerationRequest:
     config: GenerationConfig = field(default_factory=GenerationConfig)
     system_prompt: str | None = None
     context: tuple[str, ...] = ()
+    messages: tuple[Mapping[str, str], ...] = ()
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -67,9 +68,24 @@ class GenerationRequest:
             raise TypeError("context must be a sequence of strings")
         if any(not isinstance(item, str) for item in self.context):
             raise ValueError("context entries must be strings")
+        if isinstance(self.messages, (str, bytes)) or not isinstance(self.messages, Sequence):
+            raise TypeError("messages must be a sequence of role/content mappings")
+        messages: list[dict[str, str]] = []
+        for item in self.messages:
+            if not isinstance(item, Mapping):
+                raise TypeError("each message must be a mapping")
+            role, content = item.get("role"), item.get("content")
+            if role not in ("system", "user", "assistant"):
+                raise ValueError("message role must be system, user, or assistant")
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("message content must be a non-empty string")
+            messages.append({"role": role, "content": content})
+        if messages and not any(item["role"] == "user" for item in messages):
+            raise ValueError("messages must contain at least one user message")
         if not isinstance(self.metadata, Mapping):
             raise TypeError("metadata must be a mapping")
         object.__setattr__(self, "context", tuple(self.context))
+        object.__setattr__(self, "messages", tuple(messages))
         object.__setattr__(self, "metadata", dict(self.metadata))
 
 
