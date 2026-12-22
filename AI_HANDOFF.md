@@ -616,3 +616,13 @@ This section supersedes earlier current-state snapshots; prior sections remain h
 - API and browser events carry request IDs for correlation. The UI provides Copy JSON, Download JSON, Refresh, and Clear actions.
 - Credential-like fields and bearer tokens are redacted. Request payloads and successful response bodies are not logged.
 - This is a debugging bundle intended to be shared with ChatGPT; do not treat it as a durable audit log.
+
+## Current checkpoint — session diagnostics hardening (2026-12-22)
+
+- Current `main` HEAD: `16176e50eda2649c6ddcf5c13f1124933abdaeec`.
+- PR #206 merged at that exact SHA. PR head `64df054b91e8cc166103a2f2e76519c5baccce33`; GitHub-hosted PR CI run #50929504206 completed successfully (13 active jobs passed; 5 long benchmarks skipped).
+- Diagnostic recording now redacts sensitive values by key name, including generic tokens, cookies, sessions, client secrets, private keys, and credentials; it also bounds each event to 32 detail fields. Existing 4,000-character per-value and 250-event in-memory limits remain.
+- Regression coverage includes named and nested sensitive fields and the per-event field cap.
+- Post-merge GitHub-hosted main CI run #50934068473 was created for the exact main SHA above. At checkpoint time it is still queued/in progress; do not report post-merge CI as passed until its conclusion is successful.
+- No further assistant-owned Selfmemo core or test-console feature gap is currently evidenced. The console's authorized scope is implemented; Stage 3 is closed. The remaining acceptance tasks require owner-controlled exact local model/runtime validation and independently authenticated human review. Stages 4 and 5 must not be modified here.
+- Exact next action: verify main CI run #50934068473 on the exact SHA above. If successful, stop software changes and report the owner-controlled acceptance prerequisites; do not invent new software work to replace them.
