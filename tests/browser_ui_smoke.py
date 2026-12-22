@@ -45,19 +45,45 @@ def main() -> int:
     )
     failures: list[str] = []
     page_errors: list[str] = []
+    console_errors: list[str] = []
+    failed_requests: list[str] = []
+    http_failures: list[str] = []
+    trace_artifacts: list[str] = []
     page = None
     browser = None
+    context = None
+    tracing_started = False
     scenario_count = 0
     try:
         wait_for_server(process)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=False)
             try:
-                page = browser.new_page(
+                context = browser.new_context(
                     viewport={"width": 1440, "height": 1000},
                     device_scale_factor=1,
                 )
+                context.tracing.start(screenshots=True, snapshots=True, sources=True)
+                tracing_started = True
+                page = context.new_page()
                 page.on("pageerror", lambda error: page_errors.append(str(error)))
+                page.on(
+                    "console",
+                    lambda message: console_errors.append(message.text)
+                    if message.type == "error" else None,
+                )
+                page.on(
+                    "requestfailed",
+                    lambda request: failed_requests.append(
+                        f"{request.method} {request.url}: {request.failure}"
+                    ),
+                )
+                page.on(
+                    "response",
+                    lambda response: http_failures.append(
+                        f"{response.status} {response.request.method} {response.url}"
+                    ) if response.status >= 400 else None,
+                )
                 response = page.goto(BASE_URL, wait_until="domcontentloaded", timeout=20_000)
                 if response is None or response.status != 200:
                     raise RuntimeError(
@@ -117,6 +143,14 @@ def main() -> int:
                     )
             except Exception as exc:
                 failures.append(f"Browser UI smoke failed: {type(exc).__name__}: {exc}")
+                if context is not None and tracing_started:
+                    try:
+                        trace_path = ARTIFACTS / "99-failure-trace.zip"
+                        context.tracing.stop(path=str(trace_path))
+                        trace_artifacts.append(trace_path.name)
+                        tracing_started = False
+                    except Exception as trace_error:
+                        failures.append(f"Could not save Playwright trace: {trace_error}")
                 if page is not None and not page.is_closed():
                     try:
                         page.screenshot(
@@ -126,17 +160,27 @@ def main() -> int:
                     except Exception:
                         pass
             finally:
+                if context is not None and tracing_started:
+                    context.tracing.stop()
+                    tracing_started = False
                 if browser is not None:
                     browser.close()
                     browser = None
 
         failures.extend(f"Browser JavaScript error: {error}" for error in page_errors)
+        failures.extend(f"Browser console error: {error}" for error in console_errors)
+        failures.extend(f"Browser request failed: {error}" for error in failed_requests)
+        failures.extend(f"Browser HTTP failure: {error}" for error in http_failures)
         report = {
             "browser": "Chromium",
             "display": os.environ.get("DISPLAY", "unset"),
             "viewport": {"width": 1440, "height": 1000},
             "e2e_scenarios": scenario_count,
             "browser_errors": page_errors,
+            "console_errors": console_errors,
+            "failed_requests": failed_requests,
+            "http_failures": http_failures,
+            "trace_artifacts": trace_artifacts,
             "failures": failures,
             "screenshots": sorted(path.name for path in ARTIFACTS.glob("*.png")),
         }
@@ -146,6 +190,14 @@ def main() -> int:
     except Exception as exc:
         failures.append(f"UI runner setup failed: {type(exc).__name__}: {exc}")
         failures.append(traceback.format_exc(limit=8))
+        if context is not None and tracing_started:
+            try:
+                trace_path = ARTIFACTS / "99-failure-trace.zip"
+                context.tracing.stop(path=str(trace_path))
+                trace_artifacts.append(trace_path.name)
+                tracing_started = False
+            except Exception as trace_error:
+                failures.append(f"Could not save Playwright trace: {trace_error}")
         report = {
             "browser": "Chromium",
             "display": os.environ.get("DISPLAY", "unset"),
@@ -158,6 +210,8 @@ def main() -> int:
         print(json.dumps(report, indent=2))
         return 1
     finally:
+        if context is not None:
+            context.close()
         if browser is not None:
             browser.close()
         process.terminate()
