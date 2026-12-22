@@ -1577,7 +1577,7 @@ pre{
 <div class="panel" id="embeddingSetupPanel">
 <div class="actions"><strong>Local Embedding Model</strong><span class="status" id="embeddingStatus">Not configured</span></div>
 <p class="meta">Install & activate downloads the open-source multilingual FastEmbed model only after this explicit click. Model files stay in the local cache. Install the optional Python extra first. Existing documents are not silently re-embedded; ingest them again or use embedding-space migration.</p>
-<label for="embeddingModel">Embedding model</label><select id="embeddingModel"><option value="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2">Multilingual MiniLM L12 (Turkish + multilingual)</option></select>
+<label for="embeddingModel">Embedding model</label><select id="embeddingModel"><option value="sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2">Multilingual MiniLM L12 · 384 dimensions · recommended</option><option value="sentence-transformers/paraphrase-multilingual-mpnet-base-v2">Multilingual MPNet Base · 768 dimensions · higher capacity</option></select>
 <label for="embeddingCache">Local model cache directory</label><input id="embeddingCache" value="~/.cache/fastembed" autocomplete="off">
 <div class="actions"><button class="run" id="installEmbedding">Install &amp; activate model</button><button id="loadCachedEmbedding" type="button">Load cached model</button><span class="meta" id="embeddingInstallResult">No embedding model loaded.</span></div>
 </div>
