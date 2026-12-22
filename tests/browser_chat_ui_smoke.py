@@ -114,7 +114,7 @@ def main() -> int:
                 "console",
                 lambda message: (
                     expected_console_errors.append(message.text)
-                    if expecting_connection_failure and "status of a 400" in message.text
+                    if expected_http_failures and "status of a 400" in message.text
                     else console_errors.append(message.text)
                 ) if message.type == "error" else None,
             )
